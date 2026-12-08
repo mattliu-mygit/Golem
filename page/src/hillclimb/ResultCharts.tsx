@@ -30,29 +30,38 @@ export function ResultCharts(props: { results: VizResults; comparison: Experimen
   const arms = () => armsOf(props.comparison.base, props.comparison.arms);
   const calls = () => props.results.calls_detail ?? [];
   const answers = () => scored().items.reduce((sum, row) => sum + arms().filter((arm) => (row.scores[arm]?.length ?? 0) >= 2).length, 0);
-  const charts = (): Chart[] => [
+  // Built once: rebuilding the list on each refresh re-created every chart and closed what was open.
+  const charts: Chart[] = [
     {
       id: "scores",
       name: "Scores per arm",
-      count: plural(scored().items.length, "item"),
+      get count() {
+        return plural(scored().items.length, "item");
+      },
       view: () => <ScoreDistributions items={scored().items} comparison={props.comparison} every={scored().every} />,
     },
     {
       id: "items",
       name: "Items × arms",
-      count: `${plural(scored().items.length, "item")} × ${plural(arms().length, "arm")}`,
+      get count() {
+        return `${plural(scored().items.length, "item")} × ${plural(arms().length, "arm")}`;
+      },
       view: () => <ItemArmHeatmap items={scored().items} arms={arms()} every={scored().every} />,
     },
     {
       id: "judges",
       name: "Judge 1 vs judge 2",
-      count: plural(answers(), "answer"),
+      get count() {
+        return plural(answers(), "answer");
+      },
       view: () => <JudgeAgreement items={scored().items} arms={arms()} every={scored().every} />,
     },
     {
       id: "run",
       name: "Run",
-      count: plural(calls().length || props.results.calls.total, "call"),
+      get count() {
+        return plural(calls().length || props.results.calls.total, "call");
+      },
       view: () => (
         <Show
           when={calls().length || props.results.timeline?.length}
@@ -64,16 +73,16 @@ export function ResultCharts(props: { results: VizResults; comparison: Experimen
       ),
     },
   ];
-  const chart = (id: Chart["id"]) => charts().find((found) => found.id === id)!;
+  const chart = (id: Chart["id"]) => charts.find((found) => found.id === id)!;
 
   return (
     <Switch>
       <Match when={viz() === "B"}>
-        <ChartsView charts={charts()} summary={props.summary} />
+        <ChartsView charts={charts} summary={props.summary} />
       </Match>
       <Match when={viz() === "C"}>
         {props.summary()}
-        <OneChart charts={charts()} />
+        <OneChart charts={charts} />
       </Match>
       <Match when={true}>
         {props.summary()}
