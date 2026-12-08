@@ -456,8 +456,8 @@ the run database or the plugin's own state changes.
 ### What the page offers
 
 Prompting Time folds its own sidebar while a plugin page is open, so the page
-draws Monopole's own tab sidebar (Runs, Trends, New run, Providers, Tools,
-Settings) with
+draws Monopole's own tab sidebar (Runs, Hill climbs, Trends, New run,
+Providers, Tools, Settings) with
 Monopole's status line, how many runs wait on the user, and how many providers
 stop runs. Each tab's header carries its actions as buttons and one ⋯ menu.
 
@@ -519,6 +519,18 @@ stop runs. Each tab's header carries its actions as buttons and one ⋯ menu.
   replays it. Promotion takes a file lock beside the target registry, so a
   plugin process and the server never publish at once, and the server reloads
   the registry for each use, since a promotion may add files to it.
+- **Hill climbs** lists the skill hill-climb experiments an agent drives from
+  Devin or Claude Code, newest first, with each one's status and verdict. One
+  experiment's page shows its plan, its progress in call counts with the event
+  log in a fold, its result (the verdict, each arm's difference from the base
+  with its interval, a rough look per source, and the items the judges
+  disagreed on most), and the suggestions waiting on the user. A draft's plan
+  can be edited there, naming the plan revision the page read, and exits 10
+  when the agent saved another first. Start and Resume confirm in Prompting
+  Time; Cancel does not. Install, for an arm the accept rule took, confirms
+  with the backup path, then shows where the backup went and the command that
+  undoes it. Sections that are finished fold to one line once the experiment
+  starts.
 - **Trends** shows Monopole's analysis, from the server's analysis route:
   recent score changes, every scorer's summary, scores by instruction
   configuration, and coaching. It reads CES, which can take minutes, so it reads

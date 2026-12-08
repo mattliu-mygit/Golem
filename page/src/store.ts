@@ -18,6 +18,7 @@ import {
   type ToolRun,
   type ToolRuns,
 } from "./protocol";
+import type { Experiment, ExperimentList, ExperimentPlan, ExperimentResults } from "./shared/types";
 
 /** How the page reaches its host: in Prompting Time, the parent window; in tests, the fake host. */
 export interface HostLink {
@@ -41,13 +42,15 @@ export function parentLink(): HostLink {
   };
 }
 
-/** What a route shows: the run list, one run, two runs side by side, Trends, New run (blank, or
- * filled in from the run in `?from=`), the provider checks, Tools, or Settings. Any other route
- * shows the list. */
+/** What a route shows: the run list, one run, two runs side by side, the hill climbs, one hill
+ * climb, Trends, New run (blank, or filled in from the run in `?from=`), the provider checks, Tools,
+ * or Settings. Any other route shows the list. */
 export type Place =
   | { kind: "runs" }
   | { kind: "run"; runId: string }
   | { kind: "compare"; runIds: [string, string] }
+  | { kind: "hillclimbs" }
+  | { kind: "hillclimb"; experimentId: string }
   | { kind: "trends" }
   | { kind: "new"; from: string | null }
   | { kind: "providers" }
@@ -59,6 +62,9 @@ export function placeOf(route: string): Place {
   if (route === "/tools") return { kind: "tools" };
   if (route === "/settings") return { kind: "settings" };
   if (route === "/trends") return { kind: "trends" };
+  if (route === "/hillclimbs") return { kind: "hillclimbs" };
+  const climb = /^\/hillclimbs\/([^/]+)$/.exec(route);
+  if (climb) return { kind: "hillclimb", experimentId: decodeURIComponent(climb[1]) };
   const fresh = /^\/new(?:\?from=([^&]+))?$/.exec(route);
   if (fresh) return { kind: "new", from: fresh[1] ? decodeURIComponent(fresh[1]) : null };
   const pair = /^\/compare\/([^/]+)\/([^/]+)$/.exec(route);
@@ -73,6 +79,14 @@ export interface NewRunData {
   sessions: SessionList;
   /** The run Edit and rerun started from. */
   from: RunDetail | null;
+}
+
+/** One hill climb as its page shows it: experiment-status, and, while it is a draft, its plan with
+ * the problems that keep it from starting, and once it has a comparison, experiment-results. */
+export interface HillClimb {
+  detail: Experiment;
+  plan: ExperimentPlan | null;
+  results: ExperimentResults | null;
 }
 
 export interface RunSetup {
@@ -106,6 +120,10 @@ export interface PageState {
   run: RunDetail | null;
   /** The two runs Compare shows, or null while they are read. */
   compare: [RunDetail, RunDetail] | null;
+  /** The hill climbs, newest first, or null until they are first read. */
+  experiments: ExperimentList | null;
+  /** The open hill climb, or null while it is read. */
+  experiment: HillClimb | null;
   providers: ProviderCheck | null;
   newRun: NewRunData | null;
   tools: ToolRuns | null;
@@ -188,6 +206,8 @@ export function createPageStore(link: HostLink) {
     runSelected: null,
     runChecked: [],
     compare: null,
+    experiments: null,
+    experiment: null,
   });
   const waiting = new Map<number, { resolve: (json: unknown) => void; reject: (error: Error) => void }>();
   let lastId = 0;
@@ -287,6 +307,27 @@ export function createPageStore(link: HostLink) {
             s.compare = [shown[0], shown[1]];
             s.loadError = null;
           });
+      } else if (place.kind === "hillclimbs") {
+        const experiments = (await call("experiments")) as ExperimentList;
+        if (route === asked)
+          setState((s) => {
+            s.experiments = experiments;
+            s.loadError = null;
+          });
+      } else if (place.kind === "hillclimb") {
+        const item = ["--item", place.experimentId];
+        const detail = (await call("experiment-status", item)) as Experiment;
+        // A draft's plan comes with the problems that keep it from starting; the result, once the
+        // experiment has a comparison, with its accept decision and most-disagreed items.
+        const [plan, results] = await Promise.all([
+          detail.status === "draft" ? (call("experiment-plan", item) as Promise<ExperimentPlan>) : null,
+          detail.comparison ? (call("experiment-results", item) as Promise<ExperimentResults>) : null,
+        ]);
+        if (route === asked)
+          setState((s) => {
+            s.experiment = { detail, plan, results };
+            s.loadError = null;
+          });
       } else if (place.kind === "new") {
         const [catalog, sessions, from] = await Promise.all([
           call("catalog") as Promise<Catalog>,
@@ -381,6 +422,7 @@ export function createPageStore(link: HostLink) {
         s.route = next;
         s.run = null;
         s.compare = null;
+        s.experiment = null;
         s.newRun = null;
         s.loadError = null;
       });
@@ -517,6 +559,18 @@ export function createPageStore(link: HostLink) {
     reviewAction: async (action: string, runId: string, args: string[]) => {
       try {
         await holding(() => call(action, ["--item", runId, ...args]));
+      } finally {
+        void readPlace();
+      }
+    },
+    /** Runs a hill-climb action on the experiment: experiment-plan with --revision and a new plan,
+     * experiment-start, experiment-cancel, experiment-resume, or skill-install, of which Prompting
+     * Time confirms start, resume, and install first. Resolves with what the action printed, and
+     * reads the experiment again after it, also when the plan changed since the page read it (exit
+     * 10). */
+    experimentAction: async (action: string, experimentId: string, args: string[] = []) => {
+      try {
+        return await holding(() => call(action, ["--item", experimentId, ...args]));
       } finally {
         void readPlace();
       }

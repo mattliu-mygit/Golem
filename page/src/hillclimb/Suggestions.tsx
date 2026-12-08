@@ -1,0 +1,29 @@
+import { For, Show } from "solid-js";
+import type { ExperimentSuggestion } from "../shared/types";
+
+/**
+ * What the experiment suggests and waits on the user for, one line each, such as leaving out
+ * answer keys that look wrong; hidden while there is none. Monopole has no action that applies a
+ * suggestion yet, so the user answers the agent that drives the experiment.
+ */
+export function Suggestions(props: { suggestions: readonly ExperimentSuggestion[] }) {
+  return (
+    <Show when={props.suggestions.length > 0}>
+      <section class="m-panel" aria-label="Suggestions">
+        <h3>
+          <span class="m-warning">Waiting on you</span> · Suggestions · {props.suggestions.length}
+        </h3>
+        <ul class="m-list">
+          <For each={props.suggestions}>
+            {(suggestion) => (
+              <li>
+                {suggestion.message} <span class="m-quiet">· {suggestion.kind.replace(/_/g, " ")}</span>
+              </li>
+            )}
+          </For>
+        </ul>
+        <p class="m-quiet">Answer the agent in Devin or Claude Code to act on one.</p>
+      </section>
+    </Show>
+  );
+}

@@ -1,0 +1,124 @@
+import { Show } from "solid-js";
+import { Button } from "@prompting-time/ui";
+import { createFeedback, FeedbackLine } from "../feedback";
+import { shortTime } from "../format";
+import { PageHeader } from "../PageHeader";
+import { CallError } from "../protocol";
+import type { HillClimb, PageStore } from "../store";
+import { PlanSection } from "./Plan";
+import { ProgressSection } from "./Progress";
+import { ResultSection } from "./Result";
+import { Suggestions } from "./Suggestions";
+import { AGENT_NOTE, STATUS_WORDS } from "./words";
+
+/** One hill climb, once experiment-status for it is read. */
+export function ExperimentPage(props: { store: PageStore; experimentId: string }) {
+  const store = props.store;
+  return (
+    <Show
+      when={store.state.experiment?.detail.experiment_id === props.experimentId ? store.state.experiment : null}
+      fallback={
+        <Show when={store.state.loadError} fallback={<p class="m-hint" role="status">Reading the hill climb…</p>}>
+          {(error) => (
+            <p class="m-error" role="alert">
+              {error()}
+            </p>
+          )}
+        </Show>
+      }
+    >
+      {(shown) => <ExperimentBody store={store} shown={shown()} />}
+    </Show>
+  );
+}
+
+/**
+ * Prototype F's right side from the saved experiment: why it stopped, if it did, then the plan,
+ * progress, result, and suggestions, which refresh as Prompting Time reports changes. Sections
+ * that are finished fold to one line once the experiment starts. The header's one action fits the
+ * status: Start a draft whose plan has no problems, Cancel a running one, or Resume a failed or
+ * cancelled one; Prompting Time confirms Start and Resume first.
+ */
+function ExperimentBody(props: { store: PageStore; shown: HillClimb }) {
+  const detail = () => props.shown.detail;
+  const status = () => detail().status;
+  const feedback = createFeedback();
+  const busy = () => props.store.held() || feedback.pending();
+  const act = (doing: string, did: string, action: string, args: () => string[]) => () => {
+    if (props.store.heldNow() || feedback.busy()) return;
+    void feedback.run(`${doing}…`, async () => {
+      try {
+        await props.store.experimentAction(action, detail().experiment_id, args());
+      } catch (failure) {
+        if (failure instanceof CallError && failure.failure.exit_code === 10)
+          throw new Error("The plan changed since the page read it, so nothing started. Check the plan the page shows now and start again.");
+        throw failure;
+      }
+      return { text: `${did}.` };
+    });
+  };
+  const start = act("Starting the hill climb", "Started the hill climb", "experiment-start", () => ["--revision", String(detail().plan_revision)]);
+  const cancel = act("Cancelling the hill climb", "Cancelled the hill climb", "experiment-cancel", () => []);
+  const resume = act("Resuming the hill climb", "Resumed the hill climb", "experiment-resume", () => []);
+  const onMenu = (value: string) => {
+    if (value === "back") props.store.open("/hillclimbs");
+    else props.store.refresh();
+  };
+
+  return (
+    <article class="m-run">
+      <PageHeader
+        title={detail().question || "Untitled hill climb"}
+        menuLabel={`More actions for ${detail().experiment_id}`}
+        meta={
+          <>
+            <span class={{ "m-failed": status() === "failed" }}>{STATUS_WORDS[status()]}</span>
+            <span class="m-mono">
+              {" "}
+              · {detail().experiment_id} · {shortTime(detail().created_at)}
+            </span>
+          </>
+        }
+        menu={[
+          { value: "back", label: "Back to hill climbs" },
+          { value: "refresh", label: "Read again" },
+        ]}
+        onMenu={onMenu}
+      >
+        <Show when={status() === "draft"}>
+          <Button variant="primary" disabled={busy() || !props.shown.plan?.valid} onClick={start}>
+            Start
+          </Button>
+        </Show>
+        <Show when={status() === "pilot" || status() === "running"}>
+          <Button disabled={busy()} onClick={cancel}>
+            Cancel
+          </Button>
+        </Show>
+        <Show when={status() === "failed" || status() === "cancelled"}>
+          <Button variant="primary" disabled={busy()} onClick={resume}>
+            Resume
+          </Button>
+        </Show>
+      </PageHeader>
+      <div class="m-column">
+        <FeedbackLine feedback={feedback} />
+        <p class="m-hint">{AGENT_NOTE}</p>
+        <Show when={detail().error}>
+          {(error) => (
+            <section class="m-verdict" aria-label="Why the hill climb stopped">
+              <h2 class="m-failed">{status() === "failed" ? "Failed" : "Stopped"}</h2>
+              <p>{error()}</p>
+            </section>
+          )}
+        </Show>
+        <PlanSection store={props.store} detail={detail()} plan={props.shown.plan} />
+        <Show when={detail().progress || detail().event_count > 0}>
+          <ProgressSection detail={detail()} />
+        </Show>
+        <Show when={props.shown.results}>{(results) => <ResultSection store={props.store} detail={detail()} results={results()} />}</Show>
+        <Suggestions suggestions={detail().suggestions} />
+      </div>
+    </article>
+  );
+}

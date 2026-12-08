@@ -1,6 +1,8 @@
 import { For, Match, Switch } from "solid-js";
 import { Compare } from "./Compare";
 import { blocking, needsYou, statusLine } from "./format";
+import { ExperimentPage } from "./hillclimb/ExperimentPage";
+import { HillClimbs } from "./hillclimb/HillClimbs";
 import { NewRun } from "./NewRun";
 import { Providers } from "./Providers";
 import { RunList } from "./RunList";
@@ -13,9 +15,9 @@ import { Trends } from "./Trends";
 /**
  * The page's views, by route, with Monopole's own tab sidebar, since Prompting Time folds its
  * sidebar while a plugin page is open: the run list at / (one run at /runs/<id>, and two checked
- * runs side by side at /compare/<id>/<id>), Trends at
- * /trends, New run at /new (and /new?from=<id> for Edit and rerun), /providers, /tools, and
- * /settings.
+ * runs side by side at /compare/<id>/<id>), Hill climbs at /hillclimbs (one at
+ * /hillclimbs/<experiment id>), Trends at /trends, New run at /new (and /new?from=<id> for Edit
+ * and rerun), /providers, /tools, and /settings.
  * Prompting Time's `open {route}` selects the tab.
  */
 export function App(props: { store: PageStore }) {
@@ -25,9 +27,14 @@ export function App(props: { store: PageStore }) {
     const place = store.place();
     return place.kind === "run" ? place.runId : null;
   };
+  const experimentId = () => {
+    const place = store.place();
+    return place.kind === "hillclimb" ? place.experimentId : null;
+  };
   const signedOut = () => store.state.providers?.providers.filter(blocking).length ?? 0;
   const tabs = () => [
     { kind: "runs", route: "/", label: "Runs", count: store.state.runs && needsYou(store.state.runs) ? `${needsYou(store.state.runs)} need you` : "" },
+    { kind: "hillclimbs", route: "/hillclimbs", label: "Hill climbs", count: "" },
     { kind: "trends", route: "/trends", label: "Trends", count: "" },
     { kind: "new", route: "/new", label: "New run", count: "" },
     { kind: "providers", route: "/providers", label: "Providers", count: signedOut() ? `${signedOut()} signed out` : "" },
@@ -38,7 +45,8 @@ export function App(props: { store: PageStore }) {
     const place = store.place();
     return place.kind === "compare" ? place.runIds : null;
   };
-  const current = (tab: string) => kind() === tab || (tab === "runs" && (kind() === "run" || kind() === "compare"));
+  const current = (tab: string) =>
+    kind() === tab || (tab === "runs" && (kind() === "run" || kind() === "compare")) || (tab === "hillclimbs" && kind() === "hillclimb");
   return (
     <div class="m-page">
       <aside class="m-side">
@@ -64,6 +72,12 @@ export function App(props: { store: PageStore }) {
           </Match>
           <Match when={comparing()} keyed>
             {(runIds: [string, string]) => <Compare store={store} runIds={runIds} />}
+          </Match>
+          <Match when={experimentId()} keyed>
+            {(id: string) => <ExperimentPage store={store} experimentId={id} />}
+          </Match>
+          <Match when={kind() === "hillclimbs"}>
+            <HillClimbs store={store} />
           </Match>
           <Match when={kind() === "trends"}>
             <Trends store={store} />

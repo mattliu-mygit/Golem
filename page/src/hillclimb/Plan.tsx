@@ -1,0 +1,232 @@
+import { createSignal, For, Show } from "solid-js";
+import { Button, NumberField, Select, Textarea } from "@prompting-time/ui";
+import { CallError } from "../protocol";
+import { plural } from "../run/words";
+import type { Experiment, ExperimentPlan } from "../shared/types";
+import type { PageStore } from "../store";
+import { Fold } from "./Fold";
+import { readPlan, safeguardWords, type PlanFacts } from "./words";
+
+const SPLITS = ["tune", "dev", "test"].map((split) => ({ value: split, label: split }));
+
+/** What the plan editor holds, as its fields show it. */
+interface PlanForm {
+  question: string;
+  split: string;
+  pilot: string;
+  judges: string;
+  metric: string;
+}
+
+const whole = (value: string) => /^\d+$/.test(value.trim()) && Number(value) >= 1;
+
+/** The plan in F's words: the question, the data, what is tried and what it is compared with, the
+ * steps, how it is judged, the pilot, and the safeguards it runs without. */
+function Facts(props: { facts: PlanFacts; ranWithout: Experiment["ran_without"] }) {
+  const base = () => props.facts.arms[0];
+  const judge = () => props.facts.steps.find((step) => step.type === "judge");
+  return (
+    <dl class="m-kv">
+      <dt>Question</dt>
+      <dd>{props.facts.question || <span class="m-quiet">not set yet</span>}</dd>
+      <dt>Data</dt>
+      <dd>
+        <span class="m-mono m-break">{props.facts.dataset || "no dataset yet"}</span> · {props.facts.split || "no"} split
+      </dd>
+      <dt>Try</dt>
+      <dd>
+        <For each={props.facts.arms.slice(1)} fallback={<span class="m-quiet">no arm to compare yet</span>}>
+          {(arm) => (
+            <div>
+              <span class="m-mono">{arm.id}</span> <span class="m-quiet m-break">{arm.skill_dir ?? "no skill"}</span>
+            </div>
+          )}
+        </For>
+      </dd>
+      <dt>Compare with</dt>
+      <dd>
+        <Show when={base()} fallback={<span class="m-quiet">no base arm yet</span>}>
+          {(arm) => (
+            <>
+              <span class="m-mono">{arm().id}</span> <span class="m-quiet m-break">{arm().skill_dir ?? "no skill"}</span>
+            </>
+          )}
+        </Show>
+      </dd>
+      <dt>Steps</dt>
+      <dd>
+        <For each={props.facts.steps} fallback={<span class="m-quiet">no steps yet</span>}>
+          {(step) => (
+            <div>
+              <span class="m-mono">{step.name}</span> · {step.type} · {step.provider || "no provider"} {step.model || "(no model yet)"}
+              {step.tools ? " · uses tools in a VM" : ""}
+            </div>
+          )}
+        </For>
+      </dd>
+      <dt>Judged by</dt>
+      <dd>
+        <Show when={judge()} fallback={<span class="m-quiet">no judge step yet</span>}>
+          {(step) => (
+            <>
+              {plural(step().judges ?? 0, "judge")} per item, side by side and blind, on {step().metrics.join(", ") || "no metrics"}
+              <Show when={props.facts.primary_metric}>; {props.facts.primary_metric} decides</Show>
+            </>
+          )}
+        </Show>
+      </dd>
+      <dt>Pilot</dt>
+      <dd>
+        the first {plural(props.facts.pilot_items ?? 0, "item")} run every step first, and a failure stops the run there
+      </dd>
+      <Show when={props.ranWithout.length > 0}>
+        <dt>Runs without</dt>
+        <dd>
+          <For each={props.ranWithout}>
+            {(exception) => (
+              <div>
+                <strong>{safeguardWords(exception.safeguard)}</strong>: {exception.reason}
+              </div>
+            )}
+          </For>
+        </dd>
+      </Show>
+    </dl>
+  );
+}
+
+/**
+ * The plan. While the experiment is a draft it shows whole, with the problems that keep it from
+ * starting, and Edit plan changes the question, split, pilot, judges, and deciding metric in the
+ * same saved plan the agent writes, naming the revision the page read; when the plan changed since,
+ * Monopole refuses (exit 10) and the page shows the saved plan again. Once the experiment starts,
+ * its plan is pinned and folds to one line.
+ */
+export function PlanSection(props: { store: PageStore; detail: Experiment; plan: ExperimentPlan | null }) {
+  const facts = () => readPlan(props.detail.plan);
+  const draft = () => props.detail.status === "draft";
+  const judge = () => facts().steps.find((step) => step.type === "judge") ?? null;
+  const [form, setForm] = createSignal<PlanForm | null>(null);
+  const [saving, setSaving] = createSignal(false);
+  const [error, setError] = createSignal<string | null>(null);
+  const summary = () => {
+    const { arms, split, steps } = facts();
+    const tried = arms.slice(1).map((arm) => arm.id).join(", ") || "no arm";
+    return `Plan · ${tried} vs ${arms[0]?.id ?? "no base"} · ${split || "no"} split · ${plural(steps.length, "step")}`;
+  };
+  const startEditing = () => {
+    const now = facts();
+    setError(null);
+    setForm({ question: now.question, split: now.split, pilot: String(now.pilot_items ?? ""), judges: String(judge()?.judges ?? ""), metric: now.primary_metric });
+  };
+  const edit = (field: keyof PlanForm, value: string) => setForm({ ...form()!, [field]: value });
+  const fits = () => {
+    const now = form();
+    return !!now && now.question.trim() !== "" && whole(now.pilot) && (!judge() || whole(now.judges));
+  };
+  const save = async () => {
+    const now = form();
+    if (!now || props.store.heldNow()) return;
+    const plan = props.detail.plan;
+    // Only the fields the form shows change; the rest of the plan stays as the agent saved it.
+    const steps = Array.isArray(plan.steps)
+      ? plan.steps.map((step) => (typeof step === "object" && step !== null && (step as { type?: unknown }).type === "judge" ? { ...step, judges: Number(now.judges) } : step))
+      : plan.steps;
+    const next = { ...plan, question: now.question.trim(), split: now.split, pilot_items: Number(now.pilot), primary_metric: now.metric, steps };
+    setSaving(true);
+    setError(null);
+    try {
+      await props.store.experimentAction("experiment-plan", props.detail.experiment_id, ["--revision", String(props.detail.plan_revision), JSON.stringify(next)]);
+      setForm(null);
+    } catch (failure) {
+      if (failure instanceof CallError && failure.failure.exit_code === 10) {
+        setForm(null);
+        setError("The plan changed since you opened it, so nothing was saved. This is the saved plan now; edit it again.");
+      } else setError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setSaving(false);
+    }
+  };
+  const problems = () => props.plan?.problems ?? [];
+
+  return (
+    <section class="m-panel" aria-label="Plan">
+      <Show
+        when={draft()}
+        fallback={
+          <Fold label={summary()}>
+            <Facts facts={facts()} ranWithout={props.detail.ran_without} />
+          </Fold>
+        }
+      >
+        <h3>Plan</h3>
+        <Show when={error()}>
+          {(message) => (
+            <p class="m-error" role="alert">
+              {message()}
+            </p>
+          )}
+        </Show>
+        <Show
+          when={form()}
+          fallback={
+            <>
+              <Facts facts={facts()} ranWithout={props.detail.ran_without} />
+              <Show when={problems().length > 0}>
+                <div class="m-sub">
+                  <p>
+                    <span class="m-warning">Needs fixing before it can start</span> · Problems · {problems().length}
+                  </p>
+                  <ul class="m-list">
+                    <For each={problems()}>
+                      {(problem) => (
+                        <li>
+                          {problem.message} <span class="m-quiet m-mono">{problem.code}</span>
+                        </li>
+                      )}
+                    </For>
+                  </ul>
+                </div>
+              </Show>
+              <div class="m-actions">
+                <Button disabled={props.store.held()} onClick={startEditing}>
+                  Edit plan
+                </Button>
+              </div>
+            </>
+          }
+        >
+          {(now) => (
+            <div class="m-hc-form">
+              <Textarea label="Question" rows={2} grow value={now().question} onInput={(event) => edit("question", event.currentTarget.value)} />
+              <Select label="Split" options={SPLITS} value={now().split} onChange={(event) => edit("split", event.currentTarget.value)} />
+              <NumberField label="Pilot items" min={1} step={1} value={now().pilot} onInput={(event) => edit("pilot", event.currentTarget.value)} />
+              <Show when={judge()}>
+                {(step) => (
+                  <>
+                    <NumberField label="Judges per item" min={1} step={1} value={now().judges} onInput={(event) => edit("judges", event.currentTarget.value)} />
+                    <Show when={step().metrics.length > 0}>
+                      <Select
+                        label="Deciding metric"
+                        options={step().metrics.map((metric) => ({ value: metric, label: metric }))}
+                        value={now().metric}
+                        onChange={(event) => edit("metric", event.currentTarget.value)}
+                      />
+                    </Show>
+                  </>
+                )}
+              </Show>
+              <div class="m-actions">
+                {/* Plain, as Start in the header stays the screen's one primary action. */}
+                <Button disabled={saving() || props.store.held() || !fits()} onClick={() => void save()}>
+                  Save plan
+                </Button>
+                <Button onClick={() => setForm(null)}>Cancel editing</Button>
+              </div>
+            </div>
+          )}
+        </Show>
+      </Show>
+    </section>
+  );
+}

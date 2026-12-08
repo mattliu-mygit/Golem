@@ -11,6 +11,7 @@ import {
   type SignIn,
   type ToolRun,
 } from "./protocol";
+import type { ExperimentCard } from "./shared/types";
 
 // A stand-in for Prompting Time, for development (dev/index.html) and the page's tests. It answers
 // the page's calls of the manifest's actions from the invented runs in fixtures.ts, as bin/monopole
@@ -29,6 +30,13 @@ export interface FakeHostOptions {
   holdSignIn?: boolean;
   /** What run --item prints for a run instead of its fixture detail. */
   runDetail?: (card: Card) => unknown;
+  /** The hill climbs the host starts with, instead of the four of fixtures.experimentCards(). */
+  experiments?: ExperimentCard[];
+  /** What experiment-status prints for a hill climb instead of its fixture detail. */
+  experimentDetail?: (card: ExperimentCard) => unknown;
+  /** The agent saves each hill climb's plan before the page's first plan write, so that write is
+   * refused with exit 10 as the plan revision's compare-and-swap refuses it. */
+  planMovedOn?: boolean;
   /** Why Monopole's server refuses to rerun or continue a run, by run ID, once confirmed. */
   serverRefuses?: Record<string, string>;
   /** Another window changes each run's review before the page's first review action, so that
@@ -82,8 +90,30 @@ const DECLARED = new Set([
   "reset-draft",
   "promote",
   "dismiss",
+  "experiments",
+  "experiment-new",
+  "experiment-plan",
+  "experiment-start",
+  "experiment-status",
+  "experiment-results",
+  "experiment-cancel",
+  "experiment-resume",
+  "skill-install",
 ]);
-const CONFIRM = new Set(["delete", "rerun", "continue", "create-run", "sign-in", "score", "backfill", "monitor", "promote"]);
+const CONFIRM = new Set([
+  "delete",
+  "rerun",
+  "continue",
+  "create-run",
+  "sign-in",
+  "score",
+  "backfill",
+  "monitor",
+  "promote",
+  "experiment-start",
+  "experiment-resume",
+  "skill-install",
+]);
 const REVIEW_ACTIONS = new Set(["select-candidate", "save-draft", "reset-draft", "promote", "dismiss"]);
 
 /** A refusal at a confirm action's --print, as Prompting Time reports it: Monopole printed reason
@@ -108,6 +138,9 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   const setups: unknown[] = [];
   /** Each run's review after the page changed it, with its revision, by run ID. */
   const reviews = new Map<string, { review: Record<string, unknown>; revision: number }>();
+  let experiments: ExperimentCard[] = options.experiments ?? fixtures.experimentCards();
+  /** Each hill climb's plan after the page saved one, with its revision, by experiment ID. */
+  const plans = new Map<string, { plan: Record<string, unknown>; revision: number }>();
   const post = (update: HostUpdate) => send({ ...update, version: PROTOCOL_VERSION });
   const changed = (file: string) => queueMicrotask(() => post({ type: "changed", files: [file] }));
 
@@ -139,6 +172,26 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     const base = runs[0];
     runs = [{ ...base, run_id, status: "scoring", label: "Scoring", dot: "running", group: "running", proposal: null, deletable: false }, ...runs];
     return { format: 1, run_id, status: "scoring", route: `/runs/${run_id}` };
+  }
+
+  function experimentOf(id: string): ExperimentCard {
+    const found = experiments.find((card) => card.experiment_id === id);
+    if (!found) throw refusal(`There is no experiment ${id}.`);
+    return found;
+  }
+  const planOf = (card: ExperimentCard) => plans.get(card.experiment_id) ?? { plan: fixtures.experimentPlan(card), revision: 1 };
+  /** Refused with exit 10, as crates/monopole/src/experiments/actions.rs refuses a plan write or
+   * start whose --revision isn't the plan's revision. */
+  function checkRevision(card: ExperimentCard, args: string[], stage: "preview" | "run") {
+    const current = planOf(card).revision;
+    if (Number(flag(args, "--revision")) === current) return;
+    const reason = `Experiment ${card.experiment_id} plan revision conflict: expected ${flag(args, "--revision")}, current ${current}. Read the experiment again and retry.`;
+    throw new CallError(reason, { stage, exit_code: 10, stderr: `${reason}\n` });
+  }
+  function moveExperiment(id: string, status: ExperimentCard["status"]) {
+    experiments = experiments.map((card) => (card.experiment_id === id ? { ...card, status } : card));
+    changed("runs-changed");
+    return { format: 1, experiment_id: id, status, route: `/hillclimbs/${id}` };
   }
 
   function recordTool(tool: string, args: Record<string, unknown>, output: string): ToolRun & { tool: string } {
@@ -185,6 +238,10 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       const shown = fixtures.detail(runs.find((card) => card.run_id === item(args))!);
       reviews.set(item(args), { review: shown.reflection_review as Record<string, unknown>, revision: shown.reflection_review_revision + 1 });
     }
+    if (options.planMovedOn && action === "experiment-plan" && args.includes("--revision") && !plans.has(item(args))) {
+      const card = experimentOf(item(args));
+      plans.set(card.experiment_id, { plan: fixtures.experimentPlan(card), revision: 2 });
+    }
     if (!DECLARED.has(action)) throw new Error(`Monopole declares no ${action} action.`);
     // Only a held call waits, so the others keep their timing.
     const waiting = options.wait?.(action, args);
@@ -200,6 +257,20 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
           if (action === "delete" && !found.deletable) throw refusal(`${found.run_id} is ${found.status}; cancel it in Monopole before deleting it.`);
           if (action === "continue" && !found.next_stage) throw refusal(`${found.run_id} is ${found.label}, so it isn't waiting for Continue.`);
         }
+      }
+      // What the hill-climb actions refuse at --print, before Prompting Time asks.
+      if (action === "experiment-start") {
+        const card = experimentOf(item(args));
+        if (card.status !== "draft") throw refusal(`Experiment ${card.experiment_id} is ${card.status}; only a draft starts.`);
+        checkRevision(card, args, "preview");
+      }
+      if (action === "experiment-resume") {
+        const card = experimentOf(item(args));
+        if (card.status !== "failed" && card.status !== "cancelled") throw refusal(`Experiment ${card.experiment_id} is ${card.status}; only a failed or cancelled experiment resumes.`);
+      }
+      if (action === "skill-install") {
+        const card = experimentOf(item(args));
+        if (card.status !== "done") throw refusal(`Experiment ${card.experiment_id} is ${card.status}; only a finished experiment's arm installs.`);
       }
       if (!(await options.confirm?.(action, args))) throw new CallError("Nothing ran: the confirmation was cancelled.", { stage: "cancelled" });
     }
@@ -322,6 +393,42 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       }
       case "tools":
         return { format: 1, tools };
+      case "experiments":
+        return { format: 1, experiments };
+      case "experiment-status": {
+        const card = experimentOf(item(args));
+        if (options.experimentDetail) return options.experimentDetail(card);
+        const { plan, revision } = planOf(card);
+        return fixtures.experiment(card, plan, revision);
+      }
+      case "experiment-plan": {
+        const card = experimentOf(item(args));
+        const current = planOf(card);
+        if (!args.includes("--revision")) return fixtures.experimentPlanView(card, current.plan, current.revision);
+        checkRevision(card, args, "run");
+        const plan = JSON.parse(args[args.length - 1]) as Record<string, unknown>;
+        plans.set(card.experiment_id, { plan, revision: current.revision + 1 });
+        changed("runs-changed");
+        return fixtures.experimentPlanView(card, plan, current.revision + 1);
+      }
+      case "experiment-start":
+        return moveExperiment(item(args), "pilot");
+      case "experiment-cancel":
+        experimentOf(item(args));
+        return moveExperiment(item(args), "cancelled");
+      case "experiment-resume":
+        return moveExperiment(item(args), "pilot");
+      case "experiment-results": {
+        const card = experimentOf(item(args));
+        if (card.status !== "done") throw refusal(`Experiment ${card.experiment_id} is ${card.status}; it has no result yet.`);
+        return fixtures.experimentResults(card);
+      }
+      case "skill-install": {
+        const name = flag(args, "--name");
+        const dir = `/Users/me/.claude/skills/${name}`;
+        const backup = `/Users/me/.claude/skill-backups/2026-12-04-before-${flag(args, "--label")}/${name}`;
+        return { format: 1, experiment_id: item(args), arm: flag(args, "--arm"), skill: `${dir}/SKILL.md`, backup, undo: `rm -rf '${dir}' && cp -R '${backup}' '${dir}'` };
+      }
       case "get-settings":
         return settings;
       case "save-settings": {
