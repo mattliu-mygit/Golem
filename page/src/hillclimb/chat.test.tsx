@@ -50,7 +50,8 @@ describe("a chat", () => {
     expect(within(made).getByText("Done")).toBeInTheDocument();
     expect(within(read).getByText("Read ~/notes/voice-corpus/answers")).toBeInTheDocument();
     expect(within(read).getByText("Failed")).toBeInTheDocument();
-    expect(screen.getByText(/answer the request above/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "1 request waiting" }));
+    expect(document.activeElement).toHaveTextContent("Allow once");
 
     // The whole climb sits above the newest of the chat's two hill climbs.
     expect(await screen.findByRole("region", { name: "Climb" })).toHaveTextContent("Climb · 2 experiments");
