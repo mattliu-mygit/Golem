@@ -109,6 +109,26 @@ pub trait Machine: Send + Sync {
     fn delete(&self) -> Result<(), String>;
 }
 
+/// How the guest may use a shared host folder.
+#[allow(
+    dead_code,
+    reason = "only tests share folders until experiments' tool-using steps create machines"
+)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    ReadOnly,
+    ReadWrite,
+}
+
+/// What a new machine gets besides its image and network: memory, shared host folders
+/// (host path, guest path, access), and the only hosts it may reach.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MachineSpec {
+    pub memory_mib: Option<u64>,
+    pub volumes: Vec<(PathBuf, String, Access)>,
+    pub allow_hosts: Vec<String>,
+}
+
 /// Creates and starts a machine: its name, image, and whether it has network.
 pub type MachineFactory =
     Box<dyn Fn(&str, &str, bool) -> Result<Box<dyn Machine>, String> + Send + Sync>;
@@ -336,7 +356,10 @@ impl SmolRunner {
                     name,
                     image,
                     network,
-                    memory_mib,
+                    &MachineSpec {
+                        memory_mib,
+                        ..Default::default()
+                    },
                 )?) as Box<dyn Machine>)
             }),
         }
@@ -644,6 +667,22 @@ fn process_error(output: &super::process::Output) -> String {
     })
 }
 
+/// `-v host:guest:ro|rw`. Smol splits the value on `:`, so neither path may contain one.
+fn volume_arg(host: &Path, guest: &str, access: Access) -> Result<String, String> {
+    let host = host
+        .to_str()
+        .filter(|h| h.starts_with('/') && !h.contains(':'))
+        .ok_or("Smol shared folder host path must be absolute UTF-8 without ':'")?;
+    if !guest.starts_with('/') || guest.contains(':') {
+        return Err("Smol shared folder guest path must be absolute without ':'".into());
+    }
+    let access = match access {
+        Access::ReadOnly => "ro",
+        Access::ReadWrite => "rw",
+    };
+    Ok(format!("{host}:{guest}:{access}"))
+}
+
 impl CliMachine {
     fn smol(&self, args: &[&str]) -> Result<super::process::Output, String> {
         let mut all = vec![self.executable.as_str()];
@@ -657,8 +696,13 @@ impl CliMachine {
         name: &str,
         image: &str,
         network: bool,
-        memory_mib: Option<u64>,
+        spec: &MachineSpec,
     ) -> Result<CliMachine, String> {
+        let volumes = spec
+            .volumes
+            .iter()
+            .map(|(host, guest, access)| volume_arg(host, guest, *access))
+            .collect::<Result<Vec<_>, _>>()?;
         let machine = CliMachine {
             executable: executable.into(),
             name: name.into(),
@@ -669,13 +713,19 @@ impl CliMachine {
         } else {
             "--image"
         };
-        let memory = memory_mib.map(|m| m.to_string());
+        let memory = spec.memory_mib.map(|m| m.to_string());
         let mut args = vec!["machine", "create", "--name", name, flag, image];
         if network {
             args.push("--net");
         }
         if let Some(memory) = &memory {
             args.extend(["--mem", memory.as_str()]);
+        }
+        for volume in &volumes {
+            args.extend(["-v", volume.as_str()]);
+        }
+        for host in &spec.allow_hosts {
+            args.extend(["--allow-host", host.as_str()]);
         }
         let started = (|| {
             let created = machine.smol(&args)?;
@@ -1679,7 +1729,11 @@ esac"#,
                 data.display()
             ),
         );
-        let error = CliMachine::create(&smol, "m1", "img@sha256:x", true, Some(4096))
+        let spec = MachineSpec {
+            memory_mib: Some(4096),
+            ..Default::default()
+        };
+        let error = CliMachine::create(&smol, "m1", "img@sha256:x", true, &spec)
             .err()
             .unwrap();
         assert_eq!(error, "Smol machine startup failed: boom");
@@ -1697,5 +1751,57 @@ esac"#,
                 "machine rm --name m1 --yes --local"
             ]
         );
+    }
+
+    #[test]
+    fn cli_create_shares_folders_and_limits_hosts() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = crate::state::expand_user("~/Library/Caches/smolvm/vms/0123456789abcdef");
+        let smol = stand_in(
+            dir.path(),
+            &format!(
+                r#"case "$1 $2" in
+  "machine data-dir") echo {};;
+esac"#,
+                data.display()
+            ),
+        );
+        let spec = MachineSpec {
+            memory_mib: None,
+            volumes: vec![
+                (PathBuf::from("/tmp/item"), "/in".into(), Access::ReadOnly),
+                (PathBuf::from("/tmp/out"), "/out".into(), Access::ReadWrite),
+            ],
+            allow_hosts: vec!["api.devin.ai".into(), "api.anthropic.com".into()],
+        };
+        CliMachine::create(&smol, "m1", "img@sha256:x", true, &spec).unwrap();
+        let recorded = std::fs::read_to_string(dir.path().join("argv")).unwrap();
+        assert_eq!(
+            recorded.lines().next().unwrap(),
+            "machine create --name m1 --image img@sha256:x --net -v /tmp/item:/in:ro -v /tmp/out:/out:rw --allow-host api.devin.ai --allow-host api.anthropic.com"
+        );
+    }
+
+    #[test]
+    fn cli_create_rejects_shared_folders_smol_would_misread() {
+        let dir = tempfile::tempdir().unwrap();
+        let smol = stand_in(dir.path(), "");
+        for (host, guest) in [
+            ("relative", "/in"),
+            ("/tmp/a:b", "/in"),
+            ("/tmp/a", "in"),
+            ("/tmp/a", "/in:rw"),
+        ] {
+            let spec = MachineSpec {
+                volumes: vec![(PathBuf::from(host), guest.into(), Access::ReadOnly)],
+                ..Default::default()
+            };
+            assert!(
+                CliMachine::create(&smol, "m1", "img", false, &spec).is_err(),
+                "{host} {guest}"
+            );
+        }
+        // Rejected before any machine exists.
+        assert!(!dir.path().join("argv").exists());
     }
 }
