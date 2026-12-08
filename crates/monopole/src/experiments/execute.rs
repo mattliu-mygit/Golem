@@ -12,8 +12,9 @@
 //!
 //! Every call is recorded in `experiment_calls` as it ends, and a call that succeeded before is
 //! reused, never repeated, so an experiment a stopped or killed daemon left resumes where it
-//! was. Calls are tool-free and go through the confined CLI judge client, so Devin keeps its
-//! deny-all configuration and its sessions are deleted.
+//! was. Tool-free calls go through the confined CLI judge client, so Devin keeps its deny-all
+//! configuration and its sessions are deleted. A step with `"tools": true` runs each call in its
+//! own Smol machine from the sandbox runtime's image (`vm`), whose digest the experiment pins.
 
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
@@ -29,7 +30,9 @@ use serde_json::{Map, Value, json};
 use super::dataset::{self, Item};
 use super::plan::{Plan, Problem, Step, placeholders};
 use super::store::{CallRow, ExperimentStore};
+use super::vm::{self, Sandbox, VmError};
 use super::{Checked, prompts};
+use crate::challenges::runtime::SandboxRuntime;
 use crate::runs::store::StoreError;
 
 /// Model calls an experiment runs at once.
@@ -118,12 +121,16 @@ fn execute(store: &ExperimentStore, id: &str, cancel: &AtomicBool) -> Result<(),
     if !matches!(experiment.status.as_str(), "pilot" | "running") {
         return Ok(());
     }
-    let checked = match &experiment.pinned_plan {
+    let (checked, runtime) = match &experiment.pinned_plan {
         None => pin(store, id, &experiment.plan)?,
         Some(pinned) => resume(pinned)?,
     };
+    let sandbox = runtime.as_ref().map(Sandbox::from_runtime);
     let mut clients: BTreeMap<&'static str, CliJudge> = BTreeMap::new();
     for step in &checked.plan.steps {
+        if step.tools {
+            continue;
+        }
         if let Some(provider) = Provider::parse(&step.provider) {
             clients
                 .entry(provider.name())
@@ -135,6 +142,7 @@ fn execute(store: &ExperimentStore, id: &str, cancel: &AtomicBool) -> Result<(),
         id,
         checked: &checked,
         clients: &clients,
+        sandbox: sandbox.as_ref(),
         cancel,
         results: Mutex::new(HashMap::new()),
     };
@@ -158,15 +166,39 @@ fn execute(store: &ExperimentStore, id: &str, cancel: &AtomicBool) -> Result<(),
     })
 }
 
-/// Checks the plan and pins it with its skills and its dataset's digest.
-fn pin(store: &ExperimentStore, id: &str, plan: &Value) -> Result<Checked, Stop> {
+/// The sandbox runtime the plan's tool-using steps run in, none when it has none; a missing or
+/// unusable runtime, or an image without a step's agent, fails the experiment.
+fn sandbox_runtime(plan: &Plan) -> Result<Option<SandboxRuntime>, Stop> {
+    if !plan.steps.iter().any(|step| step.tools) {
+        return Ok(None);
+    }
+    let configured = vm::configured_runtime();
+    let problems = vm::check_runtime(plan, configured.as_ref());
+    if !problems.is_empty() {
+        return Err(Stop::Failed(format!(
+            "The plan has problems: {}",
+            listed(&problems)
+        )));
+    }
+    Ok(configured.and_then(Result::ok))
+}
+
+/// Checks the plan and pins it with its skills, its dataset's digest, and the digest of the
+/// sandbox image its tool-using steps run in.
+fn pin(
+    store: &ExperimentStore,
+    id: &str,
+    plan: &Value,
+) -> Result<(Checked, Option<SandboxRuntime>), Stop> {
     let checked = super::check(plan).map_err(|problems| {
         Stop::Failed(format!("The plan has problems: {}", listed(&problems)))
     })?;
+    let runtime = sandbox_runtime(&checked.plan)?;
     let pinned = json!({
         "plan": plan,
         "skills": checked.skills,
         "dataset_sha256": checked.dataset.sha256,
+        "sandbox_image_digest": runtime.as_ref().map(|found| found.image_digest.clone()),
     });
     store.pin(id, &pinned)?;
     event(
@@ -181,11 +213,12 @@ fn pin(store: &ExperimentStore, id: &str, plan: &Value) -> Result<Checked, Stop>
         ),
         json!({}),
     );
-    Ok(checked)
+    Ok((checked, runtime))
 }
 
-/// The pinned plan and skills, with the dataset loaded again, which must still match.
-fn resume(pinned: &Value) -> Result<Checked, Stop> {
+/// The pinned plan and skills, with the dataset and the sandbox runtime loaded again, which
+/// must still match.
+fn resume(pinned: &Value) -> Result<(Checked, Option<SandboxRuntime>), Stop> {
     let plan = Plan::parse(&pinned["plan"]).map_err(|found| Stop::Failed(found.to_string()))?;
     let skills = serde_json::from_value(pinned["skills"].clone())
         .map_err(|error| Stop::Failed(format!("The pinned skills are unreadable: {error}")))?;
@@ -197,11 +230,19 @@ fn resume(pinned: &Value) -> Result<Checked, Stop> {
             "The dataset changed since the experiment started; start a new experiment".into(),
         ));
     }
-    Ok(Checked {
+    let runtime = sandbox_runtime(&plan)?;
+    let digest = runtime.as_ref().map(|found| found.image_digest.as_str());
+    if pinned["sandbox_image_digest"].as_str() != digest {
+        return Err(Stop::Failed(
+            "The sandbox image changed since the experiment started; start a new experiment".into(),
+        ));
+    }
+    let checked = Checked {
         plan,
         dataset,
         skills,
-    })
+    };
+    Ok((checked, runtime))
 }
 
 /// One model call: a step on an item, for an arm (draft and custom steps) or as one of the
@@ -219,6 +260,8 @@ struct Work<'a> {
     id: &'a str,
     checked: &'a Checked,
     clients: &'a BTreeMap<&'static str, CliJudge>,
+    /// Where tool-using calls run; none when no step uses tools.
+    sandbox: Option<&'a Sandbox>,
     cancel: &'a AtomicBool,
     /// Each succeeded call's result by call ID: `{"answer": ...}`, and for a judge also the
     /// labels it saw and each arm's scores.
@@ -436,13 +479,17 @@ impl<'a> Work<'a> {
                 .result_of(&format!("{source}/{}/{arm}", item.id))
                 .map(|result| result["answer"][field].clone()),
         });
+        let schema = step.answer_schema();
+        if step.tools {
+            let answer = self.answer_in_machine(job, item, &rendered, &schema)?;
+            return Ok(json!({"answer": answer}));
+        }
         let messages = if step.kind == "draft" {
             let skill = self.checked.skills.get(arm).and_then(Option::as_deref);
             prompts::draft(skill, item, &rendered)
         } else {
             prompts::custom(&rendered)
         };
-        let schema = step.answer_schema();
         let spec = JsonSchemaSpec {
             name: format!("experiment_{}", step.name),
             schema: schema.clone(),
@@ -452,6 +499,61 @@ impl<'a> Work<'a> {
             prompts::check_fields(answer, &schema)
         })?;
         Ok(json!({"answer": answer}))
+    }
+
+    /// A tool-using call's answer: each attempt runs in a fresh Smol machine, and the call asks
+    /// again, at most MAX_VALIDATION_ATTEMPTS times, while its /out/answer.json is missing or
+    /// doesn't fit; a machine, agent, or provider failure ends the call at once. A draft's machine
+    /// shares the arm's skill folder at /skill.
+    fn answer_in_machine(
+        &self,
+        job: &Job,
+        item: &Item,
+        rendered: &str,
+        schema: &Value,
+    ) -> Result<Map<String, Value>, CallError> {
+        let step = job.step;
+        let (Some(sandbox), Some(provider)) = (self.sandbox, Provider::parse(&step.provider))
+        else {
+            return Err(CallError::Failed(format!(
+                "step {} uses tools, but no sandbox runtime is loaded",
+                step.name
+            )));
+        };
+        let draft = step.kind == "draft";
+        let skill_dir = self
+            .plan()
+            .arms
+            .iter()
+            .find(|arm| Some(arm.id.as_str()) == job.arm)
+            .and_then(|arm| arm.skill_dir.as_deref())
+            .filter(|_| draft)
+            .map(crate::state::expand_user);
+        let prompt = prompts::tools(item, draft, rendered, skill_dir.is_some(), schema);
+        let cancelled = || self.cancel.load(Ordering::SeqCst);
+        let call = vm::Call {
+            provider,
+            model: &step.model,
+            item,
+            skill_dir: skill_dir.as_deref(),
+            prompt: &prompt,
+            cancelled: &cancelled,
+        };
+        let mut reason = String::new();
+        for _ in 0..MAX_VALIDATION_ATTEMPTS {
+            match vm::run(sandbox, &call) {
+                Ok(answer) => match prompts::check_fields(&answer, schema) {
+                    Ok(()) => return Ok(answer),
+                    Err(why) => reason = why,
+                },
+                Err(VmError::Unusable(why)) => reason = why,
+                Err(VmError::Failed(error)) => return Err(CallError::Failed(error)),
+                Err(VmError::Cancelled) => return Err(CallError::Cancelled),
+            }
+        }
+        Err(CallError::Failed(format!(
+            "{reason} (after {MAX_VALIDATION_ATTEMPTS} attempts)"
+        )))
     }
 
     /// One judge's scores of every arm's draft of an item.

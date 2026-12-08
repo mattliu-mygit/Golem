@@ -344,12 +344,27 @@ impl Plan {
                 format!("step {name} needs the model its provider runs"),
             ));
         }
-        if step.tools {
+        // A tool-using step runs each call in a Smol machine; `super::check` checks the sandbox
+        // runtime it needs.
+        if step.tools && step.kind == "judge" {
             problems.push(problem(
-                "tools_need_smol",
+                "tools_not_for_judge",
                 format!(
-                    "step {name} uses tools; tool-using steps need Phase 5 Smol support, so set \
-                     \"tools\": false"
+                    "step {name}: judges run tool-free; only draft and custom steps may set \
+                     \"tools\": true"
+                ),
+            ));
+        }
+        if step.tools
+            && Provider::parse(&step.provider)
+                .is_some_and(|provider| !super::vm::supports(provider))
+        {
+            problems.push(problem(
+                "tools_provider_unsupported",
+                format!(
+                    "step {name} uses tools with {}; tool-using steps run only devin in a Smol VM \
+                     for now, so use provider devin or set \"tools\": false",
+                    step.provider
                 ),
             ));
         }
@@ -637,7 +652,14 @@ mod tests {
                 with(&[("/steps/0/provider", json!("wandb"))]),
             ),
             ("missing_model", with(&[("/steps/0/model", json!(""))])),
-            ("tools_need_smol", with(&[("/steps/0/tools", json!(true))])),
+            (
+                "tools_not_for_judge",
+                with(&[("/steps/1/tools", json!(true))]),
+            ),
+            (
+                "tools_provider_unsupported",
+                with(&[("/steps/2/tools", json!(true))]),
+            ),
             ("draft_step_count", with(&[("/steps", json!([judge()]))])),
             (
                 "draft_step_count",
@@ -728,6 +750,16 @@ mod tests {
             let found = codes(&plan);
             assert!(found.contains(&code), "expected {code}, found {found:?}");
         }
+    }
+
+    #[test]
+    fn devin_draft_and_custom_steps_may_use_tools() {
+        let plan = with(&[
+            ("/steps/0/tools", json!(true)),
+            ("/steps/2/provider", json!("devin")),
+            ("/steps/2/tools", json!(true)),
+        ]);
+        assert_eq!(codes(&plan), Vec::<&str>::new());
     }
 
     #[test]
