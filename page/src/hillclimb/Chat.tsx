@@ -1,6 +1,7 @@
 import { createSignal, For, Show, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { ApprovalCard, Composer, EmptyState, ErrorNotice, Message, StatusLine, Step, Steps, StreamingText, Thread, type StepTone } from "solid-chat-ui";
+import { Markdown } from "@prompting-time/ui";
 import { PageHeader } from "../PageHeader";
 import type { PageStore } from "../store";
 import type { ChatDetail, ChatItem, ChatStatus, PermissionItem, PermissionOption, ToolStatus, UserItem } from "./chatTypes";
@@ -243,7 +244,9 @@ function ChatEntry(props: { store: PageStore; chatId: string; agent: string; ite
       case "agent":
         return (
           <Message role="assistant" author={props.agent} time={item.at}>
-            <StreamingText text={item.text} streaming={props.streaming} />
+            <StreamingText streaming={props.streaming}>
+              <Markdown content={item.text} />
+            </StreamingText>
           </Message>
         );
       case "tool":
