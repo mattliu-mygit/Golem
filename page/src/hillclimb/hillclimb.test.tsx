@@ -1,0 +1,158 @@
+import { fireEvent as dom, screen, waitFor, within } from "@testing-library/dom";
+import { flush } from "solid-js";
+import { describe, expect, it, vi } from "vitest";
+import * as fixtures from "../fixtures";
+import { renderWithFakeHost } from "../test/connect";
+
+// Solid applies updates in a microtask, so each event is followed by flush() to see its effect.
+const fireEvent = {
+  click: (element: Element) => (dom.click(element), flush()),
+  input: (element: Element, value: string) => (dom.input(element, { target: { value } }), flush()),
+};
+
+// After an action, the page holds the action buttons disabled for HOLD_MS, so a test waits for the
+// next button it presses to be enabled.
+const enabled = (find: () => HTMLElement) =>
+  waitFor(
+    () => {
+      const button = find();
+      expect(button).toBeEnabled();
+      return button;
+    },
+    { timeout: 2_000 },
+  );
+
+const region = (name: string) => screen.getByRole("region", { name });
+
+describe("the Hill climbs list", () => {
+  it("lists every hill climb newest first with its status in words, and opens one", async () => {
+    const host = renderWithFakeHost({ openOnReady: "/hillclimbs" });
+    const list = await screen.findByRole("list", { name: "Hill climbs" });
+    expect(screen.getByRole("button", { name: /^Hill climbs/ })).toHaveAttribute("aria-current", "page");
+    expect(within(list).getAllByRole("listitem").map((item) => item.querySelector(".m-title")?.textContent)).toEqual([
+      "Does stating the point first help drafts?",
+      "Do labeled examples help drafts reach your point?",
+      "Do past replies help drafts sound like you?",
+      "Does a shorter skill keep the gain?",
+    ]);
+    expect(within(list).getByText("Running")).toBeInTheDocument();
+    expect(within(list).getByText("Draft")).toBeInTheDocument();
+    expect(within(list).getByText("Failed")).toHaveClass("m-failed");
+    expect(within(list).getByText(/labeled vs base: \+0\.22/)).toBeInTheDocument();
+
+    fireEvent.click(within(list).getByRole("button", { name: "Does stating the point first help drafts?" }));
+    expect(await screen.findByRole("heading", { name: "Does stating the point first help drafts?" })).toBeInTheDocument();
+    expect(host.calls()).toContainEqual(["experiment-status", "--item", "exp-0000run1"]);
+  });
+});
+
+describe("a draft hill climb", () => {
+  it("shows its plan and edits it in the saved plan, naming the revision read, then starts it after Prompting Time confirms", async () => {
+    const confirm = vi.fn(() => true);
+    const host = renderWithFakeHost({ confirm, openOnReady: "/hillclimbs/exp-000draft" });
+    await screen.findByRole("heading", { name: "Do labeled examples help drafts reach your point?" });
+    expect(host.calls()).toContainEqual(["experiment-plan", "--item", "exp-000draft"]);
+    const plan = region("Plan");
+    expect(plan).toHaveTextContent("Do labeled examples help drafts reach your point?");
+    expect(plan).toHaveTextContent("labeled");
+    expect(plan).toHaveTextContent("terse");
+    expect(plan).toHaveTextContent("2 judges per item, side by side and blind, on reasoning, wording; reasoning decides");
+    expect(plan).toHaveTextContent("the first 2 items run every step first");
+
+    fireEvent.click(within(plan).getByRole("button", { name: "Edit plan" }));
+    fireEvent.input(within(plan).getByRole("spinbutton", { name: "Pilot items" }), "3");
+    fireEvent.click(within(plan).getByRole("button", { name: "Save plan" }));
+    await waitFor(() => expect(host.calls().some((call) => call[0] === "experiment-plan" && call.includes("--revision"))).toBe(true));
+    const saved = host.calls().find((call) => call[0] === "experiment-plan" && call.includes("--revision"))!;
+    expect(saved.slice(0, 5)).toEqual(["experiment-plan", "--item", "exp-000draft", "--revision", "1"]);
+    const written = JSON.parse(saved[5]) as Record<string, unknown>;
+    expect(written.pilot_items).toBe(3);
+    expect(written.arms).toEqual(fixtures.experimentPlan(fixtures.experimentCards()[1]).arms);
+    expect(await within(region("Plan")).findByText(/the first 3 items run every step first/)).toBeInTheDocument();
+
+    fireEvent.click(await enabled(() => screen.getByRole("button", { name: "Start" })));
+    await waitFor(() => expect(confirm).toHaveBeenCalledWith("experiment-start", ["--item", "exp-000draft", "--revision", "2"]));
+    expect(await screen.findByText("Pilot running")).toBeInTheDocument();
+    expect(await screen.findByText("Started the hill climb.")).toBeInTheDocument();
+  });
+
+  it("shows the saved plan again when the plan changed since the page read it", async () => {
+    const host = renderWithFakeHost({ openOnReady: "/hillclimbs/exp-000draft", planMovedOn: true });
+    await screen.findByRole("heading", { name: "Do labeled examples help drafts reach your point?" });
+    const reads = () => host.calls().filter(([action]) => action === "experiment-status").length;
+    const before = reads();
+    fireEvent.click(within(region("Plan")).getByRole("button", { name: "Edit plan" }));
+    fireEvent.click(within(region("Plan")).getByRole("button", { name: "Save plan" }));
+    expect(await within(region("Plan")).findByRole("alert")).toHaveTextContent("The plan changed since you opened it, so nothing was saved.");
+    expect(within(region("Plan")).queryByRole("button", { name: "Save plan" })).not.toBeInTheDocument();
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+  });
+});
+
+describe("a running hill climb", () => {
+  it("shows its counts, folds its pinned plan to one line, and opens its log on click", async () => {
+    renderWithFakeHost({ openOnReady: "/hillclimbs/exp-0000run1" });
+    await screen.findByRole("heading", { name: "Does stating the point first help drafts?" });
+    expect(within(region("Plan")).getByRole("button", { name: /Plan · labeled, terse vs base · dev split · 2 steps/ })).toHaveAttribute("aria-expanded", "false");
+
+    const progress = region("Progress");
+    expect(within(progress).getByRole("status")).toHaveTextContent("Full run · 10 of 24 calls succeeded · 1 failed");
+    expect(within(progress).getByText("1 failed")).toHaveClass("m-failed");
+    expect(within(progress).getByRole("progressbar", { name: "Calls finished" })).toHaveAttribute("aria-valuenow", "11");
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
+
+    const log = within(progress).getByRole("button", { name: /Log · 4 messages/ });
+    expect(log).toHaveAttribute("aria-expanded", "false");
+    expect(within(progress).queryByRole("list", { name: "Log" })).not.toBeInTheDocument();
+    fireEvent.click(log);
+    expect(log).toHaveAttribute("aria-expanded", "true");
+    const events = within(progress).getByRole("list", { name: "Log" });
+    expect(within(events).getByText("Full run: 6 more items")).toBeInTheDocument();
+    expect(within(events).getByText(/draft terse i05 failed/)).toHaveClass("m-failed");
+  });
+});
+
+describe("a finished hill climb", () => {
+  it("shows the verdict first, each arm's interval, and installs the accepted arm after Prompting Time confirms", async () => {
+    const confirm = vi.fn(() => true);
+    renderWithFakeHost({ confirm, openOnReady: "/hillclimbs/exp-0000done" });
+    await screen.findByRole("heading", { name: "Do past replies help drafts sound like you?" });
+    expect(within(region("Progress")).getByRole("button", { name: /Progress · 24 of 24 calls succeeded, 0 failed/ })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Suggestions" })).not.toBeInTheDocument();
+
+    const result = await screen.findByRole("region", { name: "Result" });
+    expect(result.querySelector(".m-hc-verdict")).toHaveTextContent("labeled vs base: +0.22 (95% range +0.05 to +0.40), beats base");
+    const arms = within(result).getByRole("list", { name: "Each arm against base" });
+    const [labeled, terse] = within(arms).getAllByRole("listitem");
+    expect(labeled).toHaveTextContent("labeled+0.22 (+0.05 to +0.40) beats base · accepted");
+    expect(within(labeled).getByText(/beats base/)).toHaveClass("m-good");
+    expect(terse).toHaveTextContent("terse−0.05 (−0.20 to +0.10) within noise");
+    expect(within(result).getByText(/By source, a rough look: github: labeled \+0\.30 \(n=6\)/)).toBeInTheDocument();
+    expect(within(result).getByRole("button", { name: /Most disagreed items · 2/ })).toBeInTheDocument();
+
+    expect(within(result).getByRole("textbox", { name: "Skill name" })).toHaveValue("matt-voice");
+    expect(within(result).getByRole("textbox", { name: "Backup label" })).toHaveValue("labeled");
+    fireEvent.click(within(result).getByRole("button", { name: "Install" }));
+    await waitFor(() =>
+      expect(confirm).toHaveBeenCalledWith("skill-install", ["--item", "exp-0000done", "--arm", "labeled", "--name", "matt-voice", "--label", "labeled"]),
+    );
+    expect(await within(region("Result")).findByText("Installed")).toHaveClass("m-good");
+    expect(within(region("Result")).getByText("/Users/me/.claude/skill-backups/2026-12-04-before-labeled/matt-voice")).toBeInTheDocument();
+    expect(
+      within(region("Result")).getByText(
+        "rm -rf '/Users/me/.claude/skills/matt-voice' && cp -R '/Users/me/.claude/skill-backups/2026-12-04-before-labeled/matt-voice' '/Users/me/.claude/skills/matt-voice'",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("shows the suggestions waiting on the user", async () => {
+    renderWithFakeHost({
+      openOnReady: "/hillclimbs/exp-0000done",
+      experimentDetail: (card) => ({ ...fixtures.experiment(card), suggestions: [{ kind: "drop_answer_key", message: "Leave out i04: its answer key looks wrong." }] }),
+    });
+    const suggestions = await screen.findByRole("region", { name: "Suggestions" });
+    expect(within(suggestions).getByText("Waiting on you")).toHaveClass("m-warning");
+    expect(suggestions).toHaveTextContent("Suggestions · 1");
+    expect(suggestions).toHaveTextContent("Leave out i04: its answer key looks wrong. · drop answer key");
+  });
+});

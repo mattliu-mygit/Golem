@@ -927,3 +927,134 @@ ol {
 .m-failed-line {
   white-space: pre-line;
 }
+
+/* Hill climbs, after prototype F's right side: the list's cards have no checkbox; each section is a
+   panel; a fold is one line a click opens; the verdict keeps its one line per arm. Green beats the
+   base, red failed or worse, orange waits on you, each beside its word. */
+.m-hc-card {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.m-hc-verdict,
+.m-hc-verdict-text {
+  white-space: pre-line;
+}
+
+.m-hc-verdict {
+  font-weight: var(--s-weight-semibold);
+}
+
+.m-hc-fold {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-space-8);
+}
+
+.m-hc-fold-head {
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--s-text-secondary);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.m-hc-fold-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-space-8);
+}
+
+.m-hc-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-space-12);
+}
+
+.m-chart {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-space-4);
+}
+
+.m-chart-axis,
+.m-chart-row {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr) 300px;
+  gap: var(--s-space-8);
+  align-items: center;
+}
+
+.m-chart-axis {
+  color: var(--s-text-secondary);
+  font-size: var(--s-size-xs);
+}
+
+/* The axis's three labels sit under the track: its start, its middle (zero), and its end. */
+.m-chart-axis span:nth-child(1) {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.m-chart-axis span:nth-child(2) {
+  grid-column: 2;
+  grid-row: 1;
+  text-align: center;
+}
+
+.m-chart-axis span:nth-child(3) {
+  grid-column: 2;
+  grid-row: 1;
+  text-align: end;
+}
+
+.m-chart-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.m-chart-track {
+  position: relative;
+  display: block;
+  block-size: 18px;
+  border-radius: 4px;
+  background: var(--s-surface-sunken);
+}
+
+.m-chart-track i {
+  position: absolute;
+  display: block;
+}
+
+.m-chart-zero {
+  inset-block: 0;
+  left: 50%;
+  border-inline-start: 1px dashed var(--s-border-muted);
+}
+
+.m-chart-range {
+  inset-block: 7px;
+  border-radius: 2px;
+  background: var(--s-text-secondary);
+  opacity: 0.45;
+}
+
+.m-chart-dot {
+  inset-block-start: 4px;
+  inline-size: 10px;
+  block-size: 10px;
+  margin-inline-start: -5px;
+  border-radius: 50%;
+  background: var(--s-text-secondary);
+}
+
+.m-chart-up {
+  background: var(--s-success);
+}
+
+.m-chart-down {
+  background: var(--s-error);
+}

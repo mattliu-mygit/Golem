@@ -46,3 +46,16 @@ export type JudgingResult = Api.JudgingProgressResponse
 export type ReflectingProgress = Api.ReflectingProgressResponse
 
 export type Run = Api.RunResponse
+
+export type ExperimentList = Api.ExperimentListResponse
+export type ExperimentCard = Api.ExperimentCardResponse
+export type ExperimentStatus = ExperimentCard['status']
+export type Experiment = Api.ExperimentResponse
+export type ExperimentProgress = Api.ExperimentProgressResponse
+export type ExperimentEvent = Api.ExperimentEventResponse
+export type ExperimentSuggestion = Api.ExperimentSuggestionResponse
+export type ExperimentPlan = Api.ExperimentPlanResponse
+export type ExperimentResults = Api.ExperimentResultsResponse
+export type ExperimentComparison = Api.ExperimentComparisonResponse
+export type ArmDiff = Api.ExperimentArmDiffResponse
+export type SafeguardException = Api.SafeguardExceptionResponse

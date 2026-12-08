@@ -1,7 +1,7 @@
 {
   "name": "monopole-page",
   "private": true,
-  "description": "Monopole's page in Prompting Time: its runs, one run with its proposal review, Trends, New run, Tools, and provider sign-in checks, through page protocol 2.",
+  "description": "Monopole's page in Prompting Time: its runs, one run with its proposal review, Hill climbs, Trends, New run, Tools, and provider sign-in checks, through page protocol 2.",
   "type": "module",
   "scripts": {
     "dev": "vite",

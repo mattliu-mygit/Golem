@@ -56,6 +56,16 @@
 //                              review changed since, so the page reads the run again
 //   score* --hours 24|168, backfill* --start <day> --end <day>, monitor*, insights --kind <kind>
 //   tools                      each tool's last run
+//   experiments                every hill climb, newest first
+//   experiment-status --item <experiment id>    one hill climb: plan, progress, events, comparison
+//   experiment-plan --item <id> [--revision <n> <plan JSON>]
+//                              a draft's plan and its problems; with --revision, saves a new plan,
+//                              exiting 10 when the plan changed since the page read it
+//   experiment-results --item <id>              the comparison, accepted arms, most-disagreed items
+//   experiment-start* --item <id> --revision <n>, experiment-cancel --item <id>,
+//   experiment-resume* --item <id>              start, cancel, and resume a hill climb
+//   skill-install* --item <id> --arm <arm> --name <skill> --label <label>
+//                              writes an arm's SKILL.md after backing up the skill's folder
 
 import type { AnalysisResponse, ModelCatalog, ModelDescriptor, RubricCatalog, Run, SessionEstimates } from "./shared/types";
 
