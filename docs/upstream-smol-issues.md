@@ -167,3 +167,26 @@ Status: a local runtime is built by creating a machine from a public base image
 with `--net`, installing the harness CLI inside it, stopping it, and packing it
 with `smol pack create --from-vm <name> --stub <smolvm>`. The resulting
 `.smolmachine` file is used as the runtime `image` with its file digest.
+
+## CLI 1.39.2 revalidation
+
+Environment: Apple Silicon macOS, CLI 1.39.2 (engine smolvm 1.39.2) installed to
+a temporary prefix, image `alpine`, observed 2026-12-04.
+
+| Issue above | 1.39.2 |
+| --- | --- |
+| 1.6.6 delays completed guest commands | fixed: `exec -- true` returned in 0.06 s |
+| Deletion leaves the local image mounted | fixed: after `machine rm`, `hdiutil info` lists no `layers-cs` image |
+| Interactive stdin upload reports false success | fixed: `printf archive \| exec --interactive -- dd of=/tmp/w.tar` created the file |
+| `machine cp` reports success without updating a running guest | fixed: the copied file exists in the running guest |
+| Intermittent immediate exec failure | not checked (not reproducible on demand) |
+| SDK ignores `MachineConfig.image`; SDK exec not interruptible | not checked (Monopole uses the CLI) |
+| `--net` machine cannot pull from a host-loopback registry | not checked |
+
+Also checked: `-v host:/in:ro` is readable and not writable, `-v host:/out:rw`
+writes reach the host, and `--net --allow-host api.github.com` reaches GitHub
+while `example.com` fails to resolve (`--allow-host` "implies --net").
+
+Status: Monopole's chunked `--secret-env` transfer, transfer retries, and disk
+image detach are no longer needed on 1.39.2, but stay while Monopole accepts
+CLI 1.6.13 and newer. Raising the minimum to 1.39.2 would allow removing them.
