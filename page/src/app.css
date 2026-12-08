@@ -1017,6 +1017,8 @@ ol {
 
 .m-permission .sc-approval-actions .sc-button {
   justify-content: flex-start;
+  padding: var(--sc-space-2) var(--sc-space-4);
+  line-height: 1.4;
   text-align: start;
   white-space: normal;
   overflow-wrap: anywhere;
