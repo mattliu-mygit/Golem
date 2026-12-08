@@ -112,6 +112,13 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
       setSending(false);
     }
   };
+  const waiting = () => chat().items.filter((item) => item.kind === "permission" && item.status === "waiting").length;
+  // The first unanswered request may have scrolled away: bring it into view and focus its first option.
+  const showWaiting = () => {
+    const card = document.querySelector<HTMLElement>("article.m-permission[data-waiting]");
+    card?.scrollIntoView?.({ block: "center" });
+    card?.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
+  };
   const stop = async () => {
     if (stoppingNow) return;
     stoppingNow = true;
@@ -134,7 +141,10 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
     if (status === "needs_you")
       return (
         <>
-          <span class="m-warning">Needs you</span>: answer the request above
+          <span class="m-warning">Needs you</span>:{" "}
+          <button type="button" class="m-link" onClick={showWaiting}>
+            {waiting() === 1 ? "1 request waiting" : `${waiting()} requests waiting`}
+          </button>
         </>
       );
     return null;
@@ -318,6 +328,7 @@ function Permission(props: { store: PageStore; chatId: string; agent: string; it
   return (
     <ApprovalCard
       class="m-permission"
+      data-waiting={props.item.status === "waiting" ? "" : undefined}
       title={props.item.title || "Permission"}
       source={`${props.agent} asks`}
       actions={
