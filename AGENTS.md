@@ -138,6 +138,9 @@ The entry point is `bin/monopole` (the binary `libexec/monopole`). Use command
 - `reflect` — proposal preview only
 - the JSON plugin actions Prompting Time runs, as `prompting-time-plugin.json`
   declares them, and `daemon`, which `bin/monopole-run` starts
+- the `experiment-*` actions and `skill-install`, which an agent drives with the
+  skill `skills/hill-climb/SKILL.md`; each experiment's dataset and arm skills
+  live in `<state>/experiments/<id>/`
 
 `score`, `backfill`, and `monitor` are plugin actions too: with `--print` or
 `--expect` they follow Prompting Time's confirmation and record a tool run;

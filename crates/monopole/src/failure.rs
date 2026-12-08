@@ -19,8 +19,9 @@ pub enum Failure {
     Other(String),
     /// A Python exception the port reproduces, as `<Type>: <message>`: exit 1.
     Exception(String),
-    /// A review decision lost the compare-and-swap on the review's revision (`ReviewConflict`):
-    /// exit 10, so the page reads the run again and asks again.
+    /// A review decision lost the compare-and-swap on the review's revision (`ReviewConflict`),
+    /// or an experiment's plan write or start lost it on the plan revision: exit 10, so the page
+    /// reads the run or experiment again and asks again.
     ReviewConflict(String),
     /// A terminal command that printed its own outcome and exits with this code.
     Silent(i32),

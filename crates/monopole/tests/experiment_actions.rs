@@ -1,0 +1,357 @@
+//! The experiment plugin actions through the binary: create an experiment, fix its plan through
+//! the problems `experiment-plan` names, start it through Prompting Time's confirmation, watch,
+//! cancel, and resume it; and `skill-install`'s backup, write, and undo. No daemon runs here, so
+//! no model is called.
+
+mod common;
+
+use std::path::{Path, PathBuf};
+
+use common::Plugin;
+use serde_json::{Value, json};
+
+fn write(path: PathBuf, text: &str) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+/// Items i1 to i3 in tune and i4 in dev, each with its answer, a fixed split, and the base and
+/// candidate arms' skills, in the experiment's folder.
+fn fill(folder: &Path) {
+    for n in 1..=4 {
+        let item = json!({"id": format!("i{n}"), "source": "slack",
+                          "at": format!("2026-11-0{n}T12:00:00Z"),
+                          "situation": format!("Should we ship {n}?")});
+        write(
+            folder.join(format!("data/items/i{n}.json")),
+            &item.to_string(),
+        );
+        let answer = json!({"id": format!("i{n}"), "real": format!("Reply {n}")});
+        write(
+            folder.join(format!("data/answers/i{n}.json")),
+            &answer.to_string(),
+        );
+    }
+    // The split's digest is the SHA-256 of its lists as sorted, compact JSON.
+    let lists = r#"{"dev":["i4"],"test":[],"tune":["i1","i2","i3"]}"#;
+    let mut split: Value = serde_json::from_str(lists).unwrap();
+    split["sha256"] = json!(hex::encode(<sha2::Sha256 as sha2::Digest>::digest(lists)));
+    split["fixed_at"] = json!("2026-12-01T00:00:00Z");
+    write(folder.join("data/split.json"), &split.to_string());
+    for arm in ["base", "candidate"] {
+        write(
+            folder.join(format!("skills/{arm}/SKILL.md")),
+            &format!("{arm}: write plainly.\n"),
+        );
+    }
+}
+
+fn plan(primary_metric: &str) -> String {
+    json!({
+        "question": "Do labeled examples help?",
+        "dataset": "data",
+        "split": "tune",
+        "arms": [{"id": "base", "skill_dir": "skills/base"},
+                 {"id": "candidate", "skill_dir": "skills/candidate"}],
+        "steps": [
+            {"name": "draft", "type": "draft", "provider": "devin", "model": "m"},
+            {"name": "judge", "type": "judge", "provider": "devin", "model": "m",
+             "judges": 2, "metrics": ["reasoning"]},
+        ],
+        "primary_metric": primary_metric,
+        "pilot_items": 1,
+    })
+    .to_string()
+}
+
+fn codes(printed: &Value) -> Vec<&str> {
+    printed["problems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["code"].as_str().unwrap())
+        .collect()
+}
+
+#[test]
+fn an_experiment_is_planned_through_its_problems_then_started_cancelled_and_resumed() {
+    let plugin = Plugin::bare();
+    let created = plugin
+        .run(&["experiment-new", "--question", "Do labeled examples help?"])
+        .json();
+    let id = created["experiment_id"].as_str().unwrap().to_string();
+    let folder = PathBuf::from(created["folder"].as_str().unwrap());
+    assert_eq!(folder, plugin.state().join("experiments").join(&id));
+    assert!(folder.join("data/items").is_dir() && folder.join("skills").is_dir());
+    assert_eq!(
+        (
+            &created["status"],
+            &created["plan_revision"],
+            &created["valid"]
+        ),
+        (&json!("draft"), &json!(1), &json!(false))
+    );
+    assert_eq!(
+        created["plan"]["dataset"],
+        json!(folder.join("data").display().to_string())
+    );
+    assert!(codes(&created).contains(&"missing_model"), "{created}");
+    fill(&folder);
+
+    // A plan with a problem is saved, relative paths resolved, and the problem is named.
+    let first = plugin
+        .run(&[
+            "experiment-plan",
+            "--item",
+            &id,
+            "--revision",
+            "1",
+            &plan("wording"),
+        ])
+        .json();
+    assert_eq!(
+        (&first["plan_revision"], &first["valid"]),
+        (&json!(2), &json!(false))
+    );
+    assert_eq!(codes(&first), ["unknown_primary_metric"]);
+    assert_eq!(
+        first["plan"]["arms"][1]["skill_dir"],
+        json!(folder.join("skills/candidate").display().to_string())
+    );
+    // A write at the revision read before it loses the compare-and-swap.
+    let stale = plugin.run(&[
+        "experiment-plan",
+        "--item",
+        &id,
+        "--revision",
+        "1",
+        &plan("x"),
+    ]);
+    assert_eq!(stale.code, 10, "{}", stale.err);
+    assert!(
+        stale
+            .err
+            .contains("plan revision conflict: expected 1, current 2")
+    );
+    let fixed = plugin
+        .run(&[
+            "experiment-plan",
+            "--item",
+            &id,
+            "--revision",
+            "2",
+            &plan("reasoning"),
+        ])
+        .json();
+    assert_eq!(
+        (&fixed["plan_revision"], &fixed["valid"], &fixed["problems"]),
+        (&json!(3), &json!(true), &json!([]))
+    );
+    let read = plugin.run(&["experiment-plan", "--item", &id]).json();
+    assert_eq!(read["plan"], fixed["plan"]);
+
+    // Start confirms first; a dataset change after the confirmation asks again.
+    let start = |tail: &[&str]| {
+        let mut args = vec!["experiment-start", "--item", id.as_str(), "--revision", "3"];
+        args.extend(tail);
+        plugin.run(&args)
+    };
+    let fingerprint = start(&["--print"]).fingerprint();
+    let request =
+        std::fs::read_to_string(plugin.state().join("experiment-start-request.json")).unwrap();
+    assert!(request.contains(&format!("\"experiment_id\": \"{id}\"")));
+    assert!(request.contains("12 model calls"), "{request}");
+    let status = plugin.run(&["experiment-status", "--item", &id]).json();
+    assert_eq!(status["status"], "draft");
+    write(
+        folder.join("data/answers/i1.json"),
+        r#"{"id": "i1", "real": "Changed"}"#,
+    );
+    assert_eq!(start(&["--expect", &fingerprint]).code, 13);
+    let fingerprint = start(&["--print"]).fingerprint();
+    let started = start(&["--expect", &fingerprint]).json();
+    assert_eq!(
+        started,
+        json!({"format": 1, "experiment_id": id, "status": "pilot",
+               "route": format!("/hillclimbs/{id}")})
+    );
+
+    let status = plugin.run(&["experiment-status", "--item", &id]).json();
+    assert_eq!(
+        (
+            &status["status"],
+            &status["progress"],
+            &status["event_count"]
+        ),
+        (&json!("pilot"), &Value::Null, &json!(0))
+    );
+    assert_eq!(status["question"], "Do labeled examples help?");
+    // Only a draft's plan changes or starts, and there is no result yet.
+    let late = plugin.run(&[
+        "experiment-plan",
+        "--item",
+        &id,
+        "--revision",
+        "3",
+        &plan("x"),
+    ]);
+    assert_eq!(late.code, 10, "{}", late.err);
+    assert!(late.err.contains("only a draft's plan can change"));
+    assert_eq!(start(&["--print"]).code, 1);
+    let results = plugin.run(&["experiment-results", "--item", &id]);
+    assert_eq!(results.code, 1);
+    assert!(results.err.contains("it has no result yet"));
+
+    let cancelled = plugin.run(&["experiment-cancel", "--item", &id]).json();
+    assert_eq!(cancelled["status"], "cancelled");
+    let resume = |tail: &[&str]| {
+        let mut args = vec!["experiment-resume", "--item", id.as_str()];
+        args.extend(tail);
+        plugin.run(&args)
+    };
+    let fingerprint = resume(&["--print"]).fingerprint();
+    assert_eq!(
+        resume(&["--expect", &fingerprint]).json()["status"],
+        "pilot"
+    );
+    assert_eq!(resume(&["--print"]).code, 1, "a pilot doesn't resume");
+
+    let listed = plugin.run(&["experiments"]).json();
+    assert_eq!(listed["experiments"][0]["experiment_id"], json!(id));
+    let missing = plugin.run(&["experiment-status", "--item", "exp-none"]);
+    assert_eq!(missing.code, 1);
+    assert!(missing.err.contains("There is no experiment exp-none"));
+}
+
+/// A finished experiment whose candidate arm the accept rule took, written straight into the
+/// run database.
+fn finished(plugin: &Plugin) {
+    plugin.run(&["experiments"]).json();
+    let pinned = json!({
+        "plan": {"question": "q", "split": "dev"},
+        "skills": {"base": "OLD\n", "candidate": "NEW\n"},
+        "dataset_sha256": "x",
+    });
+    let result = json!({
+        "comparison": {"verdict": "candidate vs base: +0.40",
+                       "arms": [{"arm": "candidate", "accepted": true}]},
+    });
+    rusqlite::Connection::open(plugin.db())
+        .unwrap()
+        .execute(
+            "INSERT INTO experiments (experiment_id, status, created_at, plan, pinned_plan, \
+             plan_revision, result) VALUES ('exp-done', 'done', '2026-12-04T00:00:00+00:00', ?, \
+             ?, 1, ?)",
+            (
+                pinned["plan"].to_string(),
+                pinned.to_string(),
+                result.to_string(),
+            ),
+        )
+        .unwrap();
+}
+
+#[test]
+fn skill_install_backs_up_the_skill_then_writes_the_tested_skill_and_can_be_undone() {
+    let plugin = Plugin::bare();
+    finished(&plugin);
+    let skills = plugin.folder.path().join("home/.claude/skills");
+    write(skills.join("voice/SKILL.md"), "OLD\n");
+    write(skills.join("voice/notes.md"), "kept\n");
+    let install = |name: &str, label: &str, tail: &[&str]| {
+        let mut args = vec![
+            "skill-install",
+            "--item",
+            "exp-done",
+            "--arm",
+            "candidate",
+            "--name",
+            name,
+            "--label",
+            label,
+        ];
+        args.extend(tail);
+        plugin.run(&args)
+    };
+
+    let fingerprint = install("voice", "labeled", &["--print"]).fingerprint();
+    let request: Value = serde_json::from_str(
+        &std::fs::read_to_string(plugin.state().join("skill-install-request.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        (&request["current"], &request["new"], &request["accepted"]),
+        (&json!("OLD\n"), &json!("NEW\n"), &json!(true))
+    );
+    // The skill changed after the confirmation, so it asks again.
+    write(skills.join("voice/SKILL.md"), "EDITED\n");
+    assert_eq!(
+        install("voice", "labeled", &["--expect", &fingerprint]).code,
+        13
+    );
+    let fingerprint = install("voice", "labeled", &["--print"]).fingerprint();
+    let installed = install("voice", "labeled", &["--expect", &fingerprint]).json();
+
+    let backup = PathBuf::from(installed["backup"].as_str().unwrap());
+    let backups = plugin.folder.path().join("home/.claude/skill-backups");
+    assert!(backup.starts_with(&backups), "{}", backup.display());
+    assert!(backup.ends_with("voice"));
+    let dated = backup
+        .parent()
+        .unwrap()
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert!(
+        dated.ends_with("-before-labeled") && dated.len() == 25,
+        "{dated}"
+    );
+    let read = |path: PathBuf| std::fs::read_to_string(path).unwrap();
+    assert_eq!(read(backup.join("SKILL.md")), "EDITED\n");
+    assert_eq!(read(backup.join("notes.md")), "kept\n");
+    assert_eq!(read(skills.join("voice/SKILL.md")), "NEW\n");
+    assert_eq!(read(skills.join("voice/notes.md")), "kept\n");
+    assert_eq!(
+        installed["skill"],
+        json!(skills.join("voice/SKILL.md").display().to_string())
+    );
+
+    // A second install under the same label would overwrite the backup, so it is refused.
+    let again = install("voice", "labeled", &["--print"]);
+    assert_eq!(again.code, 1);
+    assert!(again.err.contains("choose another --label"));
+
+    let undo = installed["undo"].as_str().unwrap();
+    let status = std::process::Command::new("/bin/sh")
+        .args(["-c", undo])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert_eq!(read(skills.join("voice/SKILL.md")), "EDITED\n");
+
+    // A new skill has nothing to back up; undo removes it.
+    let fingerprint = install("fresh", "first", &["--print"]).fingerprint();
+    let fresh = install("fresh", "first", &["--expect", &fingerprint]).json();
+    assert_eq!(fresh["backup"], Value::Null);
+    assert_eq!(read(skills.join("fresh/SKILL.md")), "NEW\n");
+    assert_eq!(
+        fresh["undo"],
+        json!(format!("rm -rf '{}'", skills.join("fresh").display()))
+    );
+
+    let base_only = plugin.run(&[
+        "skill-install",
+        "--item",
+        "exp-done",
+        "--arm",
+        "other",
+        "--name",
+        "voice",
+        "--label",
+        "x",
+        "--print",
+    ]);
+    assert_eq!(base_only.code, 1);
+    assert!(base_only.err.contains("has no arm other with a skill"));
+}

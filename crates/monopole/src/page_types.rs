@@ -214,6 +214,167 @@ pub struct ExecutionIdentity {
 
 #[derive(TS, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct ExperimentArmDiffResponse {
+    pub accepted: bool,
+    pub arm: String,
+    #[ts(type = r#""up" | "down" | "none""#)]
+    pub clears: String,
+    pub delta: f64,
+    pub hi: f64,
+    pub lo: f64,
+    pub mean: f64,
+    pub n: f64,
+}
+
+#[derive(TS, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExperimentCallsResponse {
+    pub failed: f64,
+    pub succeeded: f64,
+    pub total: f64,
+}
+
+#[derive(TS, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExperimentCardResponse {
+    pub created_at: String,
+    pub experiment_id: String,
+    pub question: String,
+    pub split: String,
+    #[ts(type = r#""draft" | "pilot" | "running" | "done" | "failed" | "cancelled""#)]
+    pub status: String,
+    pub verdict: Option<String>,
+}
+
+#[derive(TS, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExperimentComparisonResponse {
+    pub arms: Vec<ExperimentArmDiffResponse>,
+    pub base: String,
+    pub by_source: Vec<ExperimentSourceComparisonResponse>,
+    pub metric: String,
+    pub verdict: String,
+}
+
+#[derive(TS, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExperimentDisagreementResponse {
+    pub item: String,
+    pub scores: HashMap<String, Vec<f64>>,
+    pub source: String,
+    pub spread: f64,
+}
+
+#[derive(TS, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExperimentEventResponse {
+    pub at: String,
+    pub message: String,
+    pub phase: String,
+    pub sequence: f64,
+}
+
+#[derive(TS, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExperimentListResponse {
+    pub experiments: Vec<ExperimentCardResponse>,
+    #[ts(type = "1")]
+    pub format: f64,
+}
+
+#[derive(TS, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExperimentPlanResponse {
+    pub experiment_id: String,
+    pub folder: String,
+    #[ts(type = "1")]
+    pub format: f64,
+    #[ts(type = "{ [key in string]: unknown }")]
+    pub plan: HashMap<String, Value>,
+    pub plan_revision: f64,
+    pub problems: Vec<ExperimentProblemResponse>,
+    #[ts(type = r#""draft" | "pilot" | "running" | "done" | "failed" | "cancelled""#)]
+    pub status: String,
+    pub valid: bool,
+}
+
+#[derive(TS, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExperimentProblemResponse {
+    pub code: String,
+    pub message: String,
+}
+
+#[derive(TS, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExperimentProgressResponse {
+    pub failed: f64,
+    pub phase: String,
+    pub pilot_items: f64,
+    pub succeeded: f64,
+    pub total_calls: f64,
+}
+
+#[derive(TS, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExperimentResponse {
+    pub comparison: Option<ExperimentComparisonResponse>,
+    pub created_at: String,
+    pub error: Option<String>,
+    pub event_count: f64,
+    pub events: Vec<ExperimentEventResponse>,
+    pub experiment_id: String,
+    #[ts(type = "1")]
+    pub format: f64,
+    #[ts(type = "{ [key in string]: unknown }")]
+    pub plan: HashMap<String, Value>,
+    pub plan_revision: f64,
+    pub progress: Option<ExperimentProgressResponse>,
+    pub question: String,
+    pub ran_without: Vec<SafeguardExceptionResponse>,
+    #[ts(type = r#""draft" | "pilot" | "running" | "done" | "failed" | "cancelled""#)]
+    pub status: String,
+    pub suggestions: Vec<ExperimentSuggestionResponse>,
+}
+
+#[derive(TS, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExperimentResultsResponse {
+    pub accepted: Vec<String>,
+    pub base: String,
+    pub calls: ExperimentCallsResponse,
+    pub comparison: Option<ExperimentComparisonResponse>,
+    pub disagreements: Vec<ExperimentDisagreementResponse>,
+    pub error: Option<String>,
+    pub experiment_id: String,
+    #[ts(type = "1")]
+    pub format: f64,
+    pub primary_metric: String,
+    pub question: String,
+    pub ran_without: Vec<SafeguardExceptionResponse>,
+    pub split: String,
+    #[ts(type = r#""draft" | "pilot" | "running" | "done" | "failed" | "cancelled""#)]
+    pub status: String,
+}
+
+#[derive(TS, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExperimentSourceComparisonResponse {
+    pub arms: Vec<ExperimentArmDiffResponse>,
+    pub source: String,
+}
+
+// A placeholder until the page's suggestions card (Phase 6) settles what a suggestion holds;
+// `experiment-status` prints none yet.
+#[derive(TS, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExperimentSuggestionResponse {
+    pub kind: String,
+    pub message: String,
+}
+
+#[derive(TS, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GenerationAttemptResponse {
     pub attempt_id: String,
     pub candidate_revision: Option<String>,
@@ -916,6 +1077,13 @@ pub struct RunResponse {
 
 #[derive(TS, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct SafeguardExceptionResponse {
+    pub reason: String,
+    pub safeguard: String,
+}
+
+#[derive(TS, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ScopeDescriptorResponse {
     pub kind: String,
     pub patterns: Vec<String>,
@@ -1062,6 +1230,20 @@ pub fn render() -> String {
         EmptyReflectionResultResponse::decl(&config),
         EvaluatorRecordResponse::decl(&config),
         ExecutionIdentity::decl(&config),
+        ExperimentArmDiffResponse::decl(&config),
+        ExperimentCallsResponse::decl(&config),
+        ExperimentCardResponse::decl(&config),
+        ExperimentComparisonResponse::decl(&config),
+        ExperimentDisagreementResponse::decl(&config),
+        ExperimentEventResponse::decl(&config),
+        ExperimentListResponse::decl(&config),
+        ExperimentPlanResponse::decl(&config),
+        ExperimentProblemResponse::decl(&config),
+        ExperimentProgressResponse::decl(&config),
+        ExperimentResponse::decl(&config),
+        ExperimentResultsResponse::decl(&config),
+        ExperimentSourceComparisonResponse::decl(&config),
+        ExperimentSuggestionResponse::decl(&config),
         GenerationAttemptResponse::decl(&config),
         InferenceResponseDiagnosticResponse::decl(&config),
         InferenceStepAuditResponse::decl(&config),
@@ -1100,6 +1282,7 @@ pub fn render() -> String {
         RubricVerdict::decl(&config),
         RunConfig::decl(&config),
         RunResponse::decl(&config),
+        SafeguardExceptionResponse::decl(&config),
         ScopeDescriptorResponse::decl(&config),
         ScoreSummaryResponse::decl(&config),
         ScoringProgressResponse::decl(&config),
@@ -1201,6 +1384,53 @@ mod tests {
             check::<ModelCatalogResponse>(&catalog["models"], name);
             check::<RubricCatalog>(&catalog["rubrics"], name);
         }
+    }
+
+    #[test]
+    fn experiment_views_match_their_types() {
+        use crate::experiments::{actions, store::ExperimentStore};
+        use serde_json::json;
+        let folder = tempfile::tempdir().unwrap();
+        let store = ExperimentStore::open(&folder.path().join("runs.db")).unwrap();
+        let exception = json!({"safeguard": "item_at", "reason": "a test"});
+        let plan = json!({"question": "q", "split": "tune",
+                          "safeguards": {"exceptions": [exception]}});
+        let draft = store.create("exp-1", &plan).unwrap();
+        check::<ExperimentPlanResponse>(&actions::plan_view(&draft), "the plan");
+        check::<ExperimentResponse>(&actions::detail(&store, &draft).unwrap(), "a draft");
+        store.start("exp-1", 1).unwrap();
+        store
+            .record_progress(
+                "exp-1",
+                &json!({"phase": "running", "total_calls": 12, "pilot_items": 1}),
+            )
+            .unwrap();
+        store
+            .append_event("exp-1", "pilot_started", "Pilot", &json!({}))
+            .unwrap();
+        let diff = json!({"arm": "b", "n": 2, "mean": 3.5, "delta": 0.5, "lo": 0.1, "hi": 0.9,
+                          "clears": "up", "accepted": true});
+        let result = json!({
+            "base": "a",
+            "primary_metric": "reasoning",
+            "comparison": {"metric": "reasoning", "base": "a", "verdict": "b vs a: +0.50",
+                           "arms": [diff], "by_source": [{"source": "slack", "arms": [diff]}]},
+            "rows": [{"item": "i1", "source": "slack", "arm": "b",
+                      "scores": [{"reasoning": 3.0}, {"reasoning": 4.0}]}],
+            "calls": {"total": 12, "succeeded": 12, "failed": 0},
+            "ran_without": [exception],
+        });
+        store.finish("exp-1", &result).unwrap();
+        let done = store.get("exp-1").unwrap().unwrap();
+        let detail = actions::detail(&store, &done).unwrap();
+        check::<ExperimentResponse>(&detail, "a finished experiment");
+        assert_eq!(detail["progress"]["total_calls"], json!(12));
+        let results = actions::results_view(&done).unwrap();
+        assert_eq!(results["accepted"], json!(["b"]));
+        check::<ExperimentResultsResponse>(&results, "the results");
+        let list =
+            json!({"format": 1, "experiments": [actions::card(&done), actions::card(&draft)]});
+        check::<ExperimentListResponse>(&list, "the list");
     }
 
     #[test]
