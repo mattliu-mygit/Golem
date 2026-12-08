@@ -52,6 +52,8 @@ describe("a chat", () => {
     expect(within(read).getByText("Failed")).toBeInTheDocument();
     expect(screen.getByText(/answer the request above/)).toBeInTheDocument();
 
+    // The whole climb sits above the newest of the chat's two hill climbs.
+    expect(await screen.findByRole("region", { name: "Climb" })).toHaveTextContent("Climb · 2 experiments");
     // The newest of the chat's two hill climbs, as its own page shows it.
     const climb = screen.getByRole("article", { name: "Hill climb" });
     expect(within(climb).getByRole("heading", { name: "Does stating the point first help drafts?" })).toBeInTheDocument();
