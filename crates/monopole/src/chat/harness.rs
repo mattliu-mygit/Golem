@@ -3,8 +3,10 @@
 //!
 //! ```json
 //! {"chat_harness": "devin"}
-//! {"chat_harness": {"command": ["npx", "-y", "@zed-industries/claude-code-acp"], "env": {}}}
+//! {"chat_harness": "custom", "chat_harness_command": ["my-agent", "--acp"]}
 //! ```
+//!
+//! A chat row keeps the harness as a preset's name or `{"command", "env"}` (`setting`).
 //!
 //! Only `devin acp` was checked live (2026-12-08); the claude and codex adapters are unverified.
 //! A chat keeps the harness it was created with, since an ACP session loads only in the agent
@@ -23,7 +25,7 @@ const PRESETS: [(&str, &[&str]); 3] = [
     ("codex", &["npx", "-y", "@zed-industries/codex-acp"]),
 ];
 
-const SHAPE: &str = "devin, claude, codex, or {\"command\": [program, arguments...], \"env\": {}}";
+const SHAPE: &str = "devin, claude, codex, or custom";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Harness {
@@ -89,11 +91,24 @@ impl Harness {
         }
     }
 
-    /// The harness the settings choose: `chat_harness`, else devin.
+    /// The harness the settings choose: the `chat_harness` preset, else devin; `custom` runs
+    /// `chat_harness_command`.
     pub fn from_settings(settings: &Value) -> Result<Harness, String> {
-        match settings.get("chat_harness") {
-            None | Some(Value::Null) => Harness::from_setting(&json!(DEFAULT)),
-            Some(value) => Harness::from_setting(value),
+        match settings
+            .get("chat_harness")
+            .and_then(Value::as_str)
+            .map(str::trim)
+        {
+            None | Some("") => Harness::from_setting(&json!(DEFAULT)),
+            Some("custom") => {
+                let command = settings
+                    .get("chat_harness_command")
+                    .cloned()
+                    .unwrap_or(json!([]));
+                Harness::from_setting(&json!({"command": command}))
+                    .map_err(|_| "chat_harness_command must be the custom agent's program and its arguments, one per line".to_string())
+            }
+            Some(name) => Harness::from_setting(&json!(name)),
         }
     }
 

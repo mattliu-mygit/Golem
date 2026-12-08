@@ -94,8 +94,8 @@ fn save_settings_refuses_what_does_not_fit_and_keeps_the_saved_file() {
         ),
         (json!({"chat_harness": "gpt"}), "chat_harness must be"),
         (
-            json!({"chat_harness": {"command": []}}),
-            "chat_harness.command must be",
+            json!({"chat_harness": "custom"}),
+            "chat_harness_command must be",
         ),
     ] {
         let refused = plugin.run(&["save-settings", &changes.to_string()]);
@@ -126,12 +126,11 @@ fn save_settings_keeps_a_chat_harness_preset_or_custom_command() {
     let plugin = Plugin::new();
     let preset = plugin.run(&["save-settings", r#"{"chat_harness": " codex "}"#]);
     assert_eq!(preset.json()["chat_harness"], "codex");
-    let custom = json!({"chat_harness": {"command": ["my-agent", "--acp"]}}).to_string();
+    let custom = json!({"chat_harness": "custom", "chat_harness_command": ["my-agent", "--acp"]})
+        .to_string();
     let saved = plugin.run(&["save-settings", &custom]).json();
-    assert_eq!(
-        saved["chat_harness"],
-        json!({"command": ["my-agent", "--acp"], "env": {}})
-    );
+    assert_eq!(saved["chat_harness"], "custom");
+    assert_eq!(saved["chat_harness_command"], json!(["my-agent", "--acp"]));
 }
 
 #[test]

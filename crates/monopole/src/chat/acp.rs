@@ -138,7 +138,10 @@ pub struct PermissionOption {
 /// A `session/request_permission` request: what the agent wants to do and the answers it offers.
 #[derive(Debug, PartialEq)]
 pub struct Permission {
+    /// The tool call's title, empty when the request names none.
     pub title: String,
+    /// The tool call the request is about, whose earlier `tool_call` update may carry the title.
+    pub tool_call_id: Option<String>,
     pub options: Vec<PermissionOption>,
 }
 
@@ -156,12 +159,14 @@ pub fn permission(params: &Value) -> Permission {
             })
         })
         .collect();
-    let title = params["toolCall"]["title"]
-        .as_str()
-        .filter(|title| !title.is_empty())
-        .unwrap_or("The agent asks for permission");
     Permission {
-        title: title.to_string(),
+        title: params["toolCall"]["title"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string(),
+        tool_call_id: params["toolCall"]["toolCallId"]
+            .as_str()
+            .map(str::to_string),
         options,
     }
 }
@@ -423,10 +428,12 @@ mod tests {
                 },
             ]
         );
+        let bare = permission(&json!({"toolCall": {"toolCallId": "c9"}}));
         assert_eq!(
-            permission(&json!({})).title,
-            "The agent asks for permission"
+            (bare.title.as_str(), bare.tool_call_id.as_deref()),
+            ("", Some("c9"))
         );
+        assert_eq!(permission(&json!({})).title, "");
         assert_eq!(request_key(&json!(101)), "101");
         assert_eq!(request_key(&json!("r-1")), "r-1");
         assert_eq!(selected("allow")["outcome"]["optionId"], "allow");

@@ -357,8 +357,20 @@ fn turn(store: &ChatStore, id: &str, agent: &mut Agent, stop: &AtomicBool) -> Re
                                    "kind": option.kind})
                         })
                         .collect();
+                    // Devin's request may name only the tool call; its title came with the call.
+                    let title = Some(asked.title.clone())
+                        .filter(|title| !title.is_empty())
+                        .or_else(|| {
+                            let call = asked.tool_call_id.as_deref()?;
+                            store.items(id).ok()?.iter().rev().find_map(|item| {
+                                (item["kind"] == "tool" && item["tool_call_id"] == call)
+                                    .then(|| item["title"].as_str().map(str::to_string))
+                                    .flatten()
+                            })
+                        })
+                        .unwrap_or_else(|| "The agent asks for permission".into());
                     let item = json!({"request_id": acp::request_key(&request),
-                                      "title": asked.title, "options": options,
+                                      "title": title, "options": options,
                                       "status": "waiting"});
                     pending.push((store.add_item(id, "permission", &item)?, request));
                     store.move_status(id, "running", "needs_you")?;
