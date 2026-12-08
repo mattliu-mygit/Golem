@@ -149,6 +149,73 @@ enum Action {
         #[command(flatten)]
         confirm: confirm::Flags,
     },
+    /// Every experiment, newest first
+    Experiments,
+    /// Create an experiment folder (data/ and skills/) and a draft plan
+    ExperimentNew {
+        /// The question the experiment answers
+        #[arg(long)]
+        question: Option<String>,
+    },
+    /// Read an experiment's plan and its problems, or replace it given --revision and the plan
+    ExperimentPlan {
+        #[arg(long = "item", value_name = "EXPERIMENT_ID")]
+        item: String,
+        /// The plan revision read; required with a new plan
+        #[arg(long, requires = "plan")]
+        revision: Option<i64>,
+        /// The new plan as one JSON argument; relative paths resolve under its folder
+        #[arg(requires = "revision")]
+        plan: Option<String>,
+    },
+    /// Start a draft experiment whose plan is valid; the daemon runs it
+    ExperimentStart {
+        #[arg(long = "item", value_name = "EXPERIMENT_ID")]
+        item: String,
+        /// The plan revision read
+        #[arg(long)]
+        revision: i64,
+        #[command(flatten)]
+        confirm: confirm::Flags,
+    },
+    /// An experiment's plan, progress counts, newest events, and comparison
+    ExperimentStatus {
+        #[arg(long = "item", value_name = "EXPERIMENT_ID")]
+        item: String,
+    },
+    /// An experiment's comparison, verdict, accepted arms, and most-disagreed items
+    ExperimentResults {
+        #[arg(long = "item", value_name = "EXPERIMENT_ID")]
+        item: String,
+    },
+    /// Cancel an experiment; the daemon stops its calls
+    ExperimentCancel {
+        #[arg(long = "item", value_name = "EXPERIMENT_ID")]
+        item: String,
+    },
+    /// Run a failed or cancelled experiment again, keeping its succeeded calls
+    ExperimentResume {
+        #[arg(long = "item", value_name = "EXPERIMENT_ID")]
+        item: String,
+        #[command(flatten)]
+        confirm: confirm::Flags,
+    },
+    /// Install a finished experiment's arm as ~/.claude/skills/<name>/SKILL.md, backing up the
+    /// skill's folder first
+    SkillInstall {
+        #[arg(long = "item", value_name = "EXPERIMENT_ID")]
+        item: String,
+        #[arg(long)]
+        arm: String,
+        /// The skill's folder name under ~/.claude/skills
+        #[arg(long)]
+        name: String,
+        /// Names the backup: ~/.claude/skill-backups/<date>-before-<label>/
+        #[arg(long)]
+        label: String,
+        #[command(flatten)]
+        confirm: confirm::Flags,
+    },
     /// Execute run stages until stopped (Prompting Time's start command, through
     /// bin/monopole-run)
     Daemon,
@@ -617,6 +684,56 @@ fn run(action: Action) -> Result<()> {
                 draft_revision.as_deref(),
                 &confirm,
             )? {
+                print_json(&found);
+            }
+        }
+        Action::Experiments => print_json(&experiments::actions::list(&run_db)?),
+        Action::ExperimentNew { question } => print_json(&experiments::actions::new_experiment(
+            &run_db,
+            question.as_deref(),
+        )?),
+        Action::ExperimentPlan {
+            item,
+            revision,
+            plan,
+        } => print_json(&experiments::actions::plan(
+            &run_db,
+            &item,
+            plan.as_deref().zip(revision),
+        )?),
+        Action::ExperimentStart {
+            item,
+            revision,
+            confirm,
+        } => {
+            if let Some(found) = experiments::actions::start(&run_db, &item, revision, &confirm)? {
+                print_json(&found);
+            }
+        }
+        Action::ExperimentStatus { item } => {
+            print_json(&experiments::actions::status(&run_db, &item)?)
+        }
+        Action::ExperimentResults { item } => {
+            print_json(&experiments::actions::results(&run_db, &item)?)
+        }
+        Action::ExperimentCancel { item } => {
+            print_json(&experiments::actions::cancel(&run_db, &item)?)
+        }
+        Action::ExperimentResume { item, confirm } => {
+            if let Some(found) = experiments::actions::resume(&run_db, &item, &confirm)? {
+                print_json(&found);
+            }
+        }
+        Action::SkillInstall {
+            item,
+            arm,
+            name,
+            label,
+            confirm,
+        } => {
+            if let Some(found) =
+                experiments::install::install(&run_db, &item, &arm, &name, &label, &confirm)?
+            {
                 print_json(&found);
             }
         }

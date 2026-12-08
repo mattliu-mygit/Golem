@@ -62,10 +62,7 @@ CREATE TABLE IF NOT EXISTS experiment_events (
 ";
 
 /// One `experiments` row, with the JSON columns parsed.
-#[allow(
-    dead_code,
-    reason = "the experiment plugin actions read the other columns"
-)]
+#[allow(dead_code, reason = "stage_claim is read only by tests")]
 #[derive(Debug, Clone)]
 pub struct Experiment {
     pub experiment_id: String,
@@ -367,22 +364,82 @@ impl ExperimentStore {
     }
 }
 
-/// The writes an experiment's setup makes before the daemon runs it.
-#[allow(dead_code, reason = "the experiment plugin actions call these")]
+/// A new experiment ID, which names its folder before its row exists.
+pub fn new_id() -> String {
+    let mut bytes = [0u8; 4];
+    getrandom(&mut bytes);
+    format!("exp-{}", hex::encode(bytes))
+}
+
+/// The writes and reads the experiment plugin actions make.
 impl ExperimentStore {
-    /// A new draft holding `plan` at revision 1.
-    pub fn create(&self, plan: &Value) -> StoreResult<Experiment> {
+    /// A new draft `id` holding `plan` at revision 1.
+    pub fn create(&self, id: &str, plan: &Value) -> StoreResult<Experiment> {
         let encoded = object(plan, "plan")?;
-        let mut bytes = [0u8; 4];
-        getrandom(&mut bytes);
-        let id = format!("exp-{}", hex::encode(bytes));
         let connection = self.lock();
         connection.execute(
             "INSERT INTO experiments (experiment_id, status, created_at, plan, plan_revision) \
              VALUES (?, 'draft', ?, ?, 1)",
             params![id, now(), encoded],
         )?;
-        Self::row(&connection, &id)
+        Self::row(&connection, id)
+    }
+
+    /// Every experiment, newest first.
+    pub fn list(&self) -> StoreResult<Vec<Experiment>> {
+        let connection = self.lock();
+        let mut statement =
+            connection.prepare("SELECT * FROM experiments ORDER BY created_at DESC, rowid DESC")?;
+        let rows = statement.query_map([], row_to_experiment)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The newest `limit` events, oldest first, and how many the experiment keeps.
+    pub fn events(&self, id: &str, limit: i64) -> StoreResult<(Vec<Value>, i64)> {
+        let connection = self.lock();
+        let count: i64 = connection.query_row(
+            "SELECT COUNT(*) FROM experiment_events WHERE experiment_id = ?",
+            params![id],
+            |row| row.get(0),
+        )?;
+        let mut statement = connection.prepare(
+            "SELECT sequence, at, phase, message FROM experiment_events \
+             WHERE experiment_id = ? ORDER BY sequence DESC LIMIT ?",
+        )?;
+        let rows = statement.query_map(params![id, limit], |row| {
+            Ok(serde_json::json!({
+                "sequence": row.get::<_, i64>(0)?,
+                "at": row.get::<_, String>(1)?,
+                "phase": row.get::<_, String>(2)?,
+                "message": row.get::<_, String>(3)?,
+            }))
+        })?;
+        let mut events = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        events.reverse();
+        Ok((events, count))
+    }
+
+    /// How many of the experiment's calls succeeded and how many failed.
+    pub fn call_counts(&self, id: &str) -> StoreResult<(i64, i64)> {
+        Ok(self.lock().query_row(
+            "SELECT COALESCE(SUM(status = 'succeeded'), 0), COALESCE(SUM(status = 'failed'), 0) \
+             FROM experiment_calls WHERE experiment_id = ?",
+            params![id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?)
+    }
+
+    /// Hands a failed or cancelled experiment back to the daemon as a pilot: its pinned plan
+    /// and succeeded calls are kept, so only the calls that didn't succeed run again.
+    pub fn resume(&self, id: &str) -> StoreResult<Experiment> {
+        let connection = self.lock();
+        let changed = connection.execute(
+            "UPDATE experiments SET status = 'pilot', stage_claim = NULL, error = NULL, \
+             result = NULL WHERE experiment_id = ? AND status IN ('failed', 'cancelled')",
+            params![id],
+        )?;
+        Self::moved(&connection, id, changed, "pilot")?;
+        Self::row(&connection, id)
     }
 
     /// Why a draft-only write at `expected_revision` changed nothing.
@@ -459,7 +516,7 @@ mod tests {
     }
 
     fn started(store: &ExperimentStore) -> String {
-        let draft = store.create(&json!({"question": "q"})).unwrap();
+        let draft = store.create(&new_id(), &json!({"question": "q"})).unwrap();
         store.start(&draft.experiment_id, 1).unwrap();
         draft.experiment_id
     }
@@ -475,7 +532,7 @@ mod tests {
     fn a_plan_round_trips_and_changes_only_at_its_revision_while_a_draft() {
         let (_folder, store) = store();
         let draft = store
-            .create(&json!({"question": "q", "steps": [1, 2]}))
+            .create(&new_id(), &json!({"question": "q", "steps": [1, 2]}))
             .unwrap();
         assert!(draft.experiment_id.starts_with("exp-"));
         assert_eq!((draft.status.as_str(), draft.plan_revision), ("draft", 1));
@@ -511,7 +568,7 @@ mod tests {
             ))
         );
         assert!(matches!(
-            store.create(&json!([])),
+            store.create(&new_id(), &json!([])),
             Err(StoreError::Invalid(_))
         ));
         assert_eq!(store.get("exp-none").unwrap().map(|e| e.status), None);
@@ -615,6 +672,41 @@ mod tests {
         ));
         let found = store.get(&id).unwrap().unwrap();
         assert_eq!((found.status.as_str(), found.error), ("cancelled", None));
+    }
+
+    #[test]
+    fn a_failed_experiment_resumes_as_a_pilot_keeping_its_calls_and_events() {
+        let (_folder, store) = store();
+        let id = started(&store);
+        assert!(matches!(store.resume(&id), Err(StoreError::Conflict(_))));
+        let row = |call_id: &'static str| CallRow {
+            call_id,
+            step: "draft",
+            item_id: "i1",
+            arm_id: Some("base"),
+        };
+        store
+            .record_call(&id, &row("draft/i1/base"), true, &json!({"answer": {}}))
+            .unwrap();
+        store
+            .record_call(&id, &row("draft/i1/x"), false, &json!({"error": "boom"}))
+            .unwrap();
+        assert_eq!(store.call_counts(&id).unwrap(), (1, 1));
+        for phase in ["pilot_started", "failed", "resumed"] {
+            store.append_event(&id, phase, phase, &json!({})).unwrap();
+        }
+        let (events, count) = store.events(&id, 2).unwrap();
+        assert_eq!(count, 3);
+        let phases: Vec<&Value> = events.iter().map(|e| &e["phase"]).collect();
+        assert_eq!(phases, [&json!("failed"), &json!("resumed")]);
+        store.fail(&id, "boom", Some(&json!({"rows": []}))).unwrap();
+        let resumed = store.resume(&id).unwrap();
+        assert_eq!(
+            (resumed.status.as_str(), resumed.error, resumed.result),
+            ("pilot", None, None)
+        );
+        assert_eq!(store.call_counts(&id).unwrap(), (1, 1));
+        assert_eq!(store.list().unwrap()[0].experiment_id, id);
     }
 
     #[test]

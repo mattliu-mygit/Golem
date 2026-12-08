@@ -1,0 +1,536 @@
+//! The plugin actions an agent or the page drives experiments with: create one, read and replace
+//! its draft plan, start it, watch it, read its result, cancel and resume it. They write the run
+//! database and the experiment's folder and exit; the daemon runs the experiment.
+//!
+//! Each experiment has a folder, `<state>/experiments/<id>/`, holding `data/` (the dataset) and
+//! `skills/` (one folder per arm). A plan's relative `dataset` and `skill_dir` paths are saved
+//! resolved against that folder, so the daemon and the page always read absolute paths.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::{Value, json};
+
+use super::Checked;
+use super::store::{Experiment, ExperimentStore, new_id};
+use crate::confirm;
+use crate::failure::{Failure, Result, configuration, refused};
+use crate::runs::store::StoreError;
+
+/// The newest events `experiment-status` shows.
+const EVENTS_SHOWN: i64 = 20;
+/// The items `experiment-results` lists where the judges disagreed most.
+const DISAGREEMENTS_SHOWN: usize = 5;
+
+pub(super) fn open(path: &Path) -> Result<ExperimentStore> {
+    ExperimentStore::open(path).map_err(|e| configuration(e.to_string()))
+}
+
+pub(super) fn refusal(error: StoreError) -> Failure {
+    match error {
+        StoreError::Database(text) => Failure::Other(text),
+        StoreError::Conflict(text) | StoreError::Invalid(text) => refused(text),
+    }
+}
+
+/// A plan write or start that lost the compare-and-swap on the plan revision: exit 10, so the
+/// reader reads the experiment again.
+fn revision_conflict(error: StoreError) -> Failure {
+    match error {
+        StoreError::Conflict(text) => {
+            Failure::ReviewConflict(format!("{text}. Read the experiment again and retry."))
+        }
+        other => refusal(other),
+    }
+}
+
+pub(super) fn experiment(store: &ExperimentStore, id: &str) -> Result<Experiment> {
+    store
+        .get(id)
+        .map_err(refusal)?
+        .ok_or_else(|| refused(format!("There is no experiment {id}.")))
+}
+
+/// The experiment's folder in the state folder.
+pub fn folder(id: &str) -> PathBuf {
+    crate::state::state_dir().join("experiments").join(id)
+}
+
+fn route(id: &str) -> String {
+    format!("/hillclimbs/{id}")
+}
+
+/// The plan with a relative `dataset` and each relative `skill_dir` made absolute under
+/// `folder`; absolute and `~/` paths stay as they are.
+fn resolve_paths(mut plan: Value, folder: &Path) -> Value {
+    let resolve = |value: &mut Value| {
+        let resolved = value
+            .as_str()
+            .filter(|path| !path.is_empty() && !path.starts_with('/') && !path.starts_with("~/"))
+            .map(|path| folder.join(path).display().to_string());
+        if let Some(resolved) = resolved {
+            *value = json!(resolved);
+        }
+    };
+    if let Some(dataset) = plan.get_mut("dataset") {
+        resolve(dataset);
+    }
+    if let Some(arms) = plan.get_mut("arms").and_then(Value::as_array_mut) {
+        for arm in arms {
+            if let Some(dir) = arm.get_mut("skill_dir") {
+                resolve(dir);
+            }
+        }
+    }
+    plan
+}
+
+/// A new experiment's plan: two arms and the built-in steps, with the models left for the agent
+/// to choose.
+fn draft_plan(question: &str) -> Value {
+    json!({
+        "question": question,
+        "dataset": "data",
+        "split": "tune",
+        "arms": [
+            {"id": "base", "skill_dir": "skills/base"},
+            {"id": "candidate", "skill_dir": "skills/candidate"},
+        ],
+        "steps": [
+            {"name": "draft", "type": "draft", "provider": "devin", "model": ""},
+            {"name": "judge", "type": "judge", "provider": "devin", "model": "", "judges": 2,
+             "metrics": ["reasoning"]},
+        ],
+        "primary_metric": "reasoning",
+        "pilot_items": 2,
+    })
+}
+
+fn question(plan: &Value) -> &str {
+    plan["question"].as_str().unwrap_or_default()
+}
+
+/// The safeguards the plan turns off, each with its reason.
+fn exceptions(plan: &Value) -> Vec<Value> {
+    plan["safeguards"]["exceptions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|exception| {
+            Some(json!({
+                "safeguard": exception["safeguard"].as_str()?,
+                "reason": exception["reason"].as_str()?,
+            }))
+        })
+        .collect()
+}
+
+fn listed(problems: &[super::plan::Problem]) -> String {
+    problems
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// `experiment-new` and `experiment-plan`'s answer: the plan and every problem `check` finds in
+/// it and the folders it names.
+pub fn plan_view(found: &Experiment) -> Value {
+    let problems: Vec<Value> = match super::check(&found.plan) {
+        Ok(_) => Vec::new(),
+        Err(problems) => problems
+            .iter()
+            .map(|p| json!({"code": p.code, "message": p.message}))
+            .collect(),
+    };
+    json!({
+        "format": 1,
+        "experiment_id": found.experiment_id,
+        "status": found.status,
+        "folder": folder(&found.experiment_id).display().to_string(),
+        "plan_revision": found.plan_revision,
+        "plan": found.plan,
+        "valid": problems.is_empty(),
+        "problems": problems,
+    })
+}
+
+/// `experiment-new`: a folder with empty `data/items`, `data/answers`, and `skills`, and a draft
+/// plan that names them.
+pub fn new_experiment(path: &Path, question: Option<&str>) -> Result<Value> {
+    let store = open(path)?;
+    let id = new_id();
+    let folder = folder(&id);
+    for sub in ["data/items", "data/answers", "skills"] {
+        std::fs::create_dir_all(folder.join(sub))?;
+    }
+    let plan = resolve_paths(draft_plan(question.unwrap_or_default()), &folder);
+    let created = store.create(&id, &plan).map_err(refusal)?;
+    let _ = crate::notify_runs_changed();
+    Ok(plan_view(&created))
+}
+
+/// `experiment-plan`: the plan, or, given the revision read and a new plan, the plan saved in
+/// its place. A plan with problems is saved too, so it can be fixed in steps; only a valid plan
+/// starts.
+pub fn plan(path: &Path, id: &str, replace: Option<(&str, i64)>) -> Result<Value> {
+    let store = open(path)?;
+    let found = experiment(&store, id)?;
+    let Some((text, revision)) = replace else {
+        return Ok(plan_view(&found));
+    };
+    let plan: Value =
+        serde_json::from_str(text).map_err(|e| refused(format!("The plan is not JSON: {e}")))?;
+    if !plan.is_object() {
+        return Err(refused("The plan must be a JSON object."));
+    }
+    let plan = resolve_paths(plan, &folder(id));
+    let saved = store
+        .save_plan(id, &plan, revision)
+        .map_err(revision_conflict)?;
+    let _ = crate::notify_runs_changed();
+    Ok(plan_view(&saved))
+}
+
+/// The start request the user confirms: what runs and what it spends, plus the plan and the
+/// dataset's digest, so a change to either changes the fingerprint.
+fn start_request(found: &Experiment, checked: &Checked) -> Value {
+    let plan = &checked.plan;
+    let items = checked.dataset.items.len();
+    let calls: usize = plan
+        .steps
+        .iter()
+        .map(|step| match step.kind.as_str() {
+            "judge" => items * step.judges.unwrap_or(1),
+            _ => items * plan.arms.len(),
+        })
+        .sum();
+    let steps: Vec<String> = plan
+        .steps
+        .iter()
+        .map(|step| format!("{} ({}: {})", step.name, step.provider, step.model))
+        .collect();
+    json!({
+        "action": "experiment-start",
+        "experiment_id": found.experiment_id,
+        "plan_revision": found.plan_revision,
+        "question": plan.question,
+        "split": plan.split,
+        "items": items,
+        "arms": plan.arms.iter().map(|arm| arm.id.as_str()).collect::<Vec<_>>(),
+        "steps": steps,
+        "ran_without": plan.safeguards.exceptions,
+        "starts": format!(
+            "A pilot on the first {} of {items} items through every step and arm, then the full \
+             run: {calls} model calls in all, each spending on its step's provider.",
+            plan.pilot_items.min(items)
+        ),
+        "dataset_sha256": checked.dataset.sha256,
+        "plan": found.plan,
+    })
+}
+
+/// `experiment-start`: hands a valid draft still at `revision` to the daemon.
+pub fn start(
+    path: &Path,
+    id: &str,
+    revision: i64,
+    flags: &confirm::Flags,
+) -> Result<Option<Value>> {
+    let store = open(path)?;
+    let found = experiment(&store, id)?;
+    if found.status != "draft" {
+        return Err(refused(format!(
+            "Experiment {id} is {}; only a draft starts. Resume a failed or cancelled \
+             experiment instead.",
+            found.status
+        )));
+    }
+    if found.plan_revision != revision {
+        return Err(Failure::ReviewConflict(format!(
+            "Experiment {id} plan revision conflict: expected {revision}, current {}. Read the \
+             experiment again and retry.",
+            found.plan_revision
+        )));
+    }
+    let checked = super::check(&found.plan).map_err(|problems| {
+        refused(format!(
+            "The plan has problems, so nothing started: {}",
+            listed(&problems)
+        ))
+    })?;
+    let text = confirm::request_text("experiment-start", vec![start_request(&found, &checked)]);
+    if !confirm::confirmed("experiment-start", &text, flags, &format!("start {id}"))? {
+        return Ok(None);
+    }
+    let started = store.start(id, revision).map_err(revision_conflict)?;
+    let _ = crate::notify_runs_changed();
+    Ok(Some(json!({
+        "format": 1,
+        "experiment_id": id,
+        "status": started.status,
+        "route": route(id),
+    })))
+}
+
+/// `experiment-status`, and the page's experiment: the plan, progress counts, the newest events,
+/// and the comparison once there is one.
+pub fn detail(store: &ExperimentStore, found: &Experiment) -> Result<Value> {
+    let id = found.experiment_id.as_str();
+    let (events, event_count) = store.events(id, EVENTS_SHOWN).map_err(refusal)?;
+    let progress = match &found.progress {
+        Some(progress) => {
+            let (succeeded, failed) = store.call_counts(id).map_err(refusal)?;
+            json!({
+                "phase": progress["phase"],
+                "total_calls": progress["total_calls"],
+                "pilot_items": progress["pilot_items"],
+                "succeeded": succeeded,
+                "failed": failed,
+            })
+        }
+        None => Value::Null,
+    };
+    let comparison = found
+        .result
+        .as_ref()
+        .map_or(Value::Null, |result| result["comparison"].clone());
+    Ok(json!({
+        "format": 1,
+        "experiment_id": id,
+        "status": found.status,
+        "created_at": found.created_at,
+        "question": question(&found.plan),
+        "plan_revision": found.plan_revision,
+        "plan": found.plan,
+        "progress": progress,
+        "error": found.error,
+        "events": events,
+        "event_count": event_count,
+        "comparison": comparison,
+        "ran_without": exceptions(&found.plan),
+        "suggestions": [],
+    }))
+}
+
+pub fn status(path: &Path, id: &str) -> Result<Value> {
+    let store = open(path)?;
+    let found = experiment(&store, id)?;
+    detail(&store, &found)
+}
+
+/// The items whose judges disagreed most on `metric`: per item, the widest gap between two
+/// judges' scores of the same arm, widest first, leaving out items where every judge agreed.
+fn disagreements(rows: &Value, metric: &str) -> Vec<Value> {
+    // (spread, item, source, each arm's scores)
+    let mut items: Vec<(f64, String, String, serde_json::Map<String, Value>)> = Vec::new();
+    for row in rows.as_array().into_iter().flatten() {
+        let item = row["item"].as_str().unwrap_or_default();
+        let scores: Vec<f64> = row["scores"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|judge| judge[metric].as_f64())
+            .collect();
+        let high = scores.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let low = scores.iter().copied().fold(f64::INFINITY, f64::min);
+        let spread = if scores.len() < 2 { 0.0 } else { high - low };
+        let found = items.iter().position(|(_, known, ..)| known == item);
+        let index = match found {
+            Some(index) => index,
+            None => {
+                let source = row["source"].as_str().unwrap_or_default().to_string();
+                items.push((0.0, item.to_string(), source, serde_json::Map::new()));
+                items.len() - 1
+            }
+        };
+        let entry = &mut items[index];
+        entry.0 = entry.0.max(spread);
+        entry.3.insert(
+            row["arm"].as_str().unwrap_or_default().into(),
+            json!(scores),
+        );
+    }
+    items.retain(|(spread, ..)| *spread > 0.0);
+    items.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    items
+        .into_iter()
+        .take(DISAGREEMENTS_SHOWN)
+        .map(|(spread, item, source, scores)| {
+            json!({"item": item, "source": source, "spread": spread, "scores": scores})
+        })
+        .collect()
+}
+
+/// `experiment-results`: the comparison with each arm's interval and verdict, the arms the
+/// accept rule takes, and the items the judges disagreed on most. A failed experiment's partial
+/// result is shown too.
+pub fn results_view(found: &Experiment) -> Result<Value> {
+    let id = &found.experiment_id;
+    let Some(result) = &found.result else {
+        return Err(refused(format!(
+            "Experiment {id} is {}; it has no result yet.",
+            found.status
+        )));
+    };
+    let comparison = &result["comparison"];
+    let accepted: Vec<&Value> = comparison["arms"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|arm| arm["accepted"] == json!(true))
+        .map(|arm| &arm["arm"])
+        .collect();
+    let metric = result["primary_metric"].as_str().unwrap_or_default();
+    Ok(json!({
+        "format": 1,
+        "experiment_id": id,
+        "status": found.status,
+        "question": question(&found.plan),
+        "split": found.plan["split"].as_str().unwrap_or_default(),
+        "base": result["base"],
+        "primary_metric": metric,
+        "comparison": comparison,
+        "accepted": accepted,
+        "disagreements": disagreements(&result["rows"], metric),
+        "calls": result["calls"],
+        "ran_without": result["ran_without"],
+        "error": found.error,
+    }))
+}
+
+pub fn results(path: &Path, id: &str) -> Result<Value> {
+    let store = open(path)?;
+    results_view(&experiment(&store, id)?)
+}
+
+/// `experiments`: one line per experiment, newest first.
+pub fn card(found: &Experiment) -> Value {
+    let verdict = found
+        .result
+        .as_ref()
+        .and_then(|result| result["comparison"]["verdict"].as_str());
+    json!({
+        "experiment_id": found.experiment_id,
+        "status": found.status,
+        "created_at": found.created_at,
+        "question": question(&found.plan),
+        "split": found.plan["split"].as_str().unwrap_or_default(),
+        "verdict": verdict,
+    })
+}
+
+pub fn list(path: &Path) -> Result<Value> {
+    let store = open(path)?;
+    let found = store.list().map_err(refusal)?;
+    Ok(json!({"format": 1, "experiments": found.iter().map(card).collect::<Vec<_>>()}))
+}
+
+/// `experiment-cancel`: the daemon stops the experiment's calls within one poll.
+pub fn cancel(path: &Path, id: &str) -> Result<Value> {
+    let store = open(path)?;
+    experiment(&store, id)?;
+    store.cancel(id).map_err(refusal)?;
+    let _ = crate::notify_runs_changed();
+    Ok(json!({"format": 1, "experiment_id": id, "status": "cancelled"}))
+}
+
+/// `experiment-resume`: hands a failed or cancelled experiment back to the daemon, which reruns
+/// only the calls that didn't succeed.
+pub fn resume(path: &Path, id: &str, flags: &confirm::Flags) -> Result<Option<Value>> {
+    let store = open(path)?;
+    let found = experiment(&store, id)?;
+    if !matches!(found.status.as_str(), "failed" | "cancelled") {
+        return Err(refused(format!(
+            "Experiment {id} is {}; only a failed or cancelled experiment resumes.",
+            found.status
+        )));
+    }
+    if found.pinned_plan.is_none()
+        && let Err(problems) = super::check(&found.plan)
+    {
+        return Err(refused(format!(
+            "The plan has problems, so nothing resumed; start a new experiment: {}",
+            listed(&problems)
+        )));
+    }
+    let (succeeded, failed) = store.call_counts(id).map_err(refusal)?;
+    let request = json!({
+        "action": "experiment-resume",
+        "experiment_id": id,
+        "status": found.status,
+        "error": found.error,
+        "question": question(&found.plan),
+        "plan_revision": found.plan_revision,
+        "succeeded_calls": succeeded,
+        "failed_calls": failed,
+        "starts": format!(
+            "The pilot, then the full run, again: the {succeeded} succeeded calls are kept and \
+             every other call runs, each spending on its step's provider."
+        ),
+    });
+    let text = confirm::request_text("experiment-resume", vec![request]);
+    if !confirm::confirmed("experiment-resume", &text, flags, &format!("resume {id}"))? {
+        return Ok(None);
+    }
+    let resumed = store.resume(id).map_err(refusal)?;
+    let _ = crate::notify_runs_changed();
+    Ok(Some(json!({
+        "format": 1,
+        "experiment_id": id,
+        "status": resumed.status,
+        "route": route(id),
+    })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relative_paths_resolve_under_the_folder_and_others_stay() {
+        let plan = json!({
+            "dataset": "data",
+            "arms": [{"id": "a", "skill_dir": "skills/a"}, {"id": "b", "skill_dir": "/abs/b"},
+                     {"id": "c", "skill_dir": "~/c"}, {"id": "d"}],
+        });
+        let resolved = resolve_paths(plan, Path::new("/exp"));
+        assert_eq!(resolved["dataset"], "/exp/data");
+        let dirs: Vec<&Value> = resolved["arms"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|arm| &arm["skill_dir"])
+            .collect();
+        assert_eq!(
+            dirs,
+            [
+                &json!("/exp/skills/a"),
+                &json!("/abs/b"),
+                &json!("~/c"),
+                &Value::Null
+            ]
+        );
+    }
+
+    #[test]
+    fn disagreements_rank_items_by_the_widest_judge_gap() {
+        let rows = json!([
+            {"item": "i1", "source": "slack", "arm": "base",
+             "scores": [{"reasoning": 3.0}, {"reasoning": 3.0}]},
+            {"item": "i1", "source": "slack", "arm": "b",
+             "scores": [{"reasoning": 2.0}, {"reasoning": 3.0}]},
+            {"item": "i2", "source": "github", "arm": "base",
+             "scores": [{"reasoning": 1.0}, {"reasoning": 4.0}]},
+            {"item": "i3", "source": "github", "arm": "base",
+             "scores": [{"reasoning": 4.0}, {"reasoning": 4.0}]},
+        ]);
+        let found = disagreements(&rows, "reasoning");
+        let ranked: Vec<(&Value, &Value)> =
+            found.iter().map(|d| (&d["item"], &d["spread"])).collect();
+        assert_eq!(
+            ranked,
+            [(&json!("i2"), &json!(3.0)), (&json!("i1"), &json!(1.0))]
+        );
+        assert_eq!(found[1]["scores"]["b"], json!([2.0, 3.0]));
+    }
+}

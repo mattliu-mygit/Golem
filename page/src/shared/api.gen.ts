@@ -31,6 +31,34 @@ export type EvaluatorRecordResponse = { evaluation_id: string, rationale: string
 
 export type ExecutionIdentity = { command: Array<string>, effort: string | null, environment: Array<NamedDigest>, execution_id: string, harness: "codex" | "claude", harness_version: string, image: string, image_digest: string, model: string, model_family: string, network_enabled: boolean, runtime_files: Array<NamedDigest>, schema_version: "1", timeout_seconds: number, workspace_digest: string, };
 
+export type ExperimentArmDiffResponse = { accepted: boolean, arm: string, clears: "up" | "down" | "none", delta: number, hi: number, lo: number, mean: number, n: number, };
+
+export type ExperimentCallsResponse = { failed: number, succeeded: number, total: number, };
+
+export type ExperimentCardResponse = { created_at: string, experiment_id: string, question: string, split: string, status: "draft" | "pilot" | "running" | "done" | "failed" | "cancelled", verdict: string | null, };
+
+export type ExperimentComparisonResponse = { arms: Array<ExperimentArmDiffResponse>, base: string, by_source: Array<ExperimentSourceComparisonResponse>, metric: string, verdict: string, };
+
+export type ExperimentDisagreementResponse = { item: string, scores: { [key in string]: Array<number> }, source: string, spread: number, };
+
+export type ExperimentEventResponse = { at: string, message: string, phase: string, sequence: number, };
+
+export type ExperimentListResponse = { experiments: Array<ExperimentCardResponse>, format: 1, };
+
+export type ExperimentPlanResponse = { experiment_id: string, folder: string, format: 1, plan: { [key in string]: unknown }, plan_revision: number, problems: Array<ExperimentProblemResponse>, status: "draft" | "pilot" | "running" | "done" | "failed" | "cancelled", valid: boolean, };
+
+export type ExperimentProblemResponse = { code: string, message: string, };
+
+export type ExperimentProgressResponse = { failed: number, phase: string, pilot_items: number, succeeded: number, total_calls: number, };
+
+export type ExperimentResponse = { comparison: ExperimentComparisonResponse | null, created_at: string, error: string | null, event_count: number, events: Array<ExperimentEventResponse>, experiment_id: string, format: 1, plan: { [key in string]: unknown }, plan_revision: number, progress: ExperimentProgressResponse | null, question: string, ran_without: Array<SafeguardExceptionResponse>, status: "draft" | "pilot" | "running" | "done" | "failed" | "cancelled", suggestions: Array<ExperimentSuggestionResponse>, };
+
+export type ExperimentResultsResponse = { accepted: Array<string>, base: string, calls: ExperimentCallsResponse, comparison: ExperimentComparisonResponse | null, disagreements: Array<ExperimentDisagreementResponse>, error: string | null, experiment_id: string, format: 1, primary_metric: string, question: string, ran_without: Array<SafeguardExceptionResponse>, split: string, status: "draft" | "pilot" | "running" | "done" | "failed" | "cancelled", };
+
+export type ExperimentSourceComparisonResponse = { arms: Array<ExperimentArmDiffResponse>, source: string, };
+
+export type ExperimentSuggestionResponse = { kind: string, message: string, };
+
 export type GenerationAttemptResponse = { attempt_id: string, candidate_revision: string | null, changed_paths: Array<string>, error: string | null, error_type: string | null, number: number, requested_writer: ModelDescriptor, resolved_backend: string | null, resolved_family: string | null, resolved_model: string | null, response_digest: string | null, response_excerpt: string | null, status: "succeeded" | "failed" | "cancelled", usage: { [key in string]: number }, };
 
 export type InferenceResponseDiagnosticResponse = { completion_details?: { [key in string]: number }, content_characters: number, finish_reason?: string | null, usage?: { [key in string]: number }, };
@@ -106,6 +134,8 @@ export type RubricVerdict = { baseline_score: number, candidate_score: number, d
 export type RunConfig = { candidate_budget: number, challenge_judge_models: Array<string>, force: boolean, judge_models: Array<string>, model_catalog_version: string, proposal_evaluator_model: string, proposal_model: string, rubric_catalog_version: string, rubrics: Array<string>, };
 
 export type RunResponse = { auto_run: boolean, created_at: string, current_stage_succeeded: boolean, data_selection: DataSelectionResponse | null, effective_config: EffectiveRunConfig | null, error: string | null, judging_plan: JudgingPlanResponse | null, judging_progress: JudgingProgressResponse | null, judging_result: JudgingProgressResponse | null, reflecting_progress: ReflectingProgressResponse | null, reflecting_result: ReflectionResultResponse | null, reflection_review: ReflectionReviewResponse | null, reflection_review_revision: number, run_config: RunConfig | null, run_id: string, scoring_progress: ScoringProgressResponse | null, scoring_result: ScoringResultResponse | null, status: "created" | "scoring" | "judging" | "reflecting" | "complete" | "failed" | "cancelled", turn_cohort: { [key in string]: unknown } | null, };
+
+export type SafeguardExceptionResponse = { reason: string, safeguard: string, };
 
 export type ScopeDescriptorResponse = { kind: string, patterns: Array<string>, target_id: string, };
 
