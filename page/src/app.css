@@ -1046,6 +1046,109 @@ ol {
   margin: var(--s-space-16) var(--s-space-24);
 }
 
+/* The chat's hill climbs, newest first; the one shown below is pressed. */
+.m-hc-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-block-size: 240px;
+  overflow: auto;
+}
+
+.m-hc-pick {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  gap: 2px var(--s-space-8);
+  align-items: center;
+  inline-size: 100%;
+  padding: var(--s-space-4) var(--s-space-8);
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.m-hc-pick:hover {
+  border-color: var(--s-border-muted);
+}
+
+.m-hc-pick[aria-pressed="true"] {
+  border-color: var(--s-border-interactive);
+  background: var(--s-surface-sunken);
+}
+
+.m-hc-pick-question {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.m-hc-pick-verdict {
+  grid-column: 3 / -1;
+}
+
+/* The Hill climbs list, a group per chat: a header that opens and closes it, then the chat's climb
+   chart and its hill climbs. */
+.m-hc-groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-space-12);
+}
+
+.m-hc-group {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--s-border-muted);
+  border-radius: 8px;
+  background: var(--s-surface);
+}
+
+.m-hc-group-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 2px var(--s-space-8);
+  align-items: baseline;
+  padding: var(--s-space-12) var(--s-space-16);
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.m-hc-group-head:focus-visible {
+  outline: 2px solid var(--s-border-interactive);
+}
+
+.m-hc-group-head > .m-facts,
+.m-hc-group-head > .m-hc-verdict-text {
+  grid-column: 2 / -1;
+}
+
+.m-hc-group-title {
+  overflow: hidden;
+  font-weight: var(--s-weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.m-hc-group-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-space-12);
+  padding: 0 var(--s-space-16) var(--s-space-16);
+}
+
+.m-hc-group-body .m-card {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: baseline;
+}
+
 .m-hc-pane {
   display: flex;
   flex-direction: column;

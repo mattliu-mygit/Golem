@@ -11,21 +11,30 @@ const fireEvent = {
 
 const ASKED = "Run bin/monopole experiment-start --item exp-0000run1";
 
+const head = (group: HTMLElement) => group.querySelector<HTMLButtonElement>(".m-hc-group-head")!;
+
 describe("the Hill climbs list's chats", () => {
-  it("lists each chat with its newest hill climb's status and verdict, and New chat starts one and opens it", async () => {
+  it("heads each chat's group with its agent, status, count, and newest hill climb's status and verdict, and New chat starts one and opens it", async () => {
     const host = renderWithFakeHost({ openOnReady: "/hillclimbs" });
-    const chats = await screen.findByRole("list", { name: "Chats" });
-    const [fresh, asking, done] = within(chats).getAllByRole("listitem");
-    expect([fresh, asking, done].map((item) => item.querySelector(".m-title")?.textContent)).toEqual([
-      "Untitled chat",
-      "Make agents reply in Slack and on GitHub the way I would",
-      "Do past replies help drafts sound like me?",
-    ]);
-    expect(fresh).toHaveTextContent("No hill climb yet");
-    expect(within(asking).getByText("Needs you")).toHaveClass("m-warning");
-    expect(asking).toHaveTextContent("Running");
-    expect(within(done).getByText(/labeled vs base: \+0\.22/)).toBeInTheDocument();
-    expect(done).toHaveTextContent("Done");
+    const fresh = await screen.findByRole("region", { name: "Untitled chat" });
+    const asking = screen.getByRole("region", { name: "Make agents reply in Slack and on GitHub the way I would" });
+    const done = screen.getByRole("region", { name: "Do past replies help drafts sound like me?" });
+    const other = screen.getByRole("region", { name: "Not from a chat · 1" });
+    // Newest chat first, and the hill climbs no chat made last.
+    expect([...document.querySelectorAll(".m-hc-group")]).toEqual([fresh, asking, done, other]);
+    expect(head(fresh)).toHaveTextContent("No hill climb yet");
+    expect(head(fresh)).toHaveTextContent("0 experiments");
+    expect(within(head(asking)).getByText("Needs you")).toHaveClass("m-warning");
+    expect(head(asking)).toHaveTextContent("Devin");
+    expect(head(asking)).toHaveTextContent("Running");
+    expect(head(asking)).toHaveTextContent("2 experiments");
+    expect(within(head(done)).getByText(/labeled vs base: \+0\.22/)).toBeInTheDocument();
+    expect(head(done)).toHaveTextContent("Claude");
+    expect(head(done)).toHaveTextContent("Done");
+    expect(head(done)).toHaveTextContent("3 experiments");
+    expect(within(head(other)).getByText("Failed")).toHaveClass("m-failed");
+    // The one primary action stays New chat; a group opens its chat with a plain button.
+    expect(within(fresh).getByRole("button", { name: "Open chat" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "New chat" }));
     expect(await screen.findByRole("heading", { name: "Untitled chat" })).toBeInTheDocument();
@@ -67,7 +76,49 @@ describe("a chat", () => {
     renderWithFakeHost({ openOnReady: "/hillclimbs/chat/chat-000done" });
     const log = await screen.findByRole("log", { name: "Conversation" });
     expect(within(log).getByRole("alert")).toHaveTextContent("claude-code-acp exited with status 1");
-    expect(screen.getByRole("article", { name: "Hill climb" })).toHaveTextContent("labeled vs base: +0.22");
+    expect(await screen.findByRole("article", { name: "Hill climb" })).toHaveTextContent("labeled vs base: +0.22");
+  });
+
+  it("picks a past hill climb from its list or the climb chart, shows it below, and keeps it picked across a refresh", async () => {
+    const host = renderWithFakeHost({ openOnReady: "/hillclimbs/chat/chat-000done" });
+    const climb = await screen.findByRole("region", { name: "Climb" });
+    expect(climb).toHaveTextContent("Climb · 3 experiments");
+    const picker = within(climb).getByRole("list", { name: "Experiments" });
+    const picks = () => within(picker).getAllByRole("button");
+    // Newest first, each with its number, status, and verdict in words; the newest is shown first.
+    expect(picks().map((pick) => pick.getAttribute("aria-label"))).toEqual([
+      "3. Do past replies help drafts sound like you?: Done, labeled +0.22 · beats base",
+      "2. Does a checklist help drafts reach your point?: Done, checklist +0.11 · within noise",
+      "1. Do fewer rules keep drafts in your voice?: Done, fewer −0.38 · worse than base",
+    ]);
+    expect(picks().map((pick) => pick.getAttribute("aria-pressed"))).toEqual(["true", "false", "false"]);
+    expect(await screen.findByRole("heading", { name: "Do past replies help drafts sound like you?" })).toBeInTheDocument();
+    // Each row's swatch has its mark's color on the chart.
+    const marks = within(climb).getAllByRole("button", { name: /Show it below$/ });
+    expect(marks.map((mark) => mark.querySelector("circle")?.classList.contains("m-climb-c0"))).toEqual([true, false, false]);
+    expect(picks()[2].querySelector(".m-climb-swatch")).toHaveClass("m-climb-c0");
+    expect(picks()[0].querySelector(".m-climb-swatch")).toHaveClass("m-climb-c2");
+
+    fireEvent.click(picks()[1]);
+    expect(await screen.findByRole("heading", { name: "Does a checklist help drafts reach your point?" })).toBeInTheDocument();
+    expect(host.calls()).toContainEqual(["experiment-status", "--item", "exp-00noise1"]);
+    expect(picks().map((pick) => pick.getAttribute("aria-pressed"))).toEqual(["false", "true", "false"]);
+
+    // The agent writes and the chat is read again: the pick stays, and only it is read.
+    const before = host.calls().length;
+    host.changed(["runs-changed"]);
+    await waitFor(() => expect(host.calls().slice(before)).toContainEqual(["experiment-status", "--item", "exp-00noise1"]));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    flush();
+    expect(host.calls().slice(before)).not.toContainEqual(["experiment-status", "--item", "exp-0000done"]);
+    expect(screen.getByRole("article", { name: "Hill climb" })).toHaveTextContent("Does a checklist help drafts reach your point?");
+    expect(picks()[1]).toHaveAttribute("aria-pressed", "true");
+
+    // A click on a mark of the climb chart picks it too, and the chat stays open.
+    fireEvent.click(within(screen.getByRole("region", { name: "Climb" })).getAllByRole("button", { name: /Show it below$/ })[0]);
+    expect(await screen.findByRole("heading", { name: "Do fewer rules keep drafts in your voice?" })).toBeInTheDocument();
+    expect(screen.getByRole("log", { name: "Conversation" })).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Climb" })).getAllByRole("button", { name: /Show it below$/ })[0]).toHaveAttribute("aria-pressed", "true");
   });
 
   it("answers a permission request with the option chosen, then stops the agent's turn", async () => {

@@ -96,10 +96,12 @@ describe("the dev layout switcher", () => {
   });
 });
 
-describe("the climb so far on the Hill climbs list", () => {
-  it("shows each finished hill climb at its best arm and opens one on click", async () => {
+describe("a chat's climb on the Hill climbs list", () => {
+  it("shows the chat's finished hill climbs at their best arms in its group and opens one on click", async () => {
     const host = renderWithFakeHost({ openOnReady: "/hillclimbs" });
-    const climb = await screen.findByRole("region", { name: "Climb so far" });
+    const group = await screen.findByRole("region", { name: "Do past replies help drafts sound like me?" });
+    click(group.querySelector(".m-hc-group-head")!);
+    const climb = within(group).getByRole("region", { name: "Climb" });
     const points = within(climb).getAllByRole("button", { name: /Open it$/ });
     expect(points).toHaveLength(3);
     click(points[0]);
@@ -107,15 +109,15 @@ describe("the climb so far on the Hill climbs list", () => {
     await waitFor(() => expect(host.calls()).toContainEqual(["experiment-results", "--item", "exp-00worse1"]));
     expect(within(await result()).getByRole("region", { name: "Scores per arm" })).toHaveTextContent("−0.38 worse than base");
   });
+});
 
-  it("folds to one line that says how many in layout C", async () => {
-    setViz("C");
-    flush();
-    renderWithFakeHost({ openOnReady: "/hillclimbs" });
-    const climb = await screen.findByRole("region", { name: "Climb so far" });
-    const fold = within(climb).getByRole("button", { name: /Climb so far · 3 results/ });
-    expect(within(climb).queryByRole("button", { name: /Open it$/ })).not.toBeInTheDocument();
-    click(fold);
-    expect(within(climb).getAllByRole("button", { name: /Open it$/ })).toHaveLength(3);
+describe("items × arms from item_scores", () => {
+  it("draws every item experiment-results scores, not only the most disagreed", async () => {
+    renderWithFakeHost({ openOnReady: "/hillclimbs/exp-0000done" });
+    const items = within(await result()).getByRole("region", { name: "Items × arms" });
+    // experiment-results lists 2 most-disagreed items and all 12 in item_scores.
+    expect(within(items).getAllByRole("row").slice(1)).toHaveLength(12);
+    expect(within(items).getByRole("button", { name: "i09" })).toBeInTheDocument();
+    expect(within(items).queryByText(/disagreed on most/)).not.toBeInTheDocument();
   });
 });

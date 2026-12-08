@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import * as fixtures from "../../fixtures";
 import { render } from "../../test/render";
 import { CLEAR_WIN, NOISE } from "../vizFixtures";
-import { armsOf, climbPoints, itemScoresOf, timelineFromCalls, verdictArms } from "../vizTypes";
+import { armsOf, bestSoFar, climbPoints, itemScoresOf, timelineFromCalls, verdictArms } from "../vizTypes";
 import { ClimbHistory } from "./ClimbHistory";
 import { ItemArmHeatmap } from "./ItemArmHeatmap";
 import { JudgeAgreement } from "./JudgeAgreement";
@@ -145,19 +145,49 @@ describe("Run", () => {
 });
 
 describe("Climb so far", () => {
-  it("puts each finished hill climb in order at its best arm, colored with its words, and opens one on click", () => {
+  it("puts each finished hill climb in order at its best arm, each in its own color with its words, and opens one on click", () => {
     const onOpen = vi.fn();
     render(() => <ClimbHistory points={climbPoints(fixtures.experimentCards())} onOpen={onOpen} />);
     const points = screen.getAllByRole("button", { name: /Open it$/ });
+    // Numbered by place among every hill climb, oldest first: the failed one, 3, has no point.
     expect(points.map((point) => point.getAttribute("aria-label"))).toEqual([
       "1. Do fewer rules keep drafts in your voice?: fewer −0.38, worse than base. Open it",
       "2. Does a checklist help drafts reach your point?: checklist +0.11, within noise. Open it",
-      "3. Do past replies help drafts sound like you?: labeled +0.22, beats base. Open it",
+      "4. Do past replies help drafts sound like you?: labeled +0.22, beats base. Open it",
     ]);
-    expect(points.map((point) => point.querySelector("circle")?.getAttribute("class"))).toEqual(["m-viz-mark m-viz-down", "m-viz-mark m-viz-none", "m-viz-mark m-viz-up"]);
-    expect(screen.getByText("beats base")).toHaveClass("m-good");
-    expect(screen.getByText("worse than base")).toHaveClass("m-failed");
+    const colors = points.map((point) => point.querySelector("circle")?.getAttribute("class"));
+    expect(colors).toEqual(["m-viz-mark m-climb-c0", "m-viz-mark m-climb-c1", "m-viz-mark m-climb-c3"]);
+    expect(new Set(colors).size).toBe(points.length);
+    expect(points.map((point) => point.querySelector(".m-viz-range")?.getAttribute("class"))).toEqual(["m-viz-range m-climb-c0", "m-viz-range m-climb-c1", "m-viz-range m-climb-c3"]);
+    // Words beside each point, so its meaning doesn't rest on its color.
+    expect(points.map((point) => [...point.querySelectorAll("text")].map((text) => text.textContent))).toEqual([
+      ["worse", "−0.38", "1"],
+      ["within", "+0.11", "2"],
+      ["beats", "+0.22", "4"],
+    ]);
     click(points[1]);
     expect(onOpen).toHaveBeenCalledWith("exp-00noise1");
+  });
+
+  it("joins the hill climbs in order and steps the best so far up only when one beats it", () => {
+    render(() => <ClimbHistory points={climbPoints(fixtures.experimentCards())} onOpen={() => {}} />);
+    const chart = screen.getByRole("group", { name: "Each hill climb's best arm against its base, oldest first" });
+    expect(chart.querySelector("path.m-viz-trend")?.getAttribute("d")).toMatch(/^M[\d.]+,[\d.]+ L[\d.]+,[\d.]+ L[\d.]+,[\d.]+$/);
+    const best = chart.querySelector("path.m-viz-best")?.getAttribute("d") ?? "";
+    // −0.38, then +0.11 beats it, then +0.22: up twice, each step higher on the chart.
+    const heights = [...best.matchAll(/V([\d.]+)/g)].map((found) => Number(found[1]));
+    expect(heights).toHaveLength(2);
+    expect(heights[1]).toBeLessThan(heights[0]);
+    expect(screen.getByText("best so far")).toBeInTheDocument();
+    const points = climbPoints(fixtures.experimentCards());
+    expect(bestSoFar(points)).toEqual([-0.38, 0.11, 0.22]);
+    expect(bestSoFar([...points].reverse())).toEqual([0.22, 0.22, 0.22]);
+  });
+
+  it("marks the picked hill climb and names what a click does", () => {
+    render(() => <ClimbHistory points={climbPoints(fixtures.experimentCards())} picked="exp-00noise1" action="Show it below" onOpen={() => {}} />);
+    const points = screen.getAllByRole("button", { name: /Show it below$/ });
+    expect(points.map((point) => point.getAttribute("aria-pressed"))).toEqual(["false", "true", "false"]);
+    expect(screen.getByText(/Click one to show it below\./)).toBeInTheDocument();
   });
 });

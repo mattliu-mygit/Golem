@@ -1,8 +1,7 @@
-// The hill-climb charts' inputs. calls_detail and timeline are fields experiment-results is
-// gaining; item_scores is a field the page would need for every item's scores (today only the
-// most-disagreed items carry them). They are local until api.gen.ts has them; then VizResults can
-// become ExperimentResults.
-import type { ArmDiff, ExperimentCard, ExperimentResults } from "../shared/types";
+// The hill-climb charts' inputs. calls_detail and timeline stay local: the charts read them as
+// finished calls, while api.gen.ts allows a call with no arm or finish time. item_scores, every
+// item's scores, is experiment-results' own field.
+import type { ArmDiff, ExperimentCard, ExperimentItemScores, ExperimentResults } from "../shared/types";
 
 /** One model call of a step for an item and arm, once it finished. */
 export interface VizCall {
@@ -25,16 +24,11 @@ export interface VizTimelinePoint {
 }
 
 /** One item's scores: each arm's judge scores on the primary metric, judge 1 first. */
-export interface VizItemScores {
-  item: string;
-  source: string;
-  scores: Record<string, number[]>;
-}
+export type VizItemScores = ExperimentItemScores;
 
-export type VizResults = Omit<ExperimentResults, "calls_detail" | "timeline" | "item_scores"> & {
+export type VizResults = Omit<ExperimentResults, "calls_detail" | "timeline"> & {
   calls_detail?: VizCall[];
   timeline?: VizTimelinePoint[];
-  item_scores?: VizItemScores[];
 };
 
 export const meanOf = (values: readonly number[]) => (values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : Number.NaN);
@@ -64,11 +58,13 @@ export function timelineFromCalls(calls: readonly VizCall[]): VizTimelinePoint[]
 /** The result's timeline, or one built from its calls when it has only those. */
 export const timelineOf = (results: VizResults) => (results.timeline?.length ? results.timeline : timelineFromCalls(results.calls_detail ?? []));
 
-/** One hill climb on the climb chart: its best arm against the base. */
+/** One hill climb on the climb chart: its best arm against the base, and its place among the
+ * climb's hill climbs, oldest first, which picks its color and number. */
 export interface ClimbPoint {
   experiment_id: string;
   question: string;
   created_at: string;
+  slot: number;
   arm: string;
   base: string;
   delta: number;
@@ -77,12 +73,22 @@ export interface ClimbPoint {
   clears: ArmDiff["clears"];
 }
 
+/** How many colors app-viz.css's categorical climb palette has. */
+export const CLIMB_COLORS = 8;
+
+/** The class that gives a hill climb its color in the climb palette, by its place in the climb; the
+ * palette repeats after CLIMB_COLORS hill climbs. */
+export const climbColor = (slot: number) => `m-climb-c${slot % CLIMB_COLORS}`;
+
+/** The cards oldest first: the climb's order. */
+export const oldestFirst = (cards: readonly ExperimentCard[]) => [...cards].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+
 const number = (text: string) => Number(text.replace("−", "-"));
 // crates/eval/src/hillclimb.rs `verdict`: "labeled vs base: +0.15 (95% range −0.01 to +0.31), within noise".
 const VERDICT_LINE = /^(.+?) vs (.+?): ([+−-][\d.]+) \(95% range ([+−-][\d.]+) to ([+−-][\d.]+)\), (beats|worse than|within noise)/;
 
 /** Each arm in a card's verdict, since the experiments list carries no numbers of its own. */
-export function verdictArms(verdict: string): Omit<ClimbPoint, "experiment_id" | "question" | "created_at">[] {
+export function verdictArms(verdict: string): Omit<ClimbPoint, "experiment_id" | "question" | "created_at" | "slot">[] {
   return verdict.split("\n").flatMap((line) => {
     const found = VERDICT_LINE.exec(line.trim());
     if (!found) return [];
@@ -92,14 +98,26 @@ export function verdictArms(verdict: string): Omit<ClimbPoint, "experiment_id" |
   });
 }
 
-/** Each hill climb with a verdict, oldest first, at its arm with the largest difference. */
+/** A card's arm with the largest difference from the base, or null before it has a verdict. */
+export function bestArm(card: ExperimentCard): ReturnType<typeof verdictArms>[number] | null {
+  const arms = card.verdict ? verdictArms(card.verdict) : [];
+  return arms.length ? arms.reduce((top, arm) => (arm.delta > top.delta ? arm : top)) : null;
+}
+
+/** Each hill climb with a verdict, oldest first, at its arm with the largest difference; its slot
+ * counts every card, verdict or not, so a card keeps its color and number as the climb grows. */
 export function climbPoints(cards: readonly ExperimentCard[]): ClimbPoint[] {
-  return [...cards]
-    .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
-    .flatMap((card) => {
-      const arms = card.verdict ? verdictArms(card.verdict) : [];
-      if (!arms.length) return [];
-      const best = arms.reduce((top, arm) => (arm.delta > top.delta ? arm : top));
-      return [{ experiment_id: card.experiment_id, question: card.question, created_at: card.created_at, ...best }];
-    });
+  return oldestFirst(cards).flatMap((card, slot) => {
+    const best = bestArm(card);
+    return best ? [{ experiment_id: card.experiment_id, question: card.question, created_at: card.created_at, slot, ...best }] : [];
+  });
+}
+
+/** The best difference so far at each point, in the climb's order, as a sweep's best-so-far curve. */
+export function bestSoFar(points: readonly ClimbPoint[]): number[] {
+  let best = Number.NEGATIVE_INFINITY;
+  return points.map((point) => {
+    best = Math.max(best, point.delta);
+    return best;
+  });
 }

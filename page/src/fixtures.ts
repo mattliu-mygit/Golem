@@ -851,7 +851,8 @@ export function experimentResults(card: ExperimentCard): VizResults {
 // (crates/monopole/src/chat/actions.rs).
 
 /** A new chat with nothing in it yet, a chat waiting on a permission answer beside its running hill
- * climb, and a chat whose hill climb is done, newest first. */
+ * climb, and an older chat whose three hill climbs are done, worse than the base, within noise,
+ * and beating it, newest first. The failed hill climb is from no chat. */
 export function chatCards(): ChatCard[] {
   return [
     { chat_id: "chat-0000new", created_at: "2026-12-04T19:00:00+00:00", harness: "devin", status: "idle", title: "", experiments: [] },
@@ -865,11 +866,11 @@ export function chatCards(): ChatCard[] {
     },
     {
       chat_id: "chat-000done",
-      created_at: "2026-12-04T15:30:00+00:00",
+      created_at: "2026-12-04T12:30:00+00:00",
       harness: "claude",
       status: "idle",
       title: "Do past replies help drafts sound like me?",
-      experiments: ["exp-0000done"],
+      experiments: ["exp-0000done", "exp-00noise1", "exp-00worse1"],
     },
   ];
 }

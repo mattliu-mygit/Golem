@@ -256,6 +256,99 @@ rect.m-viz-down {
   background: var(--s-error);
 }
 
+/* The climb palette: one color per hill climb in a climb, by its place, oldest first, so progress
+   reads as a run of distinct marks; the words beside each mark carry what it means. Eight hues
+   that keep about 3:1 against the surface in each theme, lighter in the dark one. */
+:root {
+  --m-climb-0: #2b6cd4;
+  --m-climb-1: #c85a12;
+  --m-climb-2: #8048cc;
+  --m-climb-3: #0e8478;
+  --m-climb-4: #c13a82;
+  --m-climb-5: #8c6a14;
+  --m-climb-6: #1f86b8;
+  --m-climb-7: #5f7a1a;
+}
+
+:root[data-theme="dark"] {
+  --m-climb-0: #6ea2ff;
+  --m-climb-1: #ff9a52;
+  --m-climb-2: #b98cff;
+  --m-climb-3: #3fcfbd;
+  --m-climb-4: #ff79bd;
+  --m-climb-5: #d9b449;
+  --m-climb-6: #5cc4f2;
+  --m-climb-7: #a5c95a;
+}
+
+/* Before Prompting Time sends a theme, the page follows the system's. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --m-climb-0: #6ea2ff;
+    --m-climb-1: #ff9a52;
+    --m-climb-2: #b98cff;
+    --m-climb-3: #3fcfbd;
+    --m-climb-4: #ff79bd;
+    --m-climb-5: #d9b449;
+    --m-climb-6: #5cc4f2;
+    --m-climb-7: #a5c95a;
+  }
+}
+
+.m-climb-c0 { color: var(--m-climb-0); }
+.m-climb-c1 { color: var(--m-climb-1); }
+.m-climb-c2 { color: var(--m-climb-2); }
+.m-climb-c3 { color: var(--m-climb-3); }
+.m-climb-c4 { color: var(--m-climb-4); }
+.m-climb-c5 { color: var(--m-climb-5); }
+.m-climb-c6 { color: var(--m-climb-6); }
+.m-climb-c7 { color: var(--m-climb-7); }
+
+.m-viz-climb .m-viz-mark {
+  fill: currentColor;
+}
+
+.m-viz-climb .m-viz-range {
+  stroke: currentColor;
+  opacity: 0.7;
+}
+
+/* The line through the hill climbs in order, and the best so far as a dashed step. */
+.m-viz-trend {
+  fill: none;
+  stroke: var(--s-text-secondary);
+  stroke-width: 1.5;
+  opacity: 0.6;
+}
+
+.m-viz-best {
+  fill: none;
+  stroke: var(--s-text);
+  stroke-width: 2;
+  stroke-dasharray: 6 3;
+}
+
+.m-viz-key {
+  display: inline-block;
+  inline-size: 18px;
+  border-block-start: 2px solid var(--s-text-secondary);
+  vertical-align: middle;
+}
+
+.m-viz-key-best {
+  border-block-start: 2px dashed var(--s-text);
+}
+
+/* A hill climb's color beside its name, matching its mark on the climb chart. */
+.m-climb-swatch {
+  display: inline-block;
+  flex: none;
+  inline-size: 10px;
+  block-size: 10px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
 /* The dev-only layout switcher: a small tab at the foot of the sidebar that opens on click. */
 .m-viz-switch {
   position: fixed;

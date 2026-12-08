@@ -1,15 +1,16 @@
-import { createSignal, For, Show, untrack } from "solid-js";
+import { createMemo, createSignal, For, Show, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { ApprovalCard, Composer, EmptyState, ErrorNotice, Message, StatusLine, Step, Steps, StreamingText, Thread, type StepTone } from "solid-chat-ui";
 import { Markdown } from "@prompting-time/ui";
 import { PageHeader } from "../PageHeader";
 import { plural } from "../run/words";
+import type { ExperimentCard } from "../shared/types";
 import type { PageStore } from "../store";
 import type { ChatDetail, ChatItem, ChatStatus, PermissionItem, PermissionOption, ToolStatus, UserItem } from "./chatTypes";
 import { ClimbHistory } from "./charts/ClimbHistory";
 import { ExperimentPage } from "./ExperimentPage";
-import { climbPoints } from "./vizTypes";
-import { CHAT_STATUS_WORDS, harnessName, TOOL_STATUS_WORDS } from "./words";
+import { climbColor, climbPoints, oldestFirst } from "./vizTypes";
+import { CHAT_STATUS_WORDS, harnessName, STATUS_WORDS, TOOL_STATUS_WORDS, verdictWords } from "./words";
 
 const WIDTH_KEY = "monopole.hillclimb.chat-width";
 const MIN_CHAT = 280;
@@ -49,9 +50,11 @@ export function ChatPage(props: { store: PageStore; chatId: string }) {
 }
 
 /**
- * Prototype F: the chat on the left, and on the right the newest hill climb the chat's agent made,
- * its plan, progress, and result as its own page shows them, or a line saying the agent will plan
- * one. The chat is the conversation the daemon relays to the agent: the user's and the agent's
+ * Prototype F: the chat on the left, and on the right the hill climbs the chat's agent made. With
+ * more than one, the climb chart and a list of them, newest first, pick the one shown below, the
+ * newest until the user picks another; the pick stays while the agent writes. The shown one has
+ * its plan, progress, and result as its own page shows them; with none, a line says the agent will
+ * plan one. The chat is the conversation the daemon relays to the agent: the user's and the agent's
  * messages, each tool call as a step with its status in words, each permission request as a card
  * whose options answer it, and failures. Under it, a line says what the agent is doing while it
  * isn't the user's turn, and the composer sends a message, the screen's one primary action, or
@@ -62,7 +65,14 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
   const agent = () => harnessName(chat().harness);
   const title = () => chat().items.find((item): item is UserItem => item.kind === "user")?.text ?? "";
   const lastSeq = () => chat().items.at(-1)?.seq;
-  const newest = () => chat().experiments[0] ?? null;
+  /** The hill climb shown on the right: the one the user picked while the chat links it, else the newest. */
+  const shownId = () => {
+    const picked = props.store.state.chatShown;
+    return picked !== null && chat().experiments.includes(picked) ? picked : (chat().experiments[0] ?? null);
+  };
+  const climb = () => props.store.state.chatClimb;
+  const points = createMemo(() => climbPoints(climb()));
+  const pick = (experimentId: string) => props.store.showChatExperiment(experimentId);
   // The chat column's width, dragged on the divider or moved with the arrow keys, kept per browser.
   let split: HTMLDivElement | undefined;
   const [chatWidth, setChatWidth] = createSignal(Number(stored(() => globalThis.localStorage?.getItem(WIDTH_KEY))) || 420);
@@ -225,14 +235,15 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
           }}
         />
         <div class="m-hc-side">
-          <Show when={props.store.state.chatClimb.length > 1}>
+          <Show when={climb().length > 1}>
             <section class="m-panel" aria-label="Climb">
-              <h2 class="m-panel-title">Climb · {plural(props.store.state.chatClimb.length, "experiment")}</h2>
-              <ClimbHistory points={climbPoints(props.store.state.chatClimb)} onOpen={(id) => props.store.open(`/hillclimbs/${encodeURIComponent(id)}`)} />
+              <h2 class="m-panel-title">Climb · {plural(climb().length, "experiment")}</h2>
+              <ClimbHistory points={points()} picked={shownId()} action="Show it below" onOpen={pick} />
+              <ExperimentPicker cards={climb()} picked={shownId()} onPick={pick} />
             </section>
           </Show>
           <Show
-            when={newest()}
+            when={shownId()}
             keyed
             fallback={
               <section class="m-panel" aria-label="Hill climb">
@@ -245,6 +256,40 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
         </div>
       </div>
     </article>
+  );
+}
+
+/**
+ * The chat's hill climbs, newest first, each in its climb color with its number, as the climb chart
+ * shows them, its question, status, and verdict in words; a click shows it below. Keyed by hill
+ * climb, so a read again keeps each row and the focus on it.
+ */
+function ExperimentPicker(props: { cards: readonly ExperimentCard[]; picked: string | null; onPick: (experimentId: string) => void }) {
+  const ordered = createMemo(() => oldestFirst(props.cards));
+  const newestFirst = () => [...ordered()].reverse();
+  const slot = (card: ExperimentCard) => ordered().findIndex((found) => found.experiment_id === card.experiment_id);
+  return (
+    <ul class="m-hc-picker" aria-label="Experiments">
+      <For each={newestFirst()} keyed={(card) => card.experiment_id}>
+        {(card) => (
+          <li>
+            <button
+              type="button"
+              class="m-hc-pick"
+              aria-pressed={props.picked === card().experiment_id ? "true" : "false"}
+              aria-label={`${slot(card()) + 1}. ${card().question || "Untitled hill climb"}: ${STATUS_WORDS[card().status]}, ${verdictWords(card())}`}
+              onClick={() => props.onPick(card().experiment_id)}
+            >
+              <i class={`m-climb-swatch ${climbColor(slot(card()))}`} aria-hidden="true" />
+              <span class="m-mono">{slot(card()) + 1}.</span>
+              <span class="m-hc-pick-question">{card().question || "Untitled hill climb"}</span>
+              <span class={{ "m-status": true, "m-failed": card().status === "failed" }}>{STATUS_WORDS[card().status]}</span>
+              <span class="m-hc-pick-verdict m-quiet">{verdictWords(card())}</span>
+            </button>
+          </li>
+        )}
+      </For>
+    </ul>
   );
 }
 

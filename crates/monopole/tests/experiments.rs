@@ -520,6 +520,32 @@ fn the_pilot_runs_first_then_every_item_and_each_arm_gets_its_judged_rows() {
         totals.windows(2).all(|pair| pair[0] < pair[1]),
         "{totals:?}"
     );
+    // It lists every judged item's scores, both judges' for each arm.
+    let per_item = results["item_scores"].as_array().unwrap();
+    let mut listed: Vec<&str> = per_item
+        .iter()
+        .map(|entry| entry["item"].as_str().unwrap())
+        .collect();
+    let judged = world.result();
+    let mut items: Vec<&str> = judged["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["item"].as_str().unwrap())
+        .collect();
+    listed.sort_unstable();
+    items.sort_unstable();
+    items.dedup();
+    assert_eq!(listed, items, "{results}");
+    for entry in per_item {
+        let judges: Vec<usize> = entry["scores"]
+            .as_object()
+            .unwrap()
+            .values()
+            .map(|scores| scores.as_array().unwrap().len())
+            .collect();
+        assert_eq!(judges, [2, 2], "{entry}");
+    }
 
     // experiment-status shows the events with their details.
     let status = world
