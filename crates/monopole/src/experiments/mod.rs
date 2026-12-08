@@ -1,8 +1,9 @@
 //! Skill hill-climb experiments: a saved JSON plan (`plan`) over a dataset folder an agent
 //! wrote (`dataset`), kept in the run database (`store`), which the daemon runs as item × arm
-//! model calls, a pilot first, then blind side-by-side judging (`execute`, `prompts`). Agents
-//! and the page drive them through plugin actions (`actions`), and install a winning arm's skill
-//! with a backup (`install`).
+//! model calls, a pilot first, then blind side-by-side judging (`execute`, `prompts`). A step
+//! with `"tools": true` runs each call in its own Smol machine (`vm`). Agents and the page drive
+//! experiments through plugin actions (`actions`), and install a winning arm's skill with a
+//! backup (`install`).
 
 use std::collections::BTreeMap;
 
@@ -15,6 +16,7 @@ pub mod install;
 pub mod plan;
 pub mod prompts;
 pub mod store;
+pub mod vm;
 
 use dataset::Dataset;
 use plan::{Plan, Problem};
@@ -30,6 +32,9 @@ pub struct Checked {
 pub fn check(value: &Value) -> Result<Checked, Vec<Problem>> {
     let plan = Plan::parse(value).map_err(|found| vec![found])?;
     let mut problems = plan.check();
+    if plan.steps.iter().any(|step| step.tools) {
+        problems.extend(vm::check_runtime(&plan, vm::configured_runtime().as_ref()));
+    }
     let skills = plan.read_skills();
     let dataset = dataset::load(&plan);
     if let Err(found) = &skills {
