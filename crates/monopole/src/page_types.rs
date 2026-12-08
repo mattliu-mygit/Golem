@@ -212,6 +212,7 @@ pub struct ChatResponse {
     pub items: Vec<ChatItemResponse>,
     // How many `queued` items close `items`.
     pub queue: f64,
+    pub queue_held: bool,
     #[ts(type = r#""idle" | "waiting" | "running" | "needs_you" | "cancelling""#)]
     pub status: String,
 }

@@ -114,6 +114,7 @@ const DECLARED = new Set([
   "chat-cancel",
   "chat-queue-edit",
   "chat-queue-remove",
+  "chat-queue-resume",
   "chat-steer",
 ]);
 const CONFIRM = new Set([

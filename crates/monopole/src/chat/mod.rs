@@ -70,6 +70,10 @@ CREATE TABLE IF NOT EXISTS chat_experiments (
     created_at TEXT NOT NULL,
     FOREIGN KEY (chat_id) REFERENCES chats(chat_id) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS chat_queue_held (
+    chat_id TEXT PRIMARY KEY,
+    FOREIGN KEY (chat_id) REFERENCES chats(chat_id) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS chat_queue (
     chat_id TEXT NOT NULL,
     queue_id TEXT NOT NULL,
@@ -438,6 +442,7 @@ impl ChatStore {
                 Self::enqueue(&transaction, id, text, true)?;
             }
         }
+        transaction.execute("DELETE FROM chat_queue_held WHERE chat_id = ?", params![id])?;
         match found.status.as_str() {
             "idle" => {
                 Self::dequeue(&transaction, id)?;
@@ -453,6 +458,39 @@ impl ChatStore {
                 )?;
             }
             _ => {}
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Whether Stop holds the chat's queue.
+    pub fn queue_held(&self, id: &str) -> StoreResult<bool> {
+        Ok(self.lock().query_row(
+            "SELECT EXISTS (SELECT 1 FROM chat_queue_held WHERE chat_id = ?)",
+            params![id],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// Lets a held queue go again: an idle chat sends its oldest queued message now.
+    pub fn resume_queue(&self, id: &str) -> StoreResult<()> {
+        let mut connection = self.lock();
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let Some(found) = Self::row(&transaction, id)? else {
+            return Err(StoreError::Invalid(format!("There is no chat {id}.")));
+        };
+        transaction.execute("DELETE FROM chat_queue_held WHERE chat_id = ?", params![id])?;
+        let queued: bool = transaction.query_row(
+            "SELECT EXISTS (SELECT 1 FROM chat_queue WHERE chat_id = ?)",
+            params![id],
+            |row| row.get(0),
+        )?;
+        if found.status == "idle" && queued {
+            Self::dequeue(&transaction, id)?;
+            transaction.execute(
+                "UPDATE chats SET status = 'waiting', error = NULL WHERE chat_id = ?",
+                params![id],
+            )?;
         }
         transaction.commit()?;
         Ok(())
@@ -499,7 +537,13 @@ impl ChatStore {
             params![id],
             |row| row.get(0),
         )?;
-        let next = error.is_none() && queued;
+        // Stop holds the queue, as Cursor and Codex do, until Resume or Send now.
+        let held: bool = transaction.query_row(
+            "SELECT EXISTS (SELECT 1 FROM chat_queue_held WHERE chat_id = ?)",
+            params![id],
+            |row| row.get(0),
+        )?;
+        let next = error.is_none() && queued && !held;
         let status = if next { "waiting" } else { "idle" };
         let changed = transaction.execute(
             &format!(
@@ -516,8 +560,8 @@ impl ChatStore {
     }
 
     /// Cancels the chat's turn: a message the daemon hasn't sent stays unsent, and a running
-    /// turn becomes cancelling until the agent stops, after which the next queued message runs.
-    /// An idle chat stays as it is.
+    /// turn becomes cancelling until the agent stops, and its queue is held until Resume or Send
+    /// now. An idle chat stays as it is.
     pub fn cancel(&self, id: &str) -> StoreResult<()> {
         let mut connection = self.lock();
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -536,6 +580,10 @@ impl ChatStore {
             "running" | "needs_you" => {
                 transaction.execute(
                     "UPDATE chats SET status = 'cancelling' WHERE chat_id = ?",
+                    params![id],
+                )?;
+                transaction.execute(
+                    "INSERT OR IGNORE INTO chat_queue_held (chat_id) VALUES (?)",
                     params![id],
                 )?;
             }

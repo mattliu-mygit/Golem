@@ -27,7 +27,7 @@ export type ChatListResponse = { chats: Array<ChatCardResponse>, format: 1, };
 
 export type ChatPermissionOptionResponse = { kind: string, name: string, option_id: string, };
 
-export type ChatResponse = { chat_id: string, created_at: string, error: string | null, experiments: Array<string>, format: 1, harness: string, items: Array<ChatItemResponse>, queue: number, status: "idle" | "waiting" | "running" | "needs_you" | "cancelling", };
+export type ChatResponse = { chat_id: string, created_at: string, error: string | null, experiments: Array<string>, format: 1, harness: string, items: Array<ChatItemResponse>, queue: number, queue_held: boolean, status: "idle" | "waiting" | "running" | "needs_you" | "cancelling", };
 
 export type DataSelectionResponse = { session_ids: Array<string>, since: string | null, timezone: string | null, until: string | null, };
 

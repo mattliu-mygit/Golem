@@ -69,7 +69,7 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
   const queued = () => chat().items.flatMap((item) => (item.kind === "queued" ? [{ id: item.queue_id, text: item.text }] : []));
   const lastSeq = () => turnItems().at(-1)?.seq;
   const [editing, setEditing] = createSignal<string | null>(null);
-  const queueAction = async (action: "chat-queue-edit" | "chat-queue-remove" | "chat-steer", args: string[]) => {
+  const queueAction = async (action: "chat-queue-edit" | "chat-queue-remove" | "chat-queue-resume" | "chat-steer", args: string[]) => {
     setNotice(null);
     try {
       await props.store.chatAction(action, chat().chat_id, args);
@@ -223,6 +223,9 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
                 void queueAction("chat-queue-edit", ["--queue", String(id), text]);
               },
               onCancelEdit: () => setEditing(null),
+              // Stop holds the queue, as Cursor and Codex do, until Resume or Send now.
+              paused: chat().queue_held ? "you stopped the agent" : null,
+              onResume: () => void queueAction("chat-queue-resume", []),
             }}
             value={draft()}
             onInput={setDraft}

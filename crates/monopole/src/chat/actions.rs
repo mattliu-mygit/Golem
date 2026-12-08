@@ -69,6 +69,7 @@ pub fn view(store: &ChatStore, found: &Chat) -> Result<Value> {
         "error": found.error,
         "items": items,
         "queue": queue,
+        "queue_held": store.queue_held(id).map_err(refusal)?,
         "experiments": store.experiments(id).map_err(refusal)?,
     }))
 }
@@ -158,6 +159,14 @@ pub fn queue_edit(path: &Path, id: &str, queue_id: &str, text: &str) -> Result<V
 pub fn queue_remove(path: &Path, id: &str, queue_id: &str) -> Result<Value> {
     let store = open(path)?;
     store.queue_remove(id, queue_id).map_err(refusal)?;
+    let _ = crate::notify_runs_changed();
+    read_again(&store, id)
+}
+
+/// `chat-queue-resume`: lets a queue Stop held go again.
+pub fn queue_resume(path: &Path, id: &str) -> Result<Value> {
+    let store = open(path)?;
+    store.resume_queue(id).map_err(refusal)?;
     let _ = crate::notify_runs_changed();
     read_again(&store, id)
 }
