@@ -21,13 +21,13 @@ export type ChallengeResult = { baseline: ArmResult | null, candidate: ArmResult
 
 export type ChatCardResponse = { chat_id: string, created_at: string, harness: string, status: "idle" | "waiting" | "running" | "needs_you" | "cancelling", title: string, experiments: Array<string>, };
 
-export type ChatItemResponse = { answer?: string, at: string, kind: "user" | "agent" | "tool" | "permission" | "error", options?: Array<ChatPermissionOptionResponse>, request_id?: string, seq: number, status?: string, text?: string, title?: string, tool_call_id?: string, tool_kind?: string, };
+export type ChatItemResponse = { answer?: string, at: string, kind: "user" | "agent" | "tool" | "permission" | "error" | "queued", options?: Array<ChatPermissionOptionResponse>, queue_id?: string, request_id?: string, seq: number, status?: string, text?: string, title?: string, tool_call_id?: string, tool_kind?: string, };
 
 export type ChatListResponse = { chats: Array<ChatCardResponse>, format: 1, };
 
 export type ChatPermissionOptionResponse = { kind: string, name: string, option_id: string, };
 
-export type ChatResponse = { chat_id: string, created_at: string, error: string | null, experiments: Array<string>, format: 1, harness: string, items: Array<ChatItemResponse>, status: "idle" | "waiting" | "running" | "needs_you" | "cancelling", };
+export type ChatResponse = { chat_id: string, created_at: string, error: string | null, experiments: Array<string>, format: 1, harness: string, items: Array<ChatItemResponse>, queue: number, status: "idle" | "waiting" | "running" | "needs_you" | "cancelling", };
 
 export type DataSelectionResponse = { session_ids: Array<string>, since: string | null, timezone: string | null, until: string | null, };
 

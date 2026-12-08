@@ -146,8 +146,11 @@ The entry point is `bin/monopole` (the binary `libexec/monopole`). Use command
 - the `chat*` actions, the page's chat with that agent: `chat-send` and
   `chat-approve` only write the run database, and the daemon relays them to the
   chat's harness, which runs in `<state>/chats/<id>/` with `MONOPOLE_CHAT_ID`
-  set, so `experiment-new` links the experiments it creates to the chat. Chat
-  tests use the stand-in ACP agent `crates/monopole/tests/fixtures/fake-acp-harness`
+  set, so `experiment-new` links the experiments it creates to the chat. A
+  message sent during a turn is queued (`chat-queue-edit`, `chat-queue-remove`)
+  and the daemon sends it when the turn ends; `chat-steer` cancels the turn and
+  sends its message next. Chat tests use the stand-in ACP agent
+  `crates/monopole/tests/fixtures/fake-acp-harness`
 
 `score`, `backfill`, and `monitor` are plugin actions too: with `--print` or
 `--expect` they follow Prompting Time's confirmation and record a tool run;

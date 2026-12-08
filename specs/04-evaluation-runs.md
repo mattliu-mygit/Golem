@@ -550,7 +550,11 @@ stop runs. Each tab's header carries its actions as buttons and one ⋯ menu.
   permission requests into the chat, and the user's answer back. The harness
   stays up between turns and stops after half an hour without one; a turn a
   stopped harness or daemon interrupts ends with an error, and the next message
-  starts the harness again and loads the session when the agent can.
+  starts the harness again and loads the session when the agent can. A message
+  sent while the agent answers waits in the chat's queue, where it can be
+  edited or removed, and goes as the next turn once this one ends; Send now
+  steers instead: the daemon stops the turn (ACP 1 has no way to add to a
+  running turn) and sends that message next.
 - **Trends** shows Monopole's analysis, from the server's analysis route:
   recent score changes, every scorer's summary, scores by instruction
   configuration, and coaching. It reads CES, which can take minutes, so it reads

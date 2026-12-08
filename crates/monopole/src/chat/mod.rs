@@ -14,13 +14,21 @@
 //! chat-cancel moves a waiting chat back to idle, and a running one to cancelling until the agent
 //! stops. As for experiments, the daemon claims a waiting chat through `claim` (NULL = no host).
 //!
+//! A message sent while a turn runs (running, needs_you, or cancelling) waits in `chat_queue`,
+//! front first by `position`. When a turn ends without an error, the oldest queued message
+//! becomes the next turn's user item and the chat waits again, one message per turn. chat-steer
+//! moves a queued message to the front and cancels the running turn, so it runs next; on an idle
+//! chat it sends that message at once. A turn that ends with an error leaves the queue as it is.
+//!
 //! An item's `kind` and fields: `user` or `agent` (`text`; an agent's consecutive text chunks
 //! merge into one item), `tool` (`tool_call_id`, `title`, `tool_kind`, `status`), `permission`
 //! (`request_id`, `title`, `options`, `status` waiting, answered, or cancelled, and `answer`, the
-//! option chosen), or `error` (`text`).
+//! option chosen), or `error` (`text`). chat-read shows each queued message after them as a
+//! `queued` item (`queue_id`, `text`, `status` queued).
 //!
 //! These tables share the run database's schema version (`runs::store::SCHEMA_VERSION`): change
-//! them only together with a bump there.
+//! them only together with a bump there. A new table needs none, since `CREATE TABLE IF NOT
+//! EXISTS` adds it to an existing database.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
@@ -62,6 +70,15 @@ CREATE TABLE IF NOT EXISTS chat_experiments (
     created_at TEXT NOT NULL,
     FOREIGN KEY (chat_id) REFERENCES chats(chat_id) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS chat_queue (
+    chat_id TEXT NOT NULL,
+    queue_id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    at TEXT NOT NULL,
+    text TEXT NOT NULL,
+    PRIMARY KEY (chat_id, queue_id),
+    FOREIGN KEY (chat_id) REFERENCES chats(chat_id) ON DELETE CASCADE
+);
 ";
 
 /// The statuses of a chat whose turn the daemon has yet to end.
@@ -99,6 +116,12 @@ pub fn new_id() -> String {
     let mut bytes = [0u8; 4];
     getrandom(&mut bytes);
     format!("chat-{}", hex::encode(bytes))
+}
+
+/// Which message chat-steer sends next: a queued one, by its queue ID, or new text.
+pub enum Steer<'a> {
+    Queued(&'a str),
+    Text(&'a str),
 }
 
 /// The chat's folder in the state folder, where its harness runs.
@@ -146,17 +169,6 @@ impl ChatStore {
             .optional()?)
     }
 
-    /// Why a write that needed another status changed nothing.
-    fn refusal(connection: &Connection, id: &str, what: &str) -> StoreError {
-        match Self::row(connection, id) {
-            Err(error) => error,
-            Ok(None) => StoreError::Invalid(format!("There is no chat {id}.")),
-            Ok(Some(found)) => {
-                StoreError::Conflict(format!("Chat {id} is {}; {what}", found.status))
-            }
-        }
-    }
-
     pub fn get(&self, id: &str) -> StoreResult<Option<Chat>> {
         Self::row(&self.lock(), id)
     }
@@ -193,6 +205,24 @@ impl ChatStore {
             item.insert("at".into(), json!(row.get::<_, String>(1)?));
             item.insert("kind".into(), json!(row.get::<_, String>(2)?));
             Ok(Value::Object(item))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The chat's queued messages, front first, each as a `queued` item without a `seq`.
+    pub fn queued(&self, id: &str) -> StoreResult<Vec<Value>> {
+        let connection = self.lock();
+        let mut statement = connection.prepare(
+            "SELECT queue_id, at, text FROM chat_queue WHERE chat_id = ? ORDER BY position",
+        )?;
+        let rows = statement.query_map(params![id], |row| {
+            Ok(json!({
+                "kind": "queued",
+                "status": "queued",
+                "queue_id": row.get::<_, String>(0)?,
+                "at": row.get::<_, String>(1)?,
+                "text": row.get::<_, String>(2)?,
+            }))
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
@@ -272,22 +302,158 @@ impl ChatStore {
         Ok(found.and_then(|text| serde_json::from_str(&text).ok()))
     }
 
-    /// Saves the user's message to an idle chat and hands its turn to the daemon.
+    /// Saves the user's message: to an idle chat, as its next turn, which the daemon runs; while a
+    /// turn runs, to the back of the queue. A waiting chat refuses it.
     pub fn send(&self, id: &str, text: &str) -> StoreResult<()> {
         let mut connection = self.lock();
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let changed = transaction.execute(
-            "UPDATE chats SET status = 'waiting', error = NULL WHERE chat_id = ? AND status = 'idle'",
+        let Some(found) = Self::row(&transaction, id)? else {
+            return Err(StoreError::Invalid(format!("There is no chat {id}.")));
+        };
+        match found.status.as_str() {
+            "idle" => {
+                transaction.execute(
+                    "UPDATE chats SET status = 'waiting', error = NULL WHERE chat_id = ?",
+                    params![id],
+                )?;
+                Self::insert_item(&transaction, id, "user", &json!({"text": text}))?;
+            }
+            // Waiting too: a second quick send lands before the daemon takes the first.
+            "waiting" | "running" | "needs_you" | "cancelling" => {
+                Self::enqueue(&transaction, id, text, false)?;
+            }
+            status => {
+                return Err(StoreError::Conflict(format!(
+                    "Chat {id} is {status}; send once the agent's turn ends, or cancel it"
+                )));
+            }
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Queues `text` at the front of the chat's queue or its back; its queue ID.
+    fn enqueue(connection: &Connection, id: &str, text: &str, front: bool) -> StoreResult<String> {
+        let position: i64 = connection.query_row(
+            if front {
+                "SELECT COALESCE(MIN(position), 0) - 1 FROM chat_queue WHERE chat_id = ?"
+            } else {
+                "SELECT COALESCE(MAX(position), 0) + 1 FROM chat_queue WHERE chat_id = ?"
+            },
             params![id],
+            |row| row.get(0),
+        )?;
+        let mut bytes = [0u8; 4];
+        getrandom(&mut bytes);
+        let queue_id = format!("q-{}", hex::encode(bytes));
+        connection.execute(
+            "INSERT INTO chat_queue (chat_id, queue_id, position, at, text) \
+             VALUES (?, ?, ?, ?, ?)",
+            params![id, queue_id, position, now(), text],
+        )?;
+        Ok(queue_id)
+    }
+
+    /// Turns the front queued message into the chat's newest user item; false when none waits.
+    fn dequeue(connection: &Connection, id: &str) -> StoreResult<bool> {
+        let front: Option<(String, String)> = connection
+            .query_row(
+                "SELECT queue_id, text FROM chat_queue WHERE chat_id = ? \
+                 ORDER BY position LIMIT 1",
+                params![id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((queue_id, text)) = front else {
+            return Ok(false);
+        };
+        connection.execute(
+            "DELETE FROM chat_queue WHERE chat_id = ? AND queue_id = ?",
+            params![id, queue_id],
+        )?;
+        Self::insert_item(connection, id, "user", &json!({"text": text}))?;
+        Ok(true)
+    }
+
+    /// Why a write to queued message `queue_id` changed nothing.
+    fn not_queued(connection: &Connection, id: &str, queue_id: &str) -> StoreError {
+        match Self::row(connection, id) {
+            Err(error) => error,
+            Ok(None) => StoreError::Invalid(format!("There is no chat {id}.")),
+            Ok(Some(_)) => StoreError::Conflict(format!(
+                "Chat {id} has no queued message {queue_id}; it was sent or removed."
+            )),
+        }
+    }
+
+    /// Replaces the text of a message that still waits in the queue.
+    pub fn queue_edit(&self, id: &str, queue_id: &str, text: &str) -> StoreResult<()> {
+        let connection = self.lock();
+        let changed = connection.execute(
+            "UPDATE chat_queue SET text = ? WHERE chat_id = ? AND queue_id = ?",
+            params![text, id, queue_id],
         )?;
         if changed != 1 {
-            return Err(Self::refusal(
-                &transaction,
-                id,
-                "send once the agent's turn ends, or cancel it",
-            ));
+            return Err(Self::not_queued(&connection, id, queue_id));
         }
-        Self::insert_item(&transaction, id, "user", &json!({"text": text}))?;
+        Ok(())
+    }
+
+    /// Drops a message that still waits in the queue.
+    pub fn queue_remove(&self, id: &str, queue_id: &str) -> StoreResult<()> {
+        let connection = self.lock();
+        let changed = connection.execute(
+            "DELETE FROM chat_queue WHERE chat_id = ? AND queue_id = ?",
+            params![id, queue_id],
+        )?;
+        if changed != 1 {
+            return Err(Self::not_queued(&connection, id, queue_id));
+        }
+        Ok(())
+    }
+
+    /// Puts `message` at the front of the queue and has it run next: an idle chat sends it now,
+    /// and a running turn becomes cancelling, so the daemon cancels it and sends this message
+    /// once the agent stops. A waiting chat sends it after the message the daemon is about to
+    /// send, and a cancelling one once the agent stops.
+    pub fn steer(&self, id: &str, message: Steer<'_>) -> StoreResult<()> {
+        let mut connection = self.lock();
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let Some(found) = Self::row(&transaction, id)? else {
+            return Err(StoreError::Invalid(format!("There is no chat {id}.")));
+        };
+        match message {
+            Steer::Queued(queue_id) => {
+                let changed = transaction.execute(
+                    "UPDATE chat_queue SET position = \
+                     (SELECT MIN(position) FROM chat_queue WHERE chat_id = ?1) - 1 \
+                     WHERE chat_id = ?1 AND queue_id = ?2",
+                    params![id, queue_id],
+                )?;
+                if changed != 1 {
+                    return Err(Self::not_queued(&transaction, id, queue_id));
+                }
+            }
+            Steer::Text(text) => {
+                Self::enqueue(&transaction, id, text, true)?;
+            }
+        }
+        match found.status.as_str() {
+            "idle" => {
+                Self::dequeue(&transaction, id)?;
+                transaction.execute(
+                    "UPDATE chats SET status = 'waiting', error = NULL WHERE chat_id = ?",
+                    params![id],
+                )?;
+            }
+            "running" | "needs_you" => {
+                transaction.execute(
+                    "UPDATE chats SET status = 'cancelling' WHERE chat_id = ?",
+                    params![id],
+                )?;
+            }
+            _ => {}
+        }
         transaction.commit()?;
         Ok(())
     }
@@ -317,8 +483,10 @@ impl ChatStore {
         Self::close_permissions(&self.lock(), id)
     }
 
-    /// Ends the chat's turn: idle, its waiting permission requests cancelled, and with `error`,
-    /// an error item and the chat's error.
+    /// Ends the chat's turn, its waiting permission requests cancelled. Without `error`, the
+    /// front queued message becomes the next turn and the chat waits for the daemon, or the chat
+    /// is idle when none is queued; with `error`, the chat is idle with an error item and that
+    /// error, and its queue stays.
     pub fn end_turn(&self, id: &str, error: Option<&str>) -> StoreResult<()> {
         let mut connection = self.lock();
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -326,19 +494,30 @@ impl ChatStore {
             Self::insert_item(&transaction, id, "error", &json!({"text": text}))?;
         }
         Self::close_permissions(&transaction, id)?;
-        transaction.execute(
+        let queued: bool = transaction.query_row(
+            "SELECT EXISTS (SELECT 1 FROM chat_queue WHERE chat_id = ?)",
+            params![id],
+            |row| row.get(0),
+        )?;
+        let next = error.is_none() && queued;
+        let status = if next { "waiting" } else { "idle" };
+        let changed = transaction.execute(
             &format!(
-                "UPDATE chats SET status = 'idle', error = ? \
+                "UPDATE chats SET status = ?, error = ? \
                  WHERE chat_id = ? AND status IN {UNFINISHED}"
             ),
-            params![error, id],
+            params![status, error, id],
         )?;
+        if next && changed == 1 {
+            Self::dequeue(&transaction, id)?;
+        }
         transaction.commit()?;
         Ok(())
     }
 
     /// Cancels the chat's turn: a message the daemon hasn't sent stays unsent, and a running
-    /// turn becomes cancelling until the agent stops. An idle chat stays as it is.
+    /// turn becomes cancelling until the agent stops, after which the next queued message runs.
+    /// An idle chat stays as it is.
     pub fn cancel(&self, id: &str) -> StoreResult<()> {
         let mut connection = self.lock();
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -531,8 +710,115 @@ mod tests {
         store.add_item(id, "permission", &item).unwrap()
     }
 
+    /// Each queued message's field `field`, front first.
+    fn queued(store: &ChatStore, id: &str, field: &str) -> Vec<String> {
+        store
+            .queued(id)
+            .unwrap()
+            .iter()
+            .map(|item| item[field].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    /// A chat whose turn with "first" runs, with "a" and "b" queued behind it; their queue IDs.
+    fn running_with_two_queued(store: &ChatStore) -> Vec<String> {
+        store.create("chat-1", &json!("devin")).unwrap();
+        store.send("chat-1", "first").unwrap();
+        assert!(store.move_status("chat-1", "waiting", "running").unwrap());
+        store.send("chat-1", "a").unwrap();
+        store.send("chat-1", "b").unwrap();
+        assert_eq!(statuses(store, "chat-1").0, "running");
+        assert_eq!(queued(store, "chat-1", "text"), ["a", "b"]);
+        queued(store, "chat-1", "queue_id")
+    }
+
+    fn last_user(store: &ChatStore) -> String {
+        store.last_user_text("chat-1").unwrap().unwrap()
+    }
+
     #[test]
-    fn a_message_goes_to_an_idle_chat_only_and_items_keep_their_order() {
+    fn messages_sent_during_a_turn_queue_and_run_one_per_turn_in_order() {
+        let (_folder, store) = store();
+        running_with_two_queued(&store);
+        let front = store.queued("chat-1").unwrap().remove(0);
+        assert_eq!(
+            (&front["kind"], &front["status"]),
+            (&json!("queued"), &json!("queued"))
+        );
+        assert_eq!(store.items("chat-1").unwrap().len(), 1);
+        store.end_turn("chat-1", None).unwrap();
+        assert_eq!(statuses(&store, "chat-1"), ("waiting".into(), None));
+        assert_eq!(last_user(&store), "a");
+        assert_eq!(queued(&store, "chat-1", "text"), ["b"]);
+        assert!(store.move_status("chat-1", "waiting", "running").unwrap());
+        // A turn that fails leaves the queue as it is.
+        store.end_turn("chat-1", Some("boom")).unwrap();
+        assert_eq!(
+            statuses(&store, "chat-1"),
+            ("idle".into(), Some("boom".into()))
+        );
+        assert_eq!(queued(&store, "chat-1", "text"), ["b"]);
+    }
+
+    #[test]
+    fn a_queued_message_can_be_edited_or_removed_until_it_is_sent() {
+        let (_folder, store) = store();
+        let ids = running_with_two_queued(&store);
+        store.queue_edit("chat-1", &ids[1], "b, edited").unwrap();
+        store.queue_remove("chat-1", &ids[0]).unwrap();
+        assert_eq!(queued(&store, "chat-1", "text"), ["b, edited"]);
+        store.end_turn("chat-1", None).unwrap();
+        assert_eq!(last_user(&store), "b, edited");
+        for late in [
+            store.queue_edit("chat-1", &ids[1], "late"),
+            store.queue_remove("chat-1", &ids[0]),
+        ] {
+            assert!(
+                matches!(&late, Err(StoreError::Conflict(text))
+                         if text.ends_with("it was sent or removed.")),
+                "{late:?}"
+            );
+        }
+        assert!(matches!(
+            store.queue_remove("chat-9", &ids[0]),
+            Err(StoreError::Invalid(_))
+        ));
+    }
+
+    #[test]
+    fn a_steer_moves_its_message_to_the_front_and_cancels_the_running_turn() {
+        let (_folder, store) = store();
+        let ids = running_with_two_queued(&store);
+        let asked = permission(&store, "chat-1", "1");
+        assert!(store.move_status("chat-1", "running", "needs_you").unwrap());
+        store.steer("chat-1", Steer::Queued(&ids[1])).unwrap();
+        assert_eq!(statuses(&store, "chat-1").0, "cancelling");
+        assert_eq!(queued(&store, "chat-1", "text"), ["b", "a"]);
+        store.steer("chat-1", Steer::Text("now")).unwrap();
+        assert_eq!(queued(&store, "chat-1", "text"), ["now", "b", "a"]);
+        assert!(matches!(
+            store.steer("chat-1", Steer::Queued("q-none")),
+            Err(StoreError::Conflict(_))
+        ));
+        // The agent stops: the steered message runs next, and the permission request is cancelled.
+        store.end_turn("chat-1", None).unwrap();
+        assert_eq!(statuses(&store, "chat-1").0, "waiting");
+        assert_eq!(last_user(&store), "now");
+        assert_eq!(
+            store.item("chat-1", asked).unwrap().unwrap()["status"],
+            "cancelled"
+        );
+        // An idle chat sends the steered message at once.
+        assert!(store.move_status("chat-1", "waiting", "running").unwrap());
+        store.end_turn("chat-1", Some("boom")).unwrap();
+        store.steer("chat-1", Steer::Queued(&ids[0])).unwrap();
+        assert_eq!(statuses(&store, "chat-1"), ("waiting".into(), None));
+        assert_eq!(last_user(&store), "a");
+        assert_eq!(queued(&store, "chat-1", "text"), ["b"]);
+    }
+
+    #[test]
+    fn a_waiting_chat_queues_a_message_and_items_keep_their_order() {
         let (_folder, store) = store();
         let chat = store.create("chat-1", &json!("devin")).unwrap();
         assert_eq!(
@@ -541,12 +827,8 @@ mod tests {
         );
         store.send("chat-1", "first").unwrap();
         assert_eq!(statuses(&store, "chat-1").0, "waiting");
-        assert_eq!(
-            store.send("chat-1", "second").unwrap_err(),
-            StoreError::Conflict(
-                "Chat chat-1 is waiting; send once the agent's turn ends, or cancel it".into()
-            )
-        );
+        store.send("chat-1", "second").unwrap();
+        assert_eq!(statuses(&store, "chat-1").0, "waiting");
         assert!(matches!(
             store.send("chat-9", "x"),
             Err(StoreError::Invalid(_))

@@ -153,4 +153,16 @@ describe("a chat", () => {
     expect(screen.getByText("Waiting for the agent…")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
   });
+
+  it("shows messages queued while the agent works under the conversation, and Send now steers with one", async () => {
+    const host = renderWithFakeHost({
+      openOnReady: "/hillclimbs/chat/chat-000ask1",
+      chatItems: { "chat-000ask1": (items) => [...items, { seq: 99, at: "2026-12-04T18:40:00+00:00", kind: "queued", status: "queued", queue_id: "q-1", text: "Also check the Slack replies" }] },
+    });
+    const queue = await screen.findByRole("region", { name: "Queued messages" });
+    expect(queue).toHaveTextContent("Also check the Slack replies");
+    expect(within(screen.getByRole("log", { name: "Conversation" })).queryByText("Also check the Slack replies")).not.toBeInTheDocument();
+    dom.click(within(queue).getByRole("button", { name: /Send now/ }));
+    await waitFor(() => expect(host.calls()).toContainEqual(["chat-steer", "--item", "chat-000ask1", "--queue", "q-1"]));
+  });
 });

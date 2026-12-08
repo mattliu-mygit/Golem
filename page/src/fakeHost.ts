@@ -23,6 +23,8 @@ import type { ExperimentCard } from "./shared/types";
 // itself, as Prompting Time does.
 
 export interface FakeHostOptions {
+  /** Changes a chat's fixture items before the page reads them, by chat ID. */
+  chatItems?: Record<string, (items: ChatItem[]) => ChatItem[]>;
   /** The runs the host starts with, instead of the four of fixtures.cards(). */
   runs?: Card[];
   /** Prompting Time's confirmation of a confirm action; without it every confirmation is cancelled. */
@@ -110,6 +112,9 @@ const DECLARED = new Set([
   "chat-send",
   "chat-approve",
   "chat-cancel",
+  "chat-queue-edit",
+  "chat-queue-remove",
+  "chat-steer",
 ]);
 const CONFIRM = new Set([
   "delete",
@@ -213,7 +218,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     if (!found) throw new CallError(`There is no chat ${id}.`, { stage: "run", exit_code: 1, stderr: `There is no chat ${id}.\n` });
     return found;
   }
-  const itemsOf = (card: ChatCard) => chatItems.get(card.chat_id) ?? fixtures.chatItems(card);
+  const itemsOf = (card: ChatCard) => chatItems.get(card.chat_id) ?? (options.chatItems?.[card.chat_id] ?? ((items: ChatItem[]) => items))(fixtures.chatItems(card));
   /** Saves the chat's items and status, as the action and then the daemon write them, and reports the
    * change as Monopole's runs-changed file does. */
   function moveChat(card: ChatCard, items: ChatItem[], status: ChatCard["status"], title = card.title) {
@@ -498,6 +503,22 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       case "chat-cancel": {
         const card = chatOf(item(args));
         return moveChat(card, itemsOf(card), "idle");
+      }
+      case "chat-queue-remove":
+      case "chat-queue-edit":
+      case "chat-steer": {
+        // A queued message leaves the queue: removed, or (for steer) sent as the next turn.
+        const card = chatOf(item(args));
+        const queue = flag(args, "--queue");
+        const items = itemsOf(card);
+        const queued = items.find((entry) => entry.kind === "queued" && entry.queue_id === queue);
+        if (!queued || queued.kind !== "queued")
+          throw new CallError(`Chat ${card.chat_id} has no queued message ${queue}; it was sent or removed.`, { stage: "run", exit_code: 1, stderr: "" });
+        if (action === "chat-queue-edit") return moveChat(card, items.map((entry) => (entry === queued ? { ...queued, text: args.at(-1)! } : entry)), card.status);
+        const rest = items.filter((entry) => entry !== queued);
+        if (action === "chat-queue-remove") return moveChat(card, rest, card.status);
+        const seq = Math.max(...rest.map((entry) => entry.seq)) + 1;
+        return moveChat(card, [...rest, { seq, at: queued.at, kind: "user", text: queued.text }], "waiting");
       }
       case "get-settings":
         return settings;
