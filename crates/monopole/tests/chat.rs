@@ -591,3 +591,29 @@ fn a_chat_keeps_the_harness_it_was_created_with() {
     assert_eq!(claude["harness"], "claude");
     assert_eq!(world.read(&custom)["harness"], "custom");
 }
+
+#[test]
+fn stop_holds_the_queue_until_resume() {
+    let world = World::new();
+    let daemon = world.daemon();
+    let id = world.new_chat();
+    world.send(&id, "Take it slow");
+    world.wait_for(&id, "running");
+    world.send(&id, "Later");
+    world.plugin.run(&["chat-cancel", "--item", &id]);
+    let stopped = world.wait_for(&id, "idle");
+    assert_eq!(
+        (&stopped["queue"], &stopped["queue_held"]),
+        (&json!(1), &json!(true))
+    );
+    let resumed = world
+        .plugin
+        .run(&["chat-queue-resume", "--item", &id])
+        .json();
+    assert_eq!(
+        (&resumed["queue"], &resumed["queue_held"]),
+        (&json!(0), &json!(false))
+    );
+    assert_eq!(resumed["status"], "waiting");
+    stop(daemon);
+}

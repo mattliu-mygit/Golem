@@ -86,6 +86,8 @@ export interface ChatDetail {
   harness: string;
   /** How many messages wait in the queue. */
   queue: number;
+  /** Whether Stop holds the queue until Resume or Send now. */
+  queue_held: boolean;
   status: ChatStatus;
   items: ChatItem[];
   experiments: string[];

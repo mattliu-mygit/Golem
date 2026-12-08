@@ -245,6 +245,11 @@ enum Action {
         #[arg(allow_hyphen_values = true)]
         text: String,
     },
+    /// Let a queue that Stop held go again
+    ChatQueueResume {
+        #[arg(long = "item", value_name = "CHAT_ID")]
+        item: String,
+    },
     /// Drop a queued message the daemon hasn't sent
     ChatQueueRemove {
         #[arg(long = "item", value_name = "CHAT_ID")]
@@ -803,6 +808,9 @@ fn run(action: Action) -> Result<()> {
         Action::ChatSend { item, text } => print_json(&chat::actions::send(&run_db, &item, &text)?),
         Action::ChatQueueEdit { item, queue, text } => {
             print_json(&chat::actions::queue_edit(&run_db, &item, &queue, &text)?)
+        }
+        Action::ChatQueueResume { item } => {
+            print_json(&chat::actions::queue_resume(&run_db, &item)?)
         }
         Action::ChatQueueRemove { item, queue } => {
             print_json(&chat::actions::queue_remove(&run_db, &item, &queue)?)
