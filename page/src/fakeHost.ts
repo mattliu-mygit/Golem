@@ -482,6 +482,8 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         const text = args[args.length - 1];
         const items = itemsOf(card);
         const seq = (items.at(-1)?.seq ?? 0) + 1;
+        // While the agent works the action queues the message instead.
+        if (card.status !== "idle") return moveChat(card, [...items, { seq, at: "2026-12-04T20:01:00+00:00", kind: "queued", status: "queued", queue_id: `q-${seq}`, text }], card.status);
         return moveChat(card, [...items, { seq, at: "2026-12-04T20:01:00+00:00", kind: "user", text }], "waiting", card.title || text);
       }
       case "chat-approve": {
