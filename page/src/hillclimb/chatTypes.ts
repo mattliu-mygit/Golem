@@ -65,7 +65,16 @@ export interface ErrorItem extends ItemBase {
   text: string;
 }
 
-export type ChatItem = UserItem | AgentItem | ToolItem | PermissionItem | ErrorItem;
+/** A message the user sent while the agent was answering, waiting in the chat's queue; it goes as
+ * the next turn once this one ends, or at once with chat-steer. */
+export interface QueuedItem extends ItemBase {
+  kind: "queued";
+  status: "queued";
+  queue_id: string;
+  text: string;
+}
+
+export type ChatItem = UserItem | AgentItem | ToolItem | PermissionItem | ErrorItem | QueuedItem;
 
 /** What `chat-read --item <chat>` prints. `experiments` are the experiments the chat's agent made,
  * newest first. */
@@ -75,6 +84,8 @@ export interface ChatDetail {
   created_at: string;
   error: string | null;
   harness: string;
+  /** How many messages wait in the queue. */
+  queue: number;
   status: ChatStatus;
   items: ChatItem[];
   experiments: string[];

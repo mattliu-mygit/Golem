@@ -227,13 +227,40 @@ enum Action {
         #[arg(long = "item", value_name = "CHAT_ID")]
         item: String,
     },
-    /// Send the agent a message; the daemon runs its turn
+    /// Send the agent a message; the daemon runs its turn, or queues it while a turn runs
     ChatSend {
         #[arg(long = "item", value_name = "CHAT_ID")]
         item: String,
         /// The message
         #[arg(allow_hyphen_values = true)]
         text: String,
+    },
+    /// Replace the text of a queued message the daemon hasn't sent
+    ChatQueueEdit {
+        #[arg(long = "item", value_name = "CHAT_ID")]
+        item: String,
+        #[arg(long, value_name = "QUEUE_ID")]
+        queue: String,
+        /// The new message
+        #[arg(allow_hyphen_values = true)]
+        text: String,
+    },
+    /// Drop a queued message the daemon hasn't sent
+    ChatQueueRemove {
+        #[arg(long = "item", value_name = "CHAT_ID")]
+        item: String,
+        #[arg(long, value_name = "QUEUE_ID")]
+        queue: String,
+    },
+    /// Run a queued message, or a new one, next: the daemon cancels the agent's turn, then sends it
+    ChatSteer {
+        #[arg(long = "item", value_name = "CHAT_ID")]
+        item: String,
+        #[arg(long, value_name = "QUEUE_ID", conflicts_with = "text")]
+        queue: Option<String>,
+        /// The message, instead of --queue
+        #[arg(allow_hyphen_values = true, required_unless_present = "queue")]
+        text: Option<String>,
     },
     /// Answer the agent's waiting permission request with one of its options
     ChatApprove {
@@ -774,6 +801,16 @@ fn run(action: Action) -> Result<()> {
         Action::ChatNew => print_json(&chat::actions::new_chat(&run_db, &settings)?),
         Action::ChatRead { item } => print_json(&chat::actions::read(&run_db, &item)?),
         Action::ChatSend { item, text } => print_json(&chat::actions::send(&run_db, &item, &text)?),
+        Action::ChatQueueEdit { item, queue, text } => {
+            print_json(&chat::actions::queue_edit(&run_db, &item, &queue, &text)?)
+        }
+        Action::ChatQueueRemove { item, queue } => {
+            print_json(&chat::actions::queue_remove(&run_db, &item, &queue)?)
+        }
+        Action::ChatSteer { item, queue, text } => {
+            let (queue, text) = (queue.as_deref(), text.as_deref());
+            print_json(&chat::actions::steer(&run_db, &item, queue, text)?)
+        }
         Action::ChatApprove {
             item,
             request,

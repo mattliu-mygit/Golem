@@ -915,5 +915,5 @@ export function chatItems(card: ChatCard): ChatItem[] {
 }
 
 export function chatDetail(card: ChatCard, items = chatItems(card)): ChatDetail {
-  return { format: 1, chat_id: card.chat_id, created_at: card.created_at, error: null, harness: card.harness, status: card.status, items, experiments: card.experiments };
+  return { format: 1, chat_id: card.chat_id, created_at: card.created_at, error: null, harness: card.harness, status: card.status, items, experiments: card.experiments, queue: 0 };
 }

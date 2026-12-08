@@ -7,7 +7,9 @@
 //! turn:  waiting → running; session/prompt (a new session's first prompt carries the hill-climb
 //!        skill before the user's text); updates become items; a permission request becomes a
 //!        waiting permission item and the chat needs_you, until chat-approve saves the answer and
-//!        the thread passes it on; cancelling sends session/cancel; the prompt's answer: idle
+//!        the thread passes it on; cancelling (chat-cancel or chat-steer) sends session/cancel
+//!        and answers waiting permission requests cancelled; the prompt's answer: idle, or
+//!        waiting again with the front queued message as the next turn, which runs at once
 //! ```
 //!
 //! The harness stays up between turns and stops after IDLE_LIMIT without one, or with the
@@ -306,7 +308,8 @@ impl Relay<'_> {
     }
 }
 
-/// Runs the chat's waiting turn to its end; a Halt when the harness must stop.
+/// Runs the chat's waiting turn to its end, its newest user item the message; a Halt when the
+/// harness must stop.
 fn turn(store: &ChatStore, id: &str, agent: &mut Agent, stop: &AtomicBool) -> Result<(), Halt> {
     let Some(text) = store.last_user_text(id)? else {
         store.end_turn(id, None)?;

@@ -1,5 +1,6 @@
 //! The plugin actions the page drives its chat with: create a chat, list chats, read one, send
-//! the agent a message, answer the agent's permission request, and cancel its turn. Each writes
+//! the agent a message or queue it, edit, remove, or steer a queued message, answer the agent's
+//! permission request, and cancel its turn. Each writes
 //! the run database and exits; the daemon's chat host does the agent's work, so no action spends
 //! anything, and none asks for a confirmation: the user's own message is the request, and what
 //! the agent wants to do that needs permission comes back as a permission request.
@@ -9,7 +10,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use super::harness::Harness;
-use super::{Chat, ChatStore, folder, new_id};
+use super::{Chat, ChatStore, Steer, folder, new_id};
 use crate::failure::{Failure, Result, configuration, refused};
 use crate::runs::store::StoreError;
 
@@ -39,12 +40,26 @@ fn harness_name(setting: &Value) -> String {
     Harness::from_setting(setting).map_or_else(|_| "unknown".into(), |harness| harness.name)
 }
 
-/// `chat-read`, which every other chat action prints too: the chat, every item in order, and the
-/// experiments its agent created, newest first.
+/// `chat-read`, which every other chat action prints too: the chat, every item in order, then
+/// each queued message front first, how many are queued, and the experiments its agent created,
+/// newest first. A queued item's `seq` follows the last item's, so it changes as items arrive;
+/// its `queue_id` names it.
 // Prints every item; if long chats near the 8 MiB Prompting Time passes to a page, print only
 // the newest items and how many came before.
 pub fn view(store: &ChatStore, found: &Chat) -> Result<Value> {
     let id = found.chat_id.as_str();
+    let mut items = store.items(id).map_err(refusal)?;
+    let queued = store.queued(id).map_err(refusal)?;
+    let queue = queued.len();
+    let mut seq = items
+        .last()
+        .and_then(|item| item["seq"].as_i64())
+        .unwrap_or(0);
+    for mut item in queued {
+        seq += 1;
+        item["seq"] = json!(seq);
+        items.push(item);
+    }
     Ok(json!({
         "format": 1,
         "chat_id": id,
@@ -52,7 +67,8 @@ pub fn view(store: &ChatStore, found: &Chat) -> Result<Value> {
         "harness": harness_name(&found.harness),
         "status": found.status,
         "error": found.error,
-        "items": store.items(id).map_err(refusal)?,
+        "items": items,
+        "queue": queue,
         "experiments": store.experiments(id).map_err(refusal)?,
     }))
 }
@@ -112,13 +128,57 @@ pub fn read(path: &Path, id: &str) -> Result<Value> {
     read_again(&store, id)
 }
 
-/// `chat-send`: saves the message to an idle chat; the daemon sends it to the agent.
-pub fn send(path: &Path, id: &str, text: &str) -> Result<Value> {
+fn nonempty(text: &str) -> Result<()> {
     if text.trim().is_empty() {
         return Err(refused("The message is empty; nothing was sent."));
     }
+    Ok(())
+}
+
+/// `chat-send`: saves the message to an idle chat, and the daemon sends it to the agent; while
+/// the agent's turn runs, queues it, and the daemon sends it once the turns before it end.
+pub fn send(path: &Path, id: &str, text: &str) -> Result<Value> {
+    nonempty(text)?;
     let store = open(path)?;
     store.send(id, text).map_err(refusal)?;
+    let _ = crate::notify_runs_changed();
+    read_again(&store, id)
+}
+
+/// `chat-queue-edit`: replaces the text of a queued message the daemon hasn't sent.
+pub fn queue_edit(path: &Path, id: &str, queue_id: &str, text: &str) -> Result<Value> {
+    nonempty(text)?;
+    let store = open(path)?;
+    store.queue_edit(id, queue_id, text).map_err(refusal)?;
+    let _ = crate::notify_runs_changed();
+    read_again(&store, id)
+}
+
+/// `chat-queue-remove`: drops a queued message the daemon hasn't sent.
+pub fn queue_remove(path: &Path, id: &str, queue_id: &str) -> Result<Value> {
+    let store = open(path)?;
+    store.queue_remove(id, queue_id).map_err(refusal)?;
+    let _ = crate::notify_runs_changed();
+    read_again(&store, id)
+}
+
+/// `chat-steer`: has a queued message, or new text, run next: the daemon cancels the agent's
+/// turn and then sends it, or sends it now to an idle chat.
+pub fn steer(path: &Path, id: &str, queue_id: Option<&str>, text: Option<&str>) -> Result<Value> {
+    let message = match (queue_id, text) {
+        (Some(queue_id), None) => Steer::Queued(queue_id),
+        (None, Some(text)) => {
+            nonempty(text)?;
+            Steer::Text(text)
+        }
+        _ => {
+            return Err(refused(
+                "Name a queued message with --queue, or give the message.",
+            ));
+        }
+    };
+    let store = open(path)?;
+    store.steer(id, message).map_err(refusal)?;
     let _ = crate::notify_runs_changed();
     read_again(&store, id)
 }

@@ -1,6 +1,6 @@
 import { createMemo, createSignal, For, Show, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { ApprovalCard, Composer, EmptyState, ErrorNotice, Message, StatusLine, Step, Steps, StreamingText, Thread, type StepTone } from "solid-chat-ui";
+import { ApprovalCard, Composer, EmptyState, ErrorNotice, Message, Queue, StatusLine, Step, Steps, StreamingText, Thread, type StepTone } from "solid-chat-ui";
 import { Markdown } from "@prompting-time/ui";
 import { PageHeader } from "../PageHeader";
 import { plural } from "../run/words";
@@ -64,7 +64,19 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
   const chat = () => props.chat;
   const agent = () => harnessName(chat().harness);
   const title = () => chat().items.find((item): item is UserItem => item.kind === "user")?.text ?? "";
-  const lastSeq = () => chat().items.at(-1)?.seq;
+  // Queued messages wait under the conversation, not in it, until the daemon sends them.
+  const turnItems = () => chat().items.filter((item) => item.kind !== "queued");
+  const queued = () => chat().items.flatMap((item) => (item.kind === "queued" ? [{ id: item.queue_id, text: item.text }] : []));
+  const lastSeq = () => turnItems().at(-1)?.seq;
+  const [editing, setEditing] = createSignal<string | null>(null);
+  const queueAction = async (action: "chat-queue-edit" | "chat-queue-remove" | "chat-steer", args: string[]) => {
+    setNotice(null);
+    try {
+      await props.store.chatAction(action, chat().chat_id, args);
+    } catch (failure) {
+      setNotice({ title: "Not changed:", why: message(failure) });
+    }
+  };
   /** The hill climb shown on the right: the one the user picked while the chat links it, else the newest. */
   const shownId = () => {
     const picked = props.store.state.chatShown;
@@ -192,7 +204,7 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
                 Plain words are fine. {agent()} looks at your data, plans a hill climb, and runs it; the plan and result show on the right.
               </EmptyState>
             </Show>
-            <For each={chat().items}>
+            <For each={turnItems()}>
               {(item) => (
                 <ChatEntry
                   store={props.store}
@@ -206,6 +218,20 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
             </For>
           </Thread>
           <Show when={doing(chat().status)}>{(words) => <StatusLine label={words()} />}</Show>
+          <Show when={queued().length > 0}>
+            <Queue
+              items={queued()}
+              onSendNow={(id) => void queueAction("chat-steer", ["--queue", String(id)])}
+              onRemove={(id) => void queueAction("chat-queue-remove", ["--queue", String(id)])}
+              editing={editing()}
+              onEdit={(id) => setEditing(String(id))}
+              onSaveEdit={(id, text) => {
+                setEditing(null);
+                void queueAction("chat-queue-edit", ["--queue", String(id), text]);
+              }}
+              onCancelEdit={() => setEditing(null)}
+            />
+          </Show>
           <Composer
             value={draft()}
             onInput={setDraft}

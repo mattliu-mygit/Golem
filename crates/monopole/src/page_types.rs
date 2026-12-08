@@ -154,11 +154,14 @@ pub struct ChatItemResponse {
     #[serde(default)]
     pub answer: Option<String>,
     pub at: String,
-    #[ts(type = r#""user" | "agent" | "tool" | "permission" | "error""#)]
+    #[ts(type = r#""user" | "agent" | "tool" | "permission" | "error" | "queued""#)]
     pub kind: String,
     #[ts(optional)]
     #[serde(default)]
     pub options: Option<Vec<ChatPermissionOptionResponse>>,
+    #[ts(optional)]
+    #[serde(default)]
+    pub queue_id: Option<String>,
     #[ts(optional)]
     #[serde(default)]
     pub request_id: Option<String>,
@@ -207,6 +210,8 @@ pub struct ChatResponse {
     pub format: f64,
     pub harness: String,
     pub items: Vec<ChatItemResponse>,
+    // How many `queued` items close `items`.
+    pub queue: f64,
     #[ts(type = r#""idle" | "waiting" | "running" | "needs_you" | "cancelling""#)]
     pub status: String,
 }
@@ -1639,9 +1644,20 @@ mod tests {
             store.add_item("chat-1", kind, &item).unwrap();
         }
         store.link_experiment("chat-1", "exp-1").unwrap();
+        // A message sent while the turn runs waits in the queue.
+        store.move_status("chat-1", "waiting", "running").unwrap();
+        store.send("chat-1", "And shorter titles").unwrap();
         let found = store.get("chat-1").unwrap().unwrap();
         let view = actions::view(&store, &found).unwrap();
-        assert_eq!(view["items"].as_array().map(Vec::len), Some(5));
+        assert_eq!(view["items"].as_array().map(Vec::len), Some(6));
+        assert_eq!(
+            (
+                &view["items"][5]["kind"],
+                &view["items"][5]["seq"],
+                &view["queue"]
+            ),
+            (&json!("queued"), &json!(6), &json!(1))
+        );
         check::<ChatResponse>(&view, "a chat");
         let list = json!({"format": 1, "chats": [actions::card(&store, &found).unwrap()]});
         assert_eq!(list["chats"][0]["title"], "Make my reviews shorter");
