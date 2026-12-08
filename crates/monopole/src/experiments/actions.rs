@@ -165,8 +165,21 @@ pub fn new_experiment(path: &Path, question: Option<&str>) -> Result<Value> {
     }
     let plan = resolve_paths(draft_plan(question.unwrap_or_default()), &folder);
     let created = store.create(&id, &plan).map_err(refusal)?;
+    link_to_chat(path, &id)?;
     let _ = crate::notify_runs_changed();
     Ok(plan_view(&created))
+}
+
+/// Links the experiment to the chat whose agent runs this action: the page's chat host passes its
+/// harness `MONOPOLE_CHAT_ID`. An ID that names no chat links nothing.
+fn link_to_chat(path: &Path, id: &str) -> Result<()> {
+    let chat_id = std::env::var("MONOPOLE_CHAT_ID").unwrap_or_default();
+    if !chat_id.is_empty() {
+        crate::chat::ChatStore::open(path)
+            .and_then(|chats| chats.link_experiment(&chat_id, id))
+            .map_err(refusal)?;
+    }
+    Ok(())
 }
 
 /// `experiment-plan`: the plan, or, given the revision read and a new plan, the plan saved in

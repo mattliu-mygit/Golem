@@ -92,6 +92,11 @@ fn save_settings_refuses_what_does_not_fit_and_keeps_the_saved_file() {
             json!({"models": {"proposal_writer": "devin:claude-sonnet-5-medium"}}),
             "which can't be a proposal writer",
         ),
+        (json!({"chat_harness": "gpt"}), "chat_harness must be"),
+        (
+            json!({"chat_harness": {"command": []}}),
+            "chat_harness.command must be",
+        ),
     ] {
         let refused = plugin.run(&["save-settings", &changes.to_string()]);
         assert_eq!(refused.code, 2, "{changes}");
@@ -113,6 +118,19 @@ fn save_settings_keeps_model_ids_trimmed_and_drops_blank_lines() {
     assert_eq!(
         saved["models"],
         json!({"judges": ["devin:claude-sonnet-5-medium", "codex:gpt-5.6-sol"], "ab_judges": [], "proposal_writer": "", "proposal_evaluator": ""})
+    );
+}
+
+#[test]
+fn save_settings_keeps_a_chat_harness_preset_or_custom_command() {
+    let plugin = Plugin::new();
+    let preset = plugin.run(&["save-settings", r#"{"chat_harness": " codex "}"#]);
+    assert_eq!(preset.json()["chat_harness"], "codex");
+    let custom = json!({"chat_harness": {"command": ["my-agent", "--acp"]}}).to_string();
+    let saved = plugin.run(&["save-settings", &custom]).json();
+    assert_eq!(
+        saved["chat_harness"],
+        json!({"command": ["my-agent", "--acp"], "env": {}})
     );
 }
 

@@ -19,6 +19,16 @@ export type ChallengeCesRecord = { baseline_case_id: string, candidate_case_id: 
 
 export type ChallengeResult = { baseline: ArmResult | null, candidate: ArmResult | null, candidate_id: string, ces_record?: ChallengeCesRecord | null, ces_error?: string | null, challenge_id: string, execution: ExecutionIdentity, judges: Array<JudgeVerdict>, reason: string | null, schema_version: "1", status: "complete" | "incomplete" | "invalid_task", task: AuthoredTask | null, winner: "baseline" | "candidate" | "tie", };
 
+export type ChatCardResponse = { chat_id: string, created_at: string, harness: string, status: "idle" | "waiting" | "running" | "needs_you" | "cancelling", title: string, experiments: Array<string>, };
+
+export type ChatItemResponse = { answer?: string, at: string, kind: "user" | "agent" | "tool" | "permission" | "error", options?: Array<ChatPermissionOptionResponse>, request_id?: string, seq: number, status?: string, text?: string, title?: string, tool_call_id?: string, tool_kind?: string, };
+
+export type ChatListResponse = { chats: Array<ChatCardResponse>, format: 1, };
+
+export type ChatPermissionOptionResponse = { kind: string, name: string, option_id: string, };
+
+export type ChatResponse = { chat_id: string, created_at: string, error: string | null, experiments: Array<string>, format: 1, harness: string, items: Array<ChatItemResponse>, status: "idle" | "waiting" | "running" | "needs_you" | "cancelling", };
+
 export type DataSelectionResponse = { session_ids: Array<string>, since: string | null, timezone: string | null, until: string | null, };
 
 export type EffectiveModelSelection = { challenge_judges: Array<PositionedJudge>, judges: Array<PositionedJudge>, proposal_evaluator: ModelDescriptor, proposal_writer: ModelDescriptor, };

@@ -425,6 +425,9 @@ was executing, which it recovers or fails without repeating paid calls, from a
 run that was only requested, which it starts. A cancelled run's stage stops
 within one poll of the database. Only one daemon may use a run database: one
 that cannot take the database's lock refuses to start and names the database.
+The daemon also claims each chat with a message waiting and hosts its agent on
+a thread of its own, outside the three-at-a-time limit, since a chat mostly
+waits on its user.
 
 ## Prompting Time plugin
 
@@ -531,6 +534,18 @@ stop runs. Each tab's header carries its actions as buttons and one ⋯ menu.
   with the backup path, then shows where the backup went and the command that
   undoes it. Sections that are finished fold to one line once the experiment
   starts.
+  The page's chat on the left talks to the same orchestrator agent, hosted by
+  Monopole's daemon as a live ACP session in the harness the `chat_harness`
+  setting names (Devin by default, Claude Code or Codex through their ACP
+  adapters, or any command that speaks ACP over stdio). A chat keeps its
+  harness. The agent runs in the chat's own folder with its own tools and
+  sign-in; its first prompt carries the hill-climb skill, and experiments it
+  creates link to the chat, whose newest one the right side shows. Sending a
+  message only saves it; the daemon relays the agent's reply, tool calls, and
+  permission requests into the chat, and the user's answer back. The harness
+  stays up between turns and stops after half an hour without one; a turn a
+  stopped harness or daemon interrupts ends with an error, and the next message
+  starts the harness again and loads the session when the agent can.
 - **Trends** shows Monopole's analysis, from the server's analysis route:
   recent score changes, every scorer's summary, scores by instruction
   configuration, and coaching. It reads CES, which can take minutes, so it reads
@@ -590,7 +605,10 @@ catalogs and runs the stages on its executor.
   Prompting Time then shows the new request and asks again. A request that
   can no longer be made, such as deleting a run that started meanwhile,
   refuses with its reason. Reads and the free provider check need
-  no confirmation and spend nothing.
+  no confirmation and spend nothing. A chat message needs none either, though
+  the agent's turn spends on its harness's account: the message is the user's
+  request, and what the agent wants to do that its mode doesn't allow comes
+  back as a permission request in the chat.
 - After an action, the page keeps its action buttons disabled briefly, so a
   second click cannot act on an item Prompting Time has moved on to. A sign-in
   or a tool, which can run for minutes, disables only its own button while it
