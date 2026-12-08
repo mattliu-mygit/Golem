@@ -114,7 +114,8 @@ then run all gates before declaring completion.
   (`patterns`, with interval statistics in `stats`)
 - `crates/monopole/` — the binary: plugin actions, terminal commands (`cli`,
   `judge`, `scoring`), the daemon and durable run lifecycle (`runs/`, with
-  reflection under `runs/reflection/`), review and promotion (`review`,
+  reflection under `runs/reflection/`), skill hill-climb experiments the daemon
+  runs from a saved plan (`experiments/`), review and promotion (`review`,
   `targets`), the A/B sandbox (`challenges/`), and the page types
 - `page/` — the page Prompting Time shows; its tests sit beside `page/src/`
 

@@ -1,0 +1,45 @@
+//! Skill hill-climb experiments: a saved JSON plan (`plan`) over a dataset folder an agent
+//! wrote (`dataset`), kept in the run database (`store`), which the daemon runs as item × arm
+//! model calls, a pilot first, then blind side-by-side judging (`execute`, `prompts`).
+
+use std::collections::BTreeMap;
+
+use serde_json::Value;
+
+pub mod dataset;
+pub mod execute;
+pub mod plan;
+pub mod prompts;
+pub mod store;
+
+use dataset::Dataset;
+use plan::{Plan, Problem};
+
+/// A plan that passed every check, with the dataset and skills it reads.
+pub struct Checked {
+    pub plan: Plan,
+    pub dataset: Dataset,
+    pub skills: BTreeMap<String, Option<String>>,
+}
+
+/// Checks a saved plan and the folders it names; every problem found, or what it reads.
+pub fn check(value: &Value) -> Result<Checked, Vec<Problem>> {
+    let plan = Plan::parse(value).map_err(|found| vec![found])?;
+    let mut problems = plan.check();
+    let skills = plan.read_skills();
+    let dataset = dataset::load(&plan);
+    if let Err(found) = &skills {
+        problems.extend(found.iter().cloned());
+    }
+    if let Err(found) = &dataset {
+        problems.extend(found.iter().cloned());
+    }
+    match (skills, dataset) {
+        (Ok(skills), Ok(dataset)) if problems.is_empty() => Ok(Checked {
+            plan,
+            dataset,
+            skills,
+        }),
+        _ => Err(problems),
+    }
+}
