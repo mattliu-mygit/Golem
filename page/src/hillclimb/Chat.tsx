@@ -3,9 +3,12 @@ import type { JSX } from "@solidjs/web";
 import { ApprovalCard, Composer, EmptyState, ErrorNotice, Message, StatusLine, Step, Steps, StreamingText, Thread, type StepTone } from "solid-chat-ui";
 import { Markdown } from "@prompting-time/ui";
 import { PageHeader } from "../PageHeader";
+import { plural } from "../run/words";
 import type { PageStore } from "../store";
 import type { ChatDetail, ChatItem, ChatStatus, PermissionItem, PermissionOption, ToolStatus, UserItem } from "./chatTypes";
+import { ClimbHistory } from "./charts/ClimbHistory";
 import { ExperimentPage } from "./ExperimentPage";
+import { climbPoints } from "./vizTypes";
 import { CHAT_STATUS_WORDS, harnessName, TOOL_STATUS_WORDS } from "./words";
 
 const WIDTH_KEY = "monopole.hillclimb.chat-width";
@@ -212,6 +215,12 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
           }}
         />
         <div class="m-hc-side">
+          <Show when={props.store.state.chatClimb.length > 1}>
+            <section class="m-panel" aria-label="Climb">
+              <h2 class="m-panel-title">Climb · {plural(props.store.state.chatClimb.length, "experiment")}</h2>
+              <ClimbHistory points={climbPoints(props.store.state.chatClimb)} onOpen={(id) => props.store.open(`/hillclimbs/${encodeURIComponent(id)}`)} />
+            </section>
+          </Show>
           <Show
             when={newest()}
             keyed

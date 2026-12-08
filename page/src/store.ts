@@ -19,7 +19,7 @@ import {
   type ToolRuns,
 } from "./protocol";
 import type { ChatDetail, ChatList, NewChat } from "./hillclimb/chatTypes";
-import type { Experiment, ExperimentList, ExperimentPlan, ExperimentResults } from "./shared/types";
+import type { Experiment, ExperimentCard, ExperimentList, ExperimentPlan, ExperimentResults } from "./shared/types";
 
 /** How the page reaches its host: in Prompting Time, the parent window; in tests, the fake host. */
 export interface HostLink {
@@ -134,6 +134,8 @@ export interface PageState {
   chats: ChatList | null;
   /** The open chat, or null while it is read. */
   chat: ChatDetail | null;
+  /** The open chat's hill climbs as the list shows them, oldest first, for its climb chart. */
+  chatClimb: ExperimentCard[];
   providers: ProviderCheck | null;
   newRun: NewRunData | null;
   tools: ToolRuns | null;
@@ -220,6 +222,7 @@ export function createPageStore(link: HostLink) {
     experiment: null,
     chats: null,
     chat: null,
+    chatClimb: [],
   });
   const waiting = new Map<number, { resolve: (json: unknown) => void; reject: (error: Error) => void }>();
   let lastId = 0;
@@ -337,7 +340,12 @@ export function createPageStore(link: HostLink) {
       } else if (place.kind === "chat") {
         const chat = (await call("chat-read", ["--item", place.chatId])) as ChatDetail;
         const newest = chat.experiments[0];
-        const experiment = newest === undefined ? null : await readHillClimb(newest);
+        const [experiment, listed] = await Promise.all([
+          newest === undefined ? null : readHillClimb(newest),
+          chat.experiments.length > 1 ? (call("experiments") as Promise<ExperimentList>) : null,
+        ]);
+        const linked = new Set(chat.experiments);
+        const climb = (listed?.experiments ?? []).filter((card) => linked.has(card.experiment_id)).reverse();
         if (route === asked)
           setState((s) => {
             // Reconciled into the shown chat, so the items that didn't change keep their elements,
@@ -345,6 +353,7 @@ export function createPageStore(link: HostLink) {
             if (s.chat?.chat_id === chat.chat_id) reconcile(chat, "seq")(s.chat);
             else s.chat = chat;
             s.experiment = experiment;
+            s.chatClimb = climb;
             s.loadError = null;
           });
       } else if (place.kind === "new") {
