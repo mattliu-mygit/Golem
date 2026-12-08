@@ -2,6 +2,7 @@
 //! analysis.
 
 pub mod difflib;
+pub mod hillclimb;
 pub mod judges;
 pub mod patterns;
 pub mod queries;
