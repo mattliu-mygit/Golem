@@ -165,4 +165,20 @@ describe("a chat", () => {
     dom.click(within(queue).getByRole("button", { name: /Send now/ }));
     await waitFor(() => expect(host.calls()).toContainEqual(["chat-steer", "--item", "chat-000ask1", "--queue", "q-1"]));
   });
+
+  it("steers with Enter and queues with Tab while the agent works", async () => {
+    const host = renderWithFakeHost({ openOnReady: "/hillclimbs/chat/chat-000ask1" });
+    const box = await screen.findByRole("textbox", { name: "Message" });
+    dom.input(box, { target: { value: "Use only the last 30 days" } });
+    flush();
+    expect(screen.getByText(/Enter steers · Tab queues/)).toBeInTheDocument();
+    dom.keyDown(box, { key: "Tab" });
+    await waitFor(() => expect(host.calls()).toContainEqual(["chat-send", "--item", "chat-000ask1", "Use only the last 30 days"]));
+    await waitFor(() => expect(box).toHaveValue(""));
+    expect(await screen.findByRole("region", { name: "Queued messages" })).toHaveTextContent("Use only the last 30 days");
+    dom.input(box, { target: { value: "Stop and check the dates first" } });
+    flush();
+    dom.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(host.calls()).toContainEqual(["chat-steer", "--item", "chat-000ask1", "Stop and check the dates first"]));
+  });
 });

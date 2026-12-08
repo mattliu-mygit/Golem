@@ -1,6 +1,6 @@
 import { createMemo, createSignal, For, Show, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { ApprovalCard, Composer, EmptyState, ErrorNotice, Message, Queue, StatusLine, Step, Steps, StreamingText, Thread, type StepTone } from "solid-chat-ui";
+import { ApprovalCard, ChatView, EmptyState, ErrorNotice, Message, Step, Steps, StreamingText, type StepTone } from "solid-chat-ui";
 import { Markdown } from "@prompting-time/ui";
 import { PageHeader } from "../PageHeader";
 import { plural } from "../run/words";
@@ -118,14 +118,16 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
   let sendingNow = false;
   let stoppingNow = false;
 
-  const send = async () => {
+  // Enter steers (stops the agent's turn and sends this next) and Tab queues while the agent works.
+  const agentBusy = () => ["waiting", "running", "needs_you", "cancelling"].includes(chat().status);
+  const send = async (action: "chat-send" | "chat-steer") => {
     const text = draft().trim();
     if (!text || sendingNow) return;
     sendingNow = true;
     setSending(true);
     setNotice(null);
     try {
-      await props.store.chatAction("chat-send", chat().chat_id, [text]);
+      await props.store.chatAction(action, chat().chat_id, [text]);
       setDraft("");
     } catch (failure) {
       setNotice({ title: "Not sent:", why: message(failure) });
@@ -198,44 +200,36 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
       />
       <div class="m-hc-split" ref={(element: HTMLDivElement) => (split = element)} style={{ "grid-template-columns": `${chatWidth()}px 8px minmax(0, 1fr)` }}>
         <section class="m-hc-chat" aria-label="Chat">
-          <Thread label="Conversation">
-            <Show when={chat().items.length === 0}>
+          <ChatView
+            items={turnItems()}
+            itemKey={(item) => item.seq}
+            renderItem={(item) => (
+              <ChatEntry store={props.store} chatId={chat().chat_id} agent={agent()} item={item()} streaming={item().seq === lastSeq() && chat().status === "running"} asking={chat().status === "needs_you"} />
+            )}
+            empty={
               <EmptyState title="What do you want agents to do better?">
                 Plain words are fine. {agent()} looks at your data, plans a hill climb, and runs it; the plan and result show on the right.
               </EmptyState>
-            </Show>
-            <For each={turnItems()}>
-              {(item) => (
-                <ChatEntry
-                  store={props.store}
-                  chatId={chat().chat_id}
-                  agent={agent()}
-                  item={item}
-                  streaming={item.seq === lastSeq() && chat().status === "running"}
-                  asking={chat().status === "needs_you"}
-                />
-              )}
-            </For>
-          </Thread>
-          <Show when={doing(chat().status)}>{(words) => <StatusLine label={words()} />}</Show>
-          <Show when={queued().length > 0}>
-            <Queue
-              items={queued()}
-              onSendNow={(id) => void queueAction("chat-steer", ["--queue", String(id)])}
-              onRemove={(id) => void queueAction("chat-queue-remove", ["--queue", String(id)])}
-              editing={editing()}
-              onEdit={(id) => setEditing(String(id))}
-              onSaveEdit={(id, text) => {
+            }
+            status={{ label: doing(chat().status) }}
+            queue={{
+              items: queued(),
+              onSendNow: (id) => void queueAction("chat-steer", ["--queue", String(id)]),
+              onRemove: (id) => void queueAction("chat-queue-remove", ["--queue", String(id)]),
+              editing: editing(),
+              onEdit: (id) => setEditing(String(id)),
+              onSaveEdit: (id, text) => {
                 setEditing(null);
                 void queueAction("chat-queue-edit", ["--queue", String(id), text]);
-              }}
-              onCancelEdit={() => setEditing(null)}
-            />
-          </Show>
-          <Composer
+              },
+              onCancelEdit: () => setEditing(null),
+            }}
             value={draft()}
             onInput={setDraft}
-            onSubmit={() => void send()}
+            onSubmit={() => void send("chat-send")}
+            running={agentBusy()}
+            onSteer={() => void send("chat-steer")}
+            onQueue={() => void send("chat-send")}
             placeholder={chat().items.length ? "Reply, or change the plan…" : "For example: make agents reply in Slack and on GitHub the way I would"}
             submitDisabled={sending() || !draft().trim()}
             busy={sending()}
