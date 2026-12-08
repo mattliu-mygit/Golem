@@ -1,7 +1,8 @@
 //! The messages an experiment's calls send, and how their answers are read: a draft per item
 //! and arm (the arm's skill, the situation, its context files), a custom step's rendered
 //! template, and a judge per item that sees every arm's draft next to the real answer under
-//! blind labels, rotated by item and judge so no arm keeps one position.
+//! blind labels, rotated by item and judge so no arm keeps one position. A tool-using call gets
+//! one prompt naming the folders its machine shares (`tools`).
 
 use std::collections::BTreeMap;
 
@@ -71,6 +72,43 @@ pub fn draft(skill: Option<&str>, item: &Item, extra: &str) -> Vec<Message> {
         user.push_str(&format!("\n\n{extra}"));
     }
     vec![Message::new("system", &system), Message::new("user", &user)]
+}
+
+/// A tool-using call's prompt. It runs in a machine with the item's files at /in, the arm's
+/// skill at /skill (`skill`, draft steps only), and /out, where it writes its answer, because
+/// its last message isn't read. A draft's task is the situation and its extra instructions
+/// (`rendered`); a custom step's is its rendered template.
+pub fn tools(item: &Item, draft: bool, rendered: &str, skill: bool, schema: &Value) -> String {
+    let mut files = vec![format!("/in/items/{}.json", item.id)];
+    files.extend(item.context.iter().map(|(path, _)| format!("/in/{path}")));
+    let skill = if skill {
+        "/skill holds the skill to follow, read-only. Read /skill/SKILL.md first and follow it."
+    } else {
+        "There is no skill to follow."
+    };
+    let mut task = if draft {
+        format!(
+            "Write the reply the situation below calls for.\n\nSituation:\n{}",
+            item.text("situation")
+        )
+    } else {
+        rendered.to_string()
+    };
+    if draft && !rendered.trim().is_empty() {
+        task.push_str(&format!("\n\n{rendered}"));
+    }
+    let schema = serde_json::to_string_pretty(schema).unwrap_or_else(|_| schema.to_string());
+    format!(
+        "You are working in a sandbox machine. Use your tools as the task needs.\n\n\
+         Folders:\n\
+         - /in holds this item's files, read-only: {}.\n\
+         - {skill}\n\
+         - /out is yours to write to.\n\n\
+         Task:\n{task}\n\n\
+         When you are done, write your answer to /out/answer.json: one JSON object that fits \
+         this schema, and nothing else.\n{schema}",
+        files.join(", ")
+    )
 }
 
 /// A custom step: its rendered template.
@@ -310,6 +348,27 @@ mod tests {
                 .content
                 .contains("Real answer:\nShip it\n\nAnswer A:\nYes\n\nAnswer B:\nNo")
         );
+    }
+
+    #[test]
+    fn a_tool_using_call_is_told_its_folders_and_where_its_answer_goes() {
+        let schema = json!({"type": "object", "properties": {"reply": {"type": "string"}}});
+        let prompt = tools(&item(), true, "Be brief.", true, &schema);
+        assert!(prompt.contains(
+            "/in holds this item's files, read-only: /in/items/i1.json, /in/thread.txt."
+        ));
+        assert!(prompt.contains("Read /skill/SKILL.md first"));
+        assert!(prompt.contains("Situation:\nShould we ship?\n\nBe brief."));
+        assert!(prompt.contains("write your answer to /out/answer.json"));
+        assert!(prompt.contains("\"reply\""));
+        assert!(
+            !prompt.contains("Earlier"),
+            "context files are at /in, not inline"
+        );
+        let custom = tools(&item(), false, "Grade: x", false, &schema);
+        assert!(custom.contains("There is no skill to follow."));
+        assert!(custom.contains("Task:\nGrade: x\n\n"));
+        assert!(!custom.contains("Situation:"));
     }
 
     #[test]
