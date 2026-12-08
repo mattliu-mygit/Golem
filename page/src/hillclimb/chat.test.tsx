@@ -1,0 +1,102 @@
+import { fireEvent as dom, screen, waitFor, within } from "@testing-library/dom";
+import { flush } from "solid-js";
+import { describe, expect, it } from "vitest";
+import { renderWithFakeHost } from "../test/connect";
+
+// Solid applies updates in a microtask, so each event is followed by flush() to see its effect.
+const fireEvent = {
+  click: (element: Element) => (dom.click(element), flush()),
+  input: (element: Element, value: string) => (dom.input(element, { target: { value } }), flush()),
+};
+
+const ASKED = "Run bin/monopole experiment-start --item exp-0000run1";
+
+describe("the Hill climbs list's chats", () => {
+  it("lists each chat with its newest hill climb's status and verdict, and New chat starts one and opens it", async () => {
+    const host = renderWithFakeHost({ openOnReady: "/hillclimbs" });
+    const chats = await screen.findByRole("list", { name: "Chats" });
+    const [fresh, asking, done] = within(chats).getAllByRole("listitem");
+    expect([fresh, asking, done].map((item) => item.querySelector(".m-title")?.textContent)).toEqual([
+      "Untitled chat",
+      "Make agents reply in Slack and on GitHub the way I would",
+      "Do past replies help drafts sound like me?",
+    ]);
+    expect(fresh).toHaveTextContent("No hill climb yet");
+    expect(within(asking).getByText("Needs you")).toHaveClass("m-warning");
+    expect(asking).toHaveTextContent("Running");
+    expect(within(done).getByText(/labeled vs base: \+0\.22/)).toBeInTheDocument();
+    expect(done).toHaveTextContent("Done");
+
+    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    expect(await screen.findByRole("heading", { name: "Untitled chat" })).toBeInTheDocument();
+    expect(host.calls()).toContainEqual(["chat-new"]);
+    expect(host.calls()).toContainEqual(["chat-read", "--item", "chat-new3"]);
+    expect(screen.getByText("What do you want agents to do better?")).toBeInTheDocument();
+    expect(screen.getByText("No experiment yet; the agent will plan one")).toBeInTheDocument();
+  });
+});
+
+describe("a chat", () => {
+  it("shows the user's and the agent's messages and each tool call with its status, beside the chat's newest hill climb", async () => {
+    const host = renderWithFakeHost({ openOnReady: "/hillclimbs/chat/chat-000ask1" });
+    const log = await screen.findByRole("log", { name: "Conversation" });
+    expect(screen.getByRole("heading", { name: "Make agents reply in Slack and on GitHub the way I would" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Hill climbs/ })).toHaveAttribute("aria-current", "page");
+    expect(within(log).getByRole("article", { name: "Your message" })).toHaveTextContent("Make agents reply in Slack and on GitHub the way I would");
+    expect(within(log).getByRole("article", { name: "Assistant message" })).toHaveTextContent("I found 2,410 past situations where you replied");
+
+    const [made, read] = within(log).getAllByRole("list", { name: "Devin step" });
+    expect(within(made).getByText("bin/monopole experiment-new")).toBeInTheDocument();
+    expect(within(made).getByText("Done")).toBeInTheDocument();
+    expect(within(read).getByText("Read ~/notes/voice-corpus/answers")).toBeInTheDocument();
+    expect(within(read).getByText("Failed")).toBeInTheDocument();
+    expect(screen.getByText(/answer the request above/)).toBeInTheDocument();
+
+    // The newest of the chat's two hill climbs, as its own page shows it.
+    const climb = screen.getByRole("article", { name: "Hill climb" });
+    expect(within(climb).getByRole("heading", { name: "Does stating the point first help drafts?" })).toBeInTheDocument();
+    expect(within(climb).getByRole("region", { name: "Progress" })).toHaveTextContent("Full run · 10 of 24 calls succeeded · 1 failed");
+    expect(host.calls()).toContainEqual(["experiment-status", "--item", "exp-0000run1"]);
+    expect(host.calls()).not.toContainEqual(["experiment-status", "--item", "exp-000draft"]);
+  });
+
+  it("shows a failure the chat recorded", async () => {
+    renderWithFakeHost({ openOnReady: "/hillclimbs/chat/chat-000done" });
+    const log = await screen.findByRole("log", { name: "Conversation" });
+    expect(within(log).getByRole("alert")).toHaveTextContent("claude-code-acp exited with status 1");
+    expect(screen.getByRole("article", { name: "Hill climb" })).toHaveTextContent("labeled vs base: +0.22");
+  });
+
+  it("answers a permission request with the option chosen, then stops the agent's turn", async () => {
+    const host = renderWithFakeHost({ openOnReady: "/hillclimbs/chat/chat-000ask1" });
+    const card = await screen.findByRole("article", { name: ASKED });
+    expect(within(card).getByRole("button", { name: "Always allow" })).toBeInTheDocument();
+    expect(within(card).getByRole("button", { name: "Reject" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
+
+    fireEvent.click(within(card).getByRole("button", { name: "Allow once" }));
+    await waitFor(() => expect(host.calls()).toContainEqual(["chat-approve", "--item", "chat-000ask1", "--request", "req-7", "--option", "allow-once"]));
+    expect(await within(screen.getByRole("article", { name: ASKED })).findByText("Answered: Allow once")).toBeInTheDocument();
+    expect(within(screen.getByRole("article", { name: ASKED })).queryByRole("button", { name: "Allow once" })).not.toBeInTheDocument();
+    expect(await screen.findByText("Devin is working…")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(host.calls()).toContainEqual(["chat-cancel", "--item", "chat-000ask1"]));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument());
+  });
+
+  it("sends what the user writes with chat-send and shows it while the agent picks it up", async () => {
+    const host = renderWithFakeHost({ openOnReady: "/hillclimbs/chat/chat-0000new" });
+    const log = await screen.findByRole("log", { name: "Conversation" });
+    const box = screen.getByRole("textbox", { name: "Message" });
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+
+    fireEvent.input(box, "Use my Slack and GitHub replies");
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(host.calls()).toContainEqual(["chat-send", "--item", "chat-0000new", "Use my Slack and GitHub replies"]));
+    expect(await within(log).findByRole("article", { name: "Your message" })).toHaveTextContent("Use my Slack and GitHub replies");
+    await waitFor(() => expect(box).toHaveValue(""));
+    expect(screen.getByText("Waiting for the agent…")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
+  });
+});

@@ -4,7 +4,7 @@ import type { ExperimentSuggestion } from "../shared/types";
 /**
  * What the experiment suggests and waits on the user for, one line each, such as leaving out
  * answer keys that look wrong; hidden while there is none. Monopole has no action that applies a
- * suggestion yet, so the user answers the agent that drives the experiment.
+ * suggestion yet, so the user answers the agent that drives the experiment in its chat.
  */
 export function Suggestions(props: { suggestions: readonly ExperimentSuggestion[] }) {
   return (
@@ -22,7 +22,7 @@ export function Suggestions(props: { suggestions: readonly ExperimentSuggestion[
             )}
           </For>
         </ul>
-        <p class="m-quiet">Answer the agent in Devin or Claude Code to act on one.</p>
+        <p class="m-quiet">Answer the agent in the chat to act on one.</p>
       </section>
     </Show>
   );

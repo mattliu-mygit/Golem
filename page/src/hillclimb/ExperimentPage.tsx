@@ -9,16 +9,17 @@ import { PlanSection } from "./Plan";
 import { ProgressSection } from "./Progress";
 import { ResultSection } from "./Result";
 import { Suggestions } from "./Suggestions";
-import { AGENT_NOTE, STATUS_WORDS } from "./words";
+import { STATUS_WORDS } from "./words";
 
-/** One hill climb, once experiment-status for it is read. */
-export function ExperimentPage(props: { store: PageStore; experimentId: string }) {
+/** One hill climb, once experiment-status for it is read: on its own page, or `embedded` beside
+ * the chat whose agent made it, where the chat page shows a failed read. */
+export function ExperimentPage(props: { store: PageStore; experimentId: string; embedded?: boolean }) {
   const store = props.store;
   return (
     <Show
       when={store.state.experiment?.detail.experiment_id === props.experimentId ? store.state.experiment : null}
       fallback={
-        <Show when={store.state.loadError} fallback={<p class="m-hint" role="status">Reading the hill climb…</p>}>
+        <Show when={!props.embedded && store.state.loadError} fallback={<p class="m-hint" role="status">Reading the hill climb…</p>}>
           {(error) => (
             <p class="m-error" role="alert">
               {error()}
@@ -27,7 +28,7 @@ export function ExperimentPage(props: { store: PageStore; experimentId: string }
         </Show>
       }
     >
-      {(shown) => <ExperimentBody store={store} shown={shown()} />}
+      {(shown) => <ExperimentBody store={store} shown={shown()} embedded={props.embedded ?? false} />}
     </Show>
   );
 }
@@ -37,9 +38,10 @@ export function ExperimentPage(props: { store: PageStore; experimentId: string }
  * progress, result, and suggestions, which refresh as Prompting Time reports changes. Sections
  * that are finished fold to one line once the experiment starts. The header's one action fits the
  * status: Start a draft whose plan has no problems, Cancel a running one, or Resume a failed or
- * cancelled one; Prompting Time confirms Start and Resume first.
+ * cancelled one; Prompting Time confirms Start and Resume first. Beside a chat, the header is the
+ * pane's own, and its action is plain, since the chat's Send is that screen's primary action.
  */
-function ExperimentBody(props: { store: PageStore; shown: HillClimb }) {
+function ExperimentBody(props: { store: PageStore; shown: HillClimb; embedded: boolean }) {
   const detail = () => props.shown.detail;
   const status = () => detail().status;
   const feedback = createFeedback();
@@ -64,61 +66,87 @@ function ExperimentBody(props: { store: PageStore; shown: HillClimb }) {
     if (value === "back") props.store.open("/hillclimbs");
     else props.store.refresh();
   };
+  const primary = (): "primary" | "plain" => (props.embedded ? "plain" : "primary");
+
+  const meta = () => (
+    <>
+      <span class={{ "m-failed": status() === "failed" }}>{STATUS_WORDS[status()]}</span>
+      <span class="m-mono">
+        {" "}
+        · {detail().experiment_id} · {shortTime(detail().created_at)}
+      </span>
+    </>
+  );
+  const actions = () => (
+    <>
+      <Show when={status() === "draft"}>
+        <Button variant={primary()} disabled={busy() || !props.shown.plan?.valid} onClick={start}>
+          Start
+        </Button>
+      </Show>
+      <Show when={status() === "pilot" || status() === "running"}>
+        <Button disabled={busy()} onClick={cancel}>
+          Cancel
+        </Button>
+      </Show>
+      <Show when={status() === "failed" || status() === "cancelled"}>
+        <Button variant={primary()} disabled={busy()} onClick={resume}>
+          Resume
+        </Button>
+      </Show>
+    </>
+  );
+  const sections = () => (
+    <>
+      <FeedbackLine feedback={feedback} />
+      <Show when={detail().error}>
+        {(error) => (
+          <section class="m-verdict" aria-label="Why the hill climb stopped">
+            <h2 class="m-failed">{status() === "failed" ? "Failed" : "Stopped"}</h2>
+            <p>{error()}</p>
+          </section>
+        )}
+      </Show>
+      <PlanSection store={props.store} detail={detail()} plan={props.shown.plan} />
+      <Show when={detail().progress || detail().event_count > 0}>
+        <ProgressSection detail={detail()} />
+      </Show>
+      <Show when={props.shown.results}>{(results) => <ResultSection store={props.store} detail={detail()} results={results()} />}</Show>
+      <Suggestions suggestions={detail().suggestions} />
+    </>
+  );
 
   return (
-    <article class="m-run">
-      <PageHeader
-        title={detail().question || "Untitled hill climb"}
-        menuLabel={`More actions for ${detail().experiment_id}`}
-        meta={
-          <>
-            <span class={{ "m-failed": status() === "failed" }}>{STATUS_WORDS[status()]}</span>
-            <span class="m-mono">
-              {" "}
-              · {detail().experiment_id} · {shortTime(detail().created_at)}
-            </span>
-          </>
-        }
-        menu={[
-          { value: "back", label: "Back to hill climbs" },
-          { value: "refresh", label: "Read again" },
-        ]}
-        onMenu={onMenu}
-      >
-        <Show when={status() === "draft"}>
-          <Button variant="primary" disabled={busy() || !props.shown.plan?.valid} onClick={start}>
-            Start
-          </Button>
-        </Show>
-        <Show when={status() === "pilot" || status() === "running"}>
-          <Button disabled={busy()} onClick={cancel}>
-            Cancel
-          </Button>
-        </Show>
-        <Show when={status() === "failed" || status() === "cancelled"}>
-          <Button variant="primary" disabled={busy()} onClick={resume}>
-            Resume
-          </Button>
-        </Show>
-      </PageHeader>
-      <div class="m-column">
-        <FeedbackLine feedback={feedback} />
-        <p class="m-hint">{AGENT_NOTE}</p>
-        <Show when={detail().error}>
-          {(error) => (
-            <section class="m-verdict" aria-label="Why the hill climb stopped">
-              <h2 class="m-failed">{status() === "failed" ? "Failed" : "Stopped"}</h2>
-              <p>{error()}</p>
-            </section>
-          )}
-        </Show>
-        <PlanSection store={props.store} detail={detail()} plan={props.shown.plan} />
-        <Show when={detail().progress || detail().event_count > 0}>
-          <ProgressSection detail={detail()} />
-        </Show>
-        <Show when={props.shown.results}>{(results) => <ResultSection store={props.store} detail={detail()} results={results()} />}</Show>
-        <Suggestions suggestions={detail().suggestions} />
-      </div>
-    </article>
+    <Show
+      when={props.embedded}
+      fallback={
+        <article class="m-run">
+          <PageHeader
+            title={detail().question || "Untitled hill climb"}
+            menuLabel={`More actions for ${detail().experiment_id}`}
+            meta={meta()}
+            menu={[
+              { value: "back", label: "Back to hill climbs" },
+              { value: "refresh", label: "Read again" },
+            ]}
+            onMenu={onMenu}
+          >
+            {actions()}
+          </PageHeader>
+          <div class="m-column">{sections()}</div>
+        </article>
+      }
+    >
+      <article class="m-hc-pane" aria-label="Hill climb">
+        <header class="m-hc-pane-head">
+          <div class="m-header-title">
+            <h2>{detail().question || "Untitled hill climb"}</h2>
+            <div class="m-meta">{meta()}</div>
+          </div>
+          <div class="m-actions">{actions()}</div>
+        </header>
+        {sections()}
+      </article>
+    </Show>
   );
 }

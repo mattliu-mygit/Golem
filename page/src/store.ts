@@ -18,6 +18,7 @@ import {
   type ToolRun,
   type ToolRuns,
 } from "./protocol";
+import type { ChatDetail, ChatList, NewChat } from "./hillclimb/chatTypes";
 import type { Experiment, ExperimentList, ExperimentPlan, ExperimentResults } from "./shared/types";
 
 /** How the page reaches its host: in Prompting Time, the parent window; in tests, the fake host. */
@@ -42,15 +43,17 @@ export function parentLink(): HostLink {
   };
 }
 
-/** What a route shows: the run list, one run, two runs side by side, the hill climbs, one hill
- * climb, Trends, New run (blank, or filled in from the run in `?from=`), the provider checks, Tools,
- * or Settings. Any other route shows the list. */
+/** What a route shows: the run list, one run, two runs side by side, the hill climbs and their
+ * chats, one hill climb, one chat with its newest hill climb, Trends, New run (blank, or filled in
+ * from the run in `?from=`), the provider checks, Tools, or Settings. Any other route shows the
+ * list. */
 export type Place =
   | { kind: "runs" }
   | { kind: "run"; runId: string }
   | { kind: "compare"; runIds: [string, string] }
   | { kind: "hillclimbs" }
   | { kind: "hillclimb"; experimentId: string }
+  | { kind: "chat"; chatId: string }
   | { kind: "trends" }
   | { kind: "new"; from: string | null }
   | { kind: "providers" }
@@ -63,6 +66,8 @@ export function placeOf(route: string): Place {
   if (route === "/settings") return { kind: "settings" };
   if (route === "/trends") return { kind: "trends" };
   if (route === "/hillclimbs") return { kind: "hillclimbs" };
+  const chat = /^\/hillclimbs\/chat\/([^/]+)$/.exec(route);
+  if (chat) return { kind: "chat", chatId: decodeURIComponent(chat[1]) };
   const climb = /^\/hillclimbs\/([^/]+)$/.exec(route);
   if (climb) return { kind: "hillclimb", experimentId: decodeURIComponent(climb[1]) };
   const fresh = /^\/new(?:\?from=([^&]+))?$/.exec(route);
@@ -122,8 +127,13 @@ export interface PageState {
   compare: [RunDetail, RunDetail] | null;
   /** The hill climbs, newest first, or null until they are first read. */
   experiments: ExperimentList | null;
-  /** The open hill climb, or null while it is read. */
+  /** The open hill climb, or null while it is read; in a chat, the chat's newest hill climb, or
+   * null while it is read or when the chat has none. */
   experiment: HillClimb | null;
+  /** The chats with the orchestrator agent, newest first, or null until they are first read. */
+  chats: ChatList | null;
+  /** The open chat, or null while it is read. */
+  chat: ChatDetail | null;
   providers: ProviderCheck | null;
   newRun: NewRunData | null;
   tools: ToolRuns | null;
@@ -208,6 +218,8 @@ export function createPageStore(link: HostLink) {
     compare: null,
     experiments: null,
     experiment: null,
+    chats: null,
+    chat: null,
   });
   const waiting = new Map<number, { resolve: (json: unknown) => void; reject: (error: Error) => void }>();
   let lastId = 0;
@@ -308,24 +320,31 @@ export function createPageStore(link: HostLink) {
             s.loadError = null;
           });
       } else if (place.kind === "hillclimbs") {
-        const experiments = (await call("experiments")) as ExperimentList;
+        const [experiments, chats] = await Promise.all([call("experiments") as Promise<ExperimentList>, call("chats") as Promise<ChatList>]);
         if (route === asked)
           setState((s) => {
             s.experiments = experiments;
+            s.chats = chats;
             s.loadError = null;
           });
       } else if (place.kind === "hillclimb") {
-        const item = ["--item", place.experimentId];
-        const detail = (await call("experiment-status", item)) as Experiment;
-        // A draft's plan comes with the problems that keep it from starting; the result, once the
-        // experiment has a comparison, with its accept decision and most-disagreed items.
-        const [plan, results] = await Promise.all([
-          detail.status === "draft" ? (call("experiment-plan", item) as Promise<ExperimentPlan>) : null,
-          detail.comparison ? (call("experiment-results", item) as Promise<ExperimentResults>) : null,
-        ]);
+        const experiment = await readHillClimb(place.experimentId);
         if (route === asked)
           setState((s) => {
-            s.experiment = { detail, plan, results };
+            s.experiment = experiment;
+            s.loadError = null;
+          });
+      } else if (place.kind === "chat") {
+        const chat = (await call("chat-read", ["--item", place.chatId])) as ChatDetail;
+        const newest = chat.experiments[0];
+        const experiment = newest === undefined ? null : await readHillClimb(newest);
+        if (route === asked)
+          setState((s) => {
+            // Reconciled into the shown chat, so the items that didn't change keep their elements,
+            // and a permission card the user is answering stays as it is, while the agent writes.
+            if (s.chat?.chat_id === chat.chat_id) reconcile(chat, "seq")(s.chat);
+            else s.chat = chat;
+            s.experiment = experiment;
             s.loadError = null;
           });
       } else if (place.kind === "new") {
@@ -357,6 +376,19 @@ export function createPageStore(link: HostLink) {
     } catch (error) {
       failed(asked, error);
     }
+  }
+
+  /** One hill climb: experiment-status, and with it a draft's plan with the problems that keep it
+   * from starting, and, once the experiment has a comparison, its result with the accept decision
+   * and most-disagreed items. */
+  async function readHillClimb(experimentId: string): Promise<HillClimb> {
+    const item = ["--item", experimentId];
+    const detail = (await call("experiment-status", item)) as Experiment;
+    const [plan, results] = await Promise.all([
+      detail.status === "draft" ? (call("experiment-plan", item) as Promise<ExperimentPlan>) : null,
+      detail.comparison ? (call("experiment-results", item) as Promise<ExperimentResults>) : null,
+    ]);
+    return { detail, plan, results };
   }
 
   async function readSettings(): Promise<Settings> {
@@ -423,6 +455,7 @@ export function createPageStore(link: HostLink) {
         s.run = null;
         s.compare = null;
         s.experiment = null;
+        s.chat = null;
         s.newRun = null;
         s.loadError = null;
       });
@@ -571,6 +604,22 @@ export function createPageStore(link: HostLink) {
     experimentAction: async (action: string, experimentId: string, args: string[] = []) => {
       try {
         return await holding(() => call(action, ["--item", experimentId, ...args]));
+      } finally {
+        void readPlace();
+      }
+    },
+    /** Starts a chat with the orchestrator agent and opens it. */
+    newChat: async () => {
+      const made = (await holding(() => call("chat-new"))) as NewChat;
+      open(`/hillclimbs/chat/${encodeURIComponent(made.chat_id)}`);
+    },
+    /** Runs a chat action on the chat: chat-send with the text, chat-approve with --request and
+     * --option, or chat-cancel. None runs paid work itself: each leaves the chat for the daemon,
+     * which relays it to the agent. Resolves with what the action printed, and reads the chat again
+     * after it. Not held like the other actions, since none opens another item. */
+    chatAction: async (action: "chat-send" | "chat-approve" | "chat-cancel", chatId: string, args: string[] = []) => {
+      try {
+        return await call(action, ["--item", chatId, ...args]);
       } finally {
         void readPlace();
       }

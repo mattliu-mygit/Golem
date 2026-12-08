@@ -1,6 +1,7 @@
 import { For, Match, Switch } from "solid-js";
 import { Compare } from "./Compare";
 import { blocking, needsYou, statusLine } from "./format";
+import { ChatPage } from "./hillclimb/Chat";
 import { ExperimentPage } from "./hillclimb/ExperimentPage";
 import { HillClimbs } from "./hillclimb/HillClimbs";
 import { NewRun } from "./NewRun";
@@ -16,7 +17,8 @@ import { Trends } from "./Trends";
  * The page's views, by route, with Monopole's own tab sidebar, since Prompting Time folds its
  * sidebar while a plugin page is open: the run list at / (one run at /runs/<id>, and two checked
  * runs side by side at /compare/<id>/<id>), Hill climbs at /hillclimbs (one at
- * /hillclimbs/<experiment id>), Trends at /trends, New run at /new (and /new?from=<id> for Edit
+ * /hillclimbs/<experiment id>, and one chat with the orchestrator agent beside its newest hill
+ * climb at /hillclimbs/chat/<chat id>), Trends at /trends, New run at /new (and /new?from=<id> for Edit
  * and rerun), /providers, /tools, and /settings.
  * Prompting Time's `open {route}` selects the tab.
  */
@@ -30,6 +32,10 @@ export function App(props: { store: PageStore }) {
   const experimentId = () => {
     const place = store.place();
     return place.kind === "hillclimb" ? place.experimentId : null;
+  };
+  const chatId = () => {
+    const place = store.place();
+    return place.kind === "chat" ? place.chatId : null;
   };
   const signedOut = () => store.state.providers?.providers.filter(blocking).length ?? 0;
   const tabs = () => [
@@ -46,7 +52,7 @@ export function App(props: { store: PageStore }) {
     return place.kind === "compare" ? place.runIds : null;
   };
   const current = (tab: string) =>
-    kind() === tab || (tab === "runs" && (kind() === "run" || kind() === "compare")) || (tab === "hillclimbs" && kind() === "hillclimb");
+    kind() === tab || (tab === "runs" && (kind() === "run" || kind() === "compare")) || (tab === "hillclimbs" && (kind() === "hillclimb" || kind() === "chat"));
   return (
     <div class="m-page">
       <aside class="m-side">
@@ -75,6 +81,9 @@ export function App(props: { store: PageStore }) {
           </Match>
           <Match when={experimentId()} keyed>
             {(id: string) => <ExperimentPage store={store} experimentId={id} />}
+          </Match>
+          <Match when={chatId()} keyed>
+            {(id: string) => <ChatPage store={store} chatId={id} />}
           </Match>
           <Match when={kind() === "hillclimbs"}>
             <HillClimbs store={store} />

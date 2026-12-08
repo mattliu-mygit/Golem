@@ -15,6 +15,7 @@
   "dependencies": {
     "@prompting-time/ui": "0.2.2",
     "@solidjs/web": "2.0.1",
+    "solid-chat-ui": "file:vendor/solid-chat-ui-0.1.0.tgz",
     "solid-js": "2.0.1"
   },
   "devDependencies": {

@@ -11,11 +11,14 @@ import {
   type SignIn,
   type ToolRun,
 } from "./protocol";
+import type { ChatCard, ChatItem } from "./hillclimb/chatTypes";
 import type { ExperimentCard } from "./shared/types";
 
 // A stand-in for Prompting Time, for development (dev/index.html) and the page's tests. It answers
 // the page's calls of the manifest's actions from the invented runs in fixtures.ts, as bin/monopole
-// would: an action marked confirm asks `confirm` first, as Prompting Time's confirmation does. It
+// would: an action marked confirm asks `confirm` first, as Prompting Time's confirmation does. The
+// chat actions answer as the action does before the daemon relays it: chat-send saves the message
+// and leaves the chat waiting, chat-approve saves the answer and leaves the agent working. It
 // refuses an action the manifest does not declare and a page that passes --print or --expect
 // itself, as Prompting Time does.
 
@@ -37,6 +40,8 @@ export interface FakeHostOptions {
   /** The agent saves each hill climb's plan before the page's first plan write, so that write is
    * refused with exit 10 as the plan revision's compare-and-swap refuses it. */
   planMovedOn?: boolean;
+  /** The chats the host starts with, instead of the three of fixtures.chatCards(). */
+  chats?: ChatCard[];
   /** Why Monopole's server refuses to rerun or continue a run, by run ID, once confirmed. */
   serverRefuses?: Record<string, string>;
   /** Another window changes each run's review before the page's first review action, so that
@@ -99,6 +104,12 @@ const DECLARED = new Set([
   "experiment-cancel",
   "experiment-resume",
   "skill-install",
+  "chats",
+  "chat-new",
+  "chat-read",
+  "chat-send",
+  "chat-approve",
+  "chat-cancel",
 ]);
 const CONFIRM = new Set([
   "delete",
@@ -141,6 +152,9 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   let experiments: ExperimentCard[] = options.experiments ?? fixtures.experimentCards();
   /** Each hill climb's plan after the page saved one, with its revision, by experiment ID. */
   const plans = new Map<string, { plan: Record<string, unknown>; revision: number }>();
+  let chats: ChatCard[] = options.chats ?? fixtures.chatCards();
+  /** Each chat's items after the page or the agent added one, by chat ID. */
+  const chatItems = new Map<string, ChatItem[]>();
   const post = (update: HostUpdate) => send({ ...update, version: PROTOCOL_VERSION });
   const changed = (file: string) => queueMicrotask(() => post({ type: "changed", files: [file] }));
 
@@ -192,6 +206,21 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     experiments = experiments.map((card) => (card.experiment_id === id ? { ...card, status } : card));
     changed("runs-changed");
     return { format: 1, experiment_id: id, status, route: `/hillclimbs/${id}` };
+  }
+
+  function chatOf(id: string): ChatCard {
+    const found = chats.find((card) => card.chat_id === id);
+    if (!found) throw new CallError(`There is no chat ${id}.`, { stage: "run", exit_code: 1, stderr: `There is no chat ${id}.\n` });
+    return found;
+  }
+  const itemsOf = (card: ChatCard) => chatItems.get(card.chat_id) ?? fixtures.chatItems(card);
+  /** Saves the chat's items and status, as the action and then the daemon write them, and reports the
+   * change as Monopole's runs-changed file does. */
+  function moveChat(card: ChatCard, items: ChatItem[], status: ChatCard["status"], title = card.title) {
+    chatItems.set(card.chat_id, items);
+    chats = chats.map((chat) => (chat.chat_id === card.chat_id ? { ...chat, status, title } : chat));
+    changed("runs-changed");
+    return { format: 1, chat_id: card.chat_id, status };
   }
 
   function recordTool(tool: string, args: Record<string, unknown>, output: string): ToolRun & { tool: string } {
@@ -428,6 +457,47 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         const dir = `/Users/me/.claude/skills/${name}`;
         const backup = `/Users/me/.claude/skill-backups/2026-12-04-before-${flag(args, "--label")}/${name}`;
         return { format: 1, experiment_id: item(args), arm: flag(args, "--arm"), skill: `${dir}/SKILL.md`, backup, undo: `rm -rf '${dir}' && cp -R '${backup}' '${dir}'` };
+      }
+      case "chats":
+        return { format: 1, chats };
+      case "chat-new": {
+        const chat_id = `chat-new${chats.length}`;
+        chats = [{ chat_id, created_at: "2026-12-04T20:00:00+00:00", harness: "devin", status: "idle", title: "", experiments: [] }, ...chats];
+        chatItems.set(chat_id, []);
+        changed("runs-changed");
+        return { format: 1, chat_id };
+      }
+      case "chat-read": {
+        const card = chatOf(item(args));
+        return fixtures.chatDetail(card, itemsOf(card));
+      }
+      case "chat-send": {
+        // As the action does: the user's message is saved and the chat waits for the daemon.
+        const card = chatOf(item(args));
+        const text = args[args.length - 1];
+        const items = itemsOf(card);
+        const seq = (items.at(-1)?.seq ?? 0) + 1;
+        return moveChat(card, [...items, { seq, at: "2026-12-04T20:01:00+00:00", kind: "user", text }], "waiting", card.title || text);
+      }
+      case "chat-approve": {
+        const card = chatOf(item(args));
+        const request = flag(args, "--request");
+        const option = flag(args, "--option");
+        const items = itemsOf(card);
+        const asked = items.find((entry) => entry.kind === "permission" && entry.request_id === request);
+        if (!asked || asked.kind !== "permission" || asked.status !== "waiting" || card.status !== "needs_you")
+          throw new CallError(`Chat ${card.chat_id} has no unanswered request ${request}.`, { stage: "run", exit_code: 1, stderr: `Chat ${card.chat_id} has no unanswered request ${request}.\n` });
+        if (!asked.options.some((offered) => offered.option_id === option))
+          throw new CallError(`Request ${request} offers no option ${option}.`, { stage: "run", exit_code: 1, stderr: `Request ${request} offers no option ${option}.\n` });
+        return moveChat(
+          card,
+          items.map((entry) => (entry === asked ? { ...asked, status: "answered" as const, answer: option } : entry)),
+          "running",
+        );
+      }
+      case "chat-cancel": {
+        const card = chatOf(item(args));
+        return moveChat(card, itemsOf(card), "idle");
       }
       case "get-settings":
         return settings;

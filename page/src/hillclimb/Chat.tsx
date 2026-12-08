@@ -1,0 +1,275 @@
+import { createSignal, For, Show, untrack } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { ApprovalCard, Composer, EmptyState, ErrorNotice, Message, StatusLine, Step, Steps, StreamingText, Thread, type StepTone } from "solid-chat-ui";
+import { PageHeader } from "../PageHeader";
+import type { PageStore } from "../store";
+import type { ChatDetail, ChatItem, ChatStatus, PermissionItem, PermissionOption, ToolStatus, UserItem } from "./chatTypes";
+import { ExperimentPage } from "./ExperimentPage";
+import { CHAT_STATUS_WORDS, harnessName, TOOL_STATUS_WORDS } from "./words";
+
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+const TOOL_TONES: Record<ToolStatus, StepTone> = { pending: "neutral", in_progress: "running", completed: "done", failed: "failed" };
+
+/** One chat with the orchestrator agent, once chat-read for it is read. */
+export function ChatPage(props: { store: PageStore; chatId: string }) {
+  const store = props.store;
+  return (
+    <Show
+      when={store.state.chat?.chat_id === props.chatId ? store.state.chat : null}
+      fallback={
+        <Show when={store.state.loadError} fallback={<p class="m-hint" role="status">Reading the chat…</p>}>
+          {(error) => (
+            <p class="m-error" role="alert">
+              {error()}
+            </p>
+          )}
+        </Show>
+      }
+    >
+      {(chat) => <ChatBody store={store} chat={chat()} />}
+    </Show>
+  );
+}
+
+/**
+ * Prototype F: the chat on the left, and on the right the newest hill climb the chat's agent made,
+ * its plan, progress, and result as its own page shows them, or a line saying the agent will plan
+ * one. The chat is the conversation the daemon relays to the agent: the user's and the agent's
+ * messages, each tool call as a step with its status in words, each permission request as a card
+ * whose options answer it, and failures. Under it, a line says what the agent is doing while it
+ * isn't the user's turn, and the composer sends a message, the screen's one primary action, or
+ * stops the agent's turn while it waits or works.
+ */
+function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
+  const chat = () => props.chat;
+  const agent = () => harnessName(chat().harness);
+  const title = () => chat().items.find((item): item is UserItem => item.kind === "user")?.text ?? "";
+  const lastSeq = () => chat().items.at(-1)?.seq;
+  const newest = () => chat().experiments[0] ?? null;
+  const running = () => chat().status === "running" || chat().status === "waiting";
+
+  const [draft, setDraft] = createSignal("");
+  const [sending, setSending] = createSignal(false);
+  const [stopping, setStopping] = createSignal(false);
+  /** Why the last send or stop failed. */
+  const [notice, setNotice] = createSignal<{ title: string; why: string } | null>(null);
+  // Plain copies for the handlers, since a signal's write reads back only after its flush and a
+  // second press can land before that.
+  let sendingNow = false;
+  let stoppingNow = false;
+
+  const send = async () => {
+    const text = draft().trim();
+    if (!text || sendingNow) return;
+    sendingNow = true;
+    setSending(true);
+    setNotice(null);
+    try {
+      await props.store.chatAction("chat-send", chat().chat_id, [text]);
+      setDraft("");
+    } catch (failure) {
+      setNotice({ title: "Not sent:", why: message(failure) });
+    } finally {
+      sendingNow = false;
+      setSending(false);
+    }
+  };
+  const stop = async () => {
+    if (stoppingNow) return;
+    stoppingNow = true;
+    setStopping(true);
+    setNotice(null);
+    try {
+      await props.store.chatAction("chat-cancel", chat().chat_id);
+    } catch (failure) {
+      setNotice({ title: "Not stopped:", why: message(failure) });
+    } finally {
+      stoppingNow = false;
+      setStopping(false);
+    }
+  };
+
+  const doing = (status: ChatStatus): JSX.Element | null => {
+    if (status === "waiting") return "Waiting for the agent…";
+    if (status === "running") return `${agent()} is working…`;
+    if (status === "cancelling") return "Stopping…";
+    if (status === "needs_you")
+      return (
+        <>
+          <span class="m-warning">Needs you</span>: answer the request above
+        </>
+      );
+    return null;
+  };
+  const onMenu = (value: string) => {
+    if (value === "back") props.store.open("/hillclimbs");
+    else props.store.refresh();
+  };
+
+  return (
+    <article class="m-hc-chat-page">
+      <PageHeader
+        title={title() || "Untitled chat"}
+        menuLabel={`More actions for ${chat().chat_id}`}
+        meta={
+          <>
+            <span class={{ "m-warning": chat().status === "needs_you" }}>{CHAT_STATUS_WORDS[chat().status]}</span>
+            <span class="m-mono">
+              {" "}
+              · {agent()} · {chat().chat_id}
+            </span>
+          </>
+        }
+        menu={[
+          { value: "back", label: "Back to hill climbs" },
+          { value: "refresh", label: "Read again" },
+        ]}
+        onMenu={onMenu}
+      />
+      <div class="m-hc-split">
+        <section class="m-hc-chat" aria-label="Chat">
+          <Thread label="Conversation">
+            <Show when={chat().items.length === 0}>
+              <EmptyState title="What do you want agents to do better?">
+                Plain words are fine. {agent()} looks at your data, plans a hill climb, and runs it; the plan and result show on the right.
+              </EmptyState>
+            </Show>
+            <For each={chat().items}>
+              {(item) => (
+                <ChatEntry
+                  store={props.store}
+                  chatId={chat().chat_id}
+                  agent={agent()}
+                  item={item}
+                  streaming={item.seq === lastSeq() && chat().status === "running"}
+                  asking={chat().status === "needs_you"}
+                />
+              )}
+            </For>
+          </Thread>
+          <Show when={doing(chat().status)}>{(words) => <StatusLine label={words()} />}</Show>
+          <Composer
+            value={draft()}
+            onInput={setDraft}
+            onSubmit={() => void send()}
+            placeholder={chat().items.length ? "Reply, or change the plan…" : "For example: make agents reply in Slack and on GitHub the way I would"}
+            submitDisabled={sending() || !draft().trim()}
+            busy={sending()}
+            onStop={running() ? () => void stop() : undefined}
+            stopDisabled={stopping()}
+            notice={notice() ? <ErrorNotice title={notice()!.title}>{notice()!.why}</ErrorNotice> : undefined}
+          />
+        </section>
+        <div class="m-hc-side">
+          <Show
+            when={newest()}
+            keyed
+            fallback={
+              <section class="m-panel" aria-label="Hill climb">
+                <EmptyState title="No experiment yet; the agent will plan one">Its plan, progress, and result show here as it works.</EmptyState>
+              </section>
+            }
+          >
+            {(id: string) => <ExperimentPage store={props.store} experimentId={id} embedded />}
+          </Show>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+/** One chat item as solid-chat-ui draws it. An item's kind never changes, so it is read once,
+ * untracked; the fields the agent updates, such as a tool call's status, are read in the JSX. */
+function ChatEntry(props: { store: PageStore; chatId: string; agent: string; item: ChatItem; streaming: boolean; asking: boolean }) {
+  const item = props.item;
+  return untrack(() => {
+    switch (item.kind) {
+      case "user":
+        return (
+          <Message role="user" author="You" time={item.at}>
+            <p class="m-hc-chat-text">{item.text}</p>
+          </Message>
+        );
+      case "agent":
+        return (
+          <Message role="assistant" author={props.agent} time={item.at}>
+            <StreamingText text={item.text} streaming={props.streaming} />
+          </Message>
+        );
+      case "tool":
+        return (
+          <Steps label={`${props.agent} step`}>
+            <Step title={item.title || "Tool call"} status={TOOL_STATUS_WORDS[item.status]} tone={TOOL_TONES[item.status]} meta={item.tool_kind ?? undefined} />
+          </Steps>
+        );
+      case "permission":
+        return <Permission store={props.store} chatId={props.chatId} agent={props.agent} item={item} asking={props.asking} />;
+      case "error":
+        return <ErrorNotice title="Failed:">{item.text}</ErrorNotice>;
+    }
+  });
+}
+
+/**
+ * The agent asks permission: a card with each option the agent offers as a button, which answers
+ * the request with chat-approve while the chat waits on the user, then says which option was
+ * chosen. A request the agent's turn ended without an answer says so and offers nothing.
+ */
+function Permission(props: { store: PageStore; chatId: string; agent: string; item: PermissionItem; asking: boolean }) {
+  const [choosing, setChoosing] = createSignal<PermissionOption | null>(null);
+  const [failed, setFailed] = createSignal<string | null>(null);
+  let choosingNow = false;
+  const choose = async (option: PermissionOption) => {
+    if (choosingNow) return;
+    choosingNow = true;
+    setChoosing(option);
+    setFailed(null);
+    // Once sent, the card keeps saying so, with its buttons off, until the chat read again shows
+    // the answer, so a second press can't answer twice.
+    try {
+      await props.store.chatAction("chat-approve", props.chatId, ["--request", props.item.request_id, "--option", option.option_id]);
+    } catch (failure) {
+      choosingNow = false;
+      setChoosing(null);
+      setFailed(message(failure));
+    }
+  };
+  const answer = () => {
+    const chosen = props.item.answer;
+    return chosen === undefined ? null : (props.item.options.find((option) => option.option_id === chosen)?.name ?? chosen);
+  };
+  const open = () => props.item.status === "waiting" && props.asking;
+  const status = (): JSX.Element | undefined => {
+    const chosen = answer();
+    if (chosen !== null) return `Answered: ${chosen}`;
+    const now = choosing();
+    if (now) return `Sending ${now.name}…`;
+    const why = failed();
+    if (why)
+      return (
+        <>
+          <strong class="m-failed">Failed:</strong> {why}
+        </>
+      );
+    return open() ? undefined : "Not answered: the agent's turn ended first.";
+  };
+  return (
+    <ApprovalCard
+      title={props.item.title || "Permission"}
+      source={`${props.agent} asks`}
+      actions={
+        open() ? (
+          <For each={props.item.options}>
+            {(option) => (
+              <button type="button" class="sc-button" disabled={choosing() !== null} onClick={() => void choose(option)}>
+                {option.name}
+              </button>
+            )}
+          </For>
+        ) : undefined
+      }
+      status={status()}
+    />
+  );
+}
