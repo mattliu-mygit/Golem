@@ -58,7 +58,11 @@ const JSON_ONLY: &str = "Answer with one JSON object and nothing else.";
 /// A draft: the arm's skill, then the situation, its context files, and the step's extra
 /// instructions.
 pub fn draft(skill: Option<&str>, item: &Item, extra: &str) -> Vec<Message> {
-    let mut system = format!("You write the reply the situation below calls for. {JSON_ONLY}");
+    let mut system = format!(
+        "You write the reply the person would send in the situation below, as that person: take a \
+         position and answer directly, as someone who knows their own project would. Don't say \
+         you lack context or can't decide. {JSON_ONLY}"
+    );
     if let Some(skill) = skill {
         system.push_str(&format!(
             "\n\nFollow this skill:\n<skill>\n{skill}\n</skill>"
