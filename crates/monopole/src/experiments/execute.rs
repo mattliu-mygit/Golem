@@ -21,6 +21,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
+use monopole_eval::hillclimb::{ArmDiff, Clears, JudgedAnswer, accepts, compare, verdict};
 use monopole_eval::judges::cli::{CliError, CliJudge, Provider};
 use monopole_eval::judges::inference::{JsonSchemaSpec, Message};
 use serde_json::{Map, Value, json};
@@ -557,12 +558,55 @@ impl<'a> Work<'a> {
     }
 }
 
-/// Each arm compared with the base on `metric`, from the judged rows.
-///
-/// MERGE: the shared scorer (`crates/eval/src/hillclimb.rs`) plugs in here. Build its
-/// `JudgedAnswer`s from `rows` (each row has its `item`, `source`, `arm`, and `scores`, one map
-/// of metric to score per judge) and return its `compare(rows, base, metric, ...)` result with
-/// `verdict`'s text. Until then results carry the rows and no comparison.
-fn score(_rows: &[Value], _base: &str, _metric: &str) -> Option<Value> {
-    None
+/// Each arm compared with the base on `metric`, from the judged rows: the shared scorer's paired
+/// bootstrap (4,000 resamples, fixed seed so a result repeats), its verdict text, and whether each
+/// arm clears the accept rule (interval above zero). `None` when no arm shares an item with the
+/// base.
+fn score(rows: &[Value], base: &str, metric: &str) -> Option<Value> {
+    let answers: Vec<JudgedAnswer> = rows
+        .iter()
+        .map(|row| JudgedAnswer {
+            item: row["item"].as_str().unwrap_or_default().to_string(),
+            source: row["source"].as_str().unwrap_or_default().to_string(),
+            arm: row["arm"].as_str().unwrap_or_default().to_string(),
+            scores: row["scores"]
+                .as_array()
+                .map(|judges| {
+                    judges
+                        .iter()
+                        .map(|judge| {
+                            judge
+                                .as_object()
+                                .map(|m| {
+                                    m.iter()
+                                        .filter_map(|(k, v)| v.as_f64().map(|v| (k.clone(), v)))
+                                        .collect()
+                                })
+                                .unwrap_or_default()
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+        })
+        .collect();
+    let comparison = compare(&answers, base, metric, 4000, 0);
+    if comparison.arms.is_empty() {
+        return None;
+    }
+    let arm = |d: &ArmDiff| {
+        json!({
+            "arm": d.arm, "n": d.n, "mean": d.mean, "delta": d.delta, "lo": d.lo, "hi": d.hi,
+            "clears": match d.clears { Clears::Up => "up", Clears::Down => "down", Clears::None => "none" },
+            "accepted": accepts(d, 0.0),
+        })
+    };
+    Some(json!({
+        "metric": comparison.metric,
+        "base": comparison.base,
+        "verdict": verdict(&comparison),
+        "arms": comparison.arms.iter().map(arm).collect::<Vec<_>>(),
+        "by_source": comparison.by_source.iter().map(|(source, arms)| json!({
+            "source": source, "arms": arms.iter().map(arm).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
+    }))
 }
