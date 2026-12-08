@@ -34,6 +34,8 @@ describe("the Hill climbs list", () => {
       "Do labeled examples help drafts reach your point?",
       "Do past replies help drafts sound like you?",
       "Does a shorter skill keep the gain?",
+      "Does a checklist help drafts reach your point?",
+      "Do fewer rules keep drafts in your voice?",
     ]);
     expect(within(list).getByText("Running")).toBeInTheDocument();
     expect(within(list).getByText("Draft")).toBeInTheDocument();
@@ -117,7 +119,7 @@ describe("a finished hill climb", () => {
     const confirm = vi.fn(() => true);
     renderWithFakeHost({ confirm, openOnReady: "/hillclimbs/exp-0000done" });
     await screen.findByRole("heading", { name: "Do past replies help drafts sound like you?" });
-    expect(within(region("Progress")).getByRole("button", { name: /Progress · 24 of 24 calls succeeded, 0 failed/ })).toBeInTheDocument();
+    expect(within(region("Progress")).getByRole("button", { name: /Progress · 72 of 72 calls succeeded, 0 failed/ })).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Suggestions" })).not.toBeInTheDocument();
 
     const result = await screen.findByRole("region", { name: "Result" });

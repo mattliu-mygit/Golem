@@ -1,7 +1,8 @@
 //! Experiments in the run database, beside the runs and under the same daemon lock:
 //! `experiments` holds each plan and its lifecycle, `experiment_calls` one row per model call
-//! (a succeeded call is never overwritten, so a resumed experiment reuses it), and
-//! `experiment_events` the newest activity.
+//! (a succeeded call is never overwritten, so a resumed experiment reuses it), with how long its
+//! last attempt took and when it finished, and `experiment_events` the newest activity, each
+//! event a short message and its structured details.
 //!
 //! Lifecycle: draft (the plan may change, compare-and-swap on `plan_revision`) → pilot (the
 //! daemon pins the plan and runs the pilot) → running → done, or failed or cancelled. As for
@@ -21,7 +22,7 @@ use serde_json::Value;
 use crate::runs::store::{SORTED, Store, StoreError, StoreResult, getrandom, now};
 
 /// The events an experiment keeps, newest first.
-const EVENT_LIMIT: i64 = 1000;
+const EVENT_LIMIT: i64 = 10_000;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS experiments (
@@ -46,6 +47,8 @@ CREATE TABLE IF NOT EXISTS experiment_calls (
     attempt INTEGER NOT NULL,
     result_json TEXT NOT NULL,
     created_at TEXT NOT NULL,
+    duration_ms INTEGER,
+    finished_at TEXT,
     PRIMARY KEY (experiment_id, call_id),
     FOREIGN KEY (experiment_id) REFERENCES experiments(experiment_id) ON DELETE CASCADE
 );
@@ -77,11 +80,13 @@ pub struct Experiment {
     pub stage_claim: Option<String>,
 }
 
-/// A stored call: `succeeded` or `failed`, and its result (`{"error": ...}` when it failed).
+/// A stored call: `succeeded` or `failed`, its result (`{"error": ...}` when it failed), and how
+/// many attempts recorded it.
 #[derive(Debug, Clone)]
 pub struct Call {
     pub status: String,
     pub result: Value,
+    pub attempt: i64,
 }
 
 /// What identifies a call's row.
@@ -288,7 +293,7 @@ impl ExperimentStore {
         let connection = self.lock();
         let found = connection
             .query_row(
-                "SELECT status, result_json FROM experiment_calls \
+                "SELECT status, result_json, attempt FROM experiment_calls \
                  WHERE experiment_id = ? AND call_id = ?",
                 params![id, call_id],
                 |row| {
@@ -296,6 +301,7 @@ impl ExperimentStore {
                     Ok(Call {
                         status: row.get(0)?,
                         result: serde_json::from_str(&text).unwrap_or_default(),
+                        attempt: row.get(2)?,
                     })
                 },
             )
@@ -303,21 +309,26 @@ impl ExperimentStore {
         Ok(found)
     }
 
-    /// Records how a call ended, counting its attempts; a succeeded call is never overwritten.
+    /// Records how a call ended, counting its attempts, with how long this attempt took and when
+    /// it finished; a succeeded call is never overwritten.
     pub fn record_call(
         &self,
         id: &str,
         row: &CallRow,
         succeeded: bool,
         result: &Value,
+        duration_ms: i64,
     ) -> StoreResult<()> {
         let encoded = object(result, "call result")?;
         let status = if succeeded { "succeeded" } else { "failed" };
+        let finished_at = now();
         self.lock().execute(
             "INSERT INTO experiment_calls (experiment_id, call_id, step, item_id, arm_id, status, \
-             attempt, result_json, created_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?) \
+             attempt, result_json, created_at, duration_ms, finished_at) \
+             VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?) \
              ON CONFLICT (experiment_id, call_id) DO UPDATE SET status = excluded.status, \
-             attempt = experiment_calls.attempt + 1, result_json = excluded.result_json \
+             attempt = experiment_calls.attempt + 1, result_json = excluded.result_json, \
+             duration_ms = excluded.duration_ms, finished_at = excluded.finished_at \
              WHERE experiment_calls.status != 'succeeded'",
             params![
                 id,
@@ -327,7 +338,9 @@ impl ExperimentStore {
                 row.arm_id,
                 status,
                 encoded,
-                now()
+                finished_at,
+                duration_ms,
+                finished_at
             ],
         )?;
         Ok(())
@@ -340,6 +353,18 @@ impl ExperimentStore {
         phase: &str,
         message: &str,
         details: &Value,
+    ) -> StoreResult<()> {
+        self.append_event_keeping(id, phase, message, details, EVENT_LIMIT)
+    }
+
+    /// `append_event`, keeping the newest `limit` events.
+    fn append_event_keeping(
+        &self,
+        id: &str,
+        phase: &str,
+        message: &str,
+        details: &Value,
+        limit: i64,
     ) -> StoreResult<()> {
         let encoded = object(details, "event details")?;
         let mut connection = self.lock();
@@ -357,7 +382,7 @@ impl ExperimentStore {
         )?;
         transaction.execute(
             "DELETE FROM experiment_events WHERE experiment_id = ? AND sequence <= ?",
-            params![id, sequence - EVENT_LIMIT],
+            params![id, sequence - limit],
         )?;
         transaction.commit()?;
         Ok(())
@@ -394,7 +419,8 @@ impl ExperimentStore {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// The newest `limit` events, oldest first, and how many the experiment keeps.
+    /// The newest `limit` events, oldest first, each with its details, and how many the
+    /// experiment keeps.
     pub fn events(&self, id: &str, limit: i64) -> StoreResult<(Vec<Value>, i64)> {
         let connection = self.lock();
         let count: i64 = connection.query_row(
@@ -403,20 +429,48 @@ impl ExperimentStore {
             |row| row.get(0),
         )?;
         let mut statement = connection.prepare(
-            "SELECT sequence, at, phase, message FROM experiment_events \
+            "SELECT sequence, at, phase, message, details_json FROM experiment_events \
              WHERE experiment_id = ? ORDER BY sequence DESC LIMIT ?",
         )?;
         let rows = statement.query_map(params![id, limit], |row| {
+            let details: Value = serde_json::from_str(&row.get::<_, String>(4)?)
+                .ok()
+                .filter(Value::is_object)
+                .unwrap_or_else(|| serde_json::json!({}));
             Ok(serde_json::json!({
                 "sequence": row.get::<_, i64>(0)?,
                 "at": row.get::<_, String>(1)?,
                 "phase": row.get::<_, String>(2)?,
                 "message": row.get::<_, String>(3)?,
+                "details": details,
             }))
         })?;
         let mut events = rows.collect::<rusqlite::Result<Vec<_>>>()?;
         events.reverse();
         Ok((events, count))
+    }
+
+    /// Every recorded call in the order its last attempt finished: its ID, step, item, arm (none
+    /// for a judge), status, attempts, and that attempt's duration and finish time.
+    pub fn calls_detail(&self, id: &str) -> StoreResult<Vec<Value>> {
+        let connection = self.lock();
+        let mut statement = connection.prepare(
+            "SELECT call_id, step, item_id, arm_id, status, attempt, duration_ms, finished_at \
+             FROM experiment_calls WHERE experiment_id = ? ORDER BY finished_at, call_id",
+        )?;
+        let rows = statement.query_map(params![id], |row| {
+            Ok(serde_json::json!({
+                "call_id": row.get::<_, String>(0)?,
+                "step": row.get::<_, String>(1)?,
+                "item": row.get::<_, String>(2)?,
+                "arm": row.get::<_, Option<String>>(3)?,
+                "status": row.get::<_, String>(4)?,
+                "attempt": row.get::<_, i64>(5)?,
+                "duration_ms": row.get::<_, Option<i64>>(6)?,
+                "finished_at": row.get::<_, Option<String>>(7)?,
+            }))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// How many of the experiment's calls succeeded and how many failed.
@@ -632,21 +686,21 @@ mod tests {
             arm_id: Some("base"),
         };
         store
-            .record_call(&id, &row, false, &json!({"error": "boom"}))
+            .record_call(&id, &row, false, &json!({"error": "boom"}), 10)
             .unwrap();
         store
-            .record_call(&id, &row, false, &json!({"error": "boom"}))
+            .record_call(&id, &row, false, &json!({"error": "boom"}), 20)
             .unwrap();
         store
-            .record_call(&id, &row, true, &json!({"answer": {"reply": "x"}}))
+            .record_call(&id, &row, true, &json!({"answer": {"reply": "x"}}), 30)
             .unwrap();
         store
-            .record_call(&id, &row, false, &json!({"error": "late"}))
+            .record_call(&id, &row, false, &json!({"error": "late"}), 40)
             .unwrap();
         let call = store.get_call(&id, "draft/i1/base").unwrap().unwrap();
         assert_eq!(
-            (call.status.as_str(), call.result),
-            ("succeeded", json!({"answer": {"reply": "x"}}))
+            (call.status.as_str(), call.result, call.attempt),
+            ("succeeded", json!({"answer": {"reply": "x"}}), 3)
         );
         let attempts = count(
             &store,
@@ -655,6 +709,30 @@ mod tests {
         );
         assert_eq!(attempts, 3);
         assert!(store.get_call(&id, "draft/i2/base").unwrap().is_none());
+        // The succeeded attempt's duration and finish time stay; the late failure changed none.
+        let detail = store.calls_detail(&id).unwrap();
+        assert_eq!(detail.len(), 1);
+        assert_eq!(
+            (
+                &detail[0]["call_id"],
+                &detail[0]["step"],
+                &detail[0]["item"],
+                &detail[0]["arm"],
+                &detail[0]["status"],
+                &detail[0]["attempt"],
+                &detail[0]["duration_ms"],
+            ),
+            (
+                &json!("draft/i1/base"),
+                &json!("draft"),
+                &json!("i1"),
+                &json!("base"),
+                &json!("succeeded"),
+                &json!(3),
+                &json!(30),
+            )
+        );
+        assert!(detail[0]["finished_at"].is_string(), "{detail:?}");
     }
 
     #[test]
@@ -686,19 +764,22 @@ mod tests {
             arm_id: Some("base"),
         };
         store
-            .record_call(&id, &row("draft/i1/base"), true, &json!({"answer": {}}))
+            .record_call(&id, &row("draft/i1/base"), true, &json!({"answer": {}}), 5)
             .unwrap();
         store
-            .record_call(&id, &row("draft/i1/x"), false, &json!({"error": "boom"}))
+            .record_call(&id, &row("draft/i1/x"), false, &json!({"error": "boom"}), 5)
             .unwrap();
         assert_eq!(store.call_counts(&id).unwrap(), (1, 1));
         for phase in ["pilot_started", "failed", "resumed"] {
-            store.append_event(&id, phase, phase, &json!({})).unwrap();
+            store
+                .append_event(&id, phase, phase, &json!({"step": phase}))
+                .unwrap();
         }
         let (events, count) = store.events(&id, 2).unwrap();
         assert_eq!(count, 3);
         let phases: Vec<&Value> = events.iter().map(|e| &e["phase"]).collect();
         assert_eq!(phases, [&json!("failed"), &json!("resumed")]);
+        assert_eq!(events[1]["details"], json!({"step": "resumed"}));
         store.fail(&id, "boom", Some(&json!({"rows": []}))).unwrap();
         let resumed = store.resume(&id).unwrap();
         assert_eq!(
@@ -713,9 +794,17 @@ mod tests {
     fn events_get_monotonic_sequences_and_keep_the_newest() {
         let (_folder, store) = store();
         let id = started(&store);
-        for index in 0..EVENT_LIMIT + 5 {
+        // A small limit stands in for EVENT_LIMIT, which would take 10,000 writes to reach.
+        let limit = 20;
+        for index in 0..limit + 5 {
             store
-                .append_event(&id, "call_failed", &format!("call {index}"), &json!({}))
+                .append_event_keeping(
+                    &id,
+                    "call_failed",
+                    &format!("call {index}"),
+                    &json!({}),
+                    limit,
+                )
                 .unwrap();
         }
         let low = count(
@@ -728,7 +817,7 @@ mod tests {
             "SELECT COUNT(*) FROM experiment_events WHERE experiment_id = ?",
             &id,
         );
-        assert_eq!((low, total), (6, EVENT_LIMIT));
+        assert_eq!((low, total), (6, limit));
     }
 
     #[test]

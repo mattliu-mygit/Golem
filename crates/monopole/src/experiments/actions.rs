@@ -16,8 +16,9 @@ use crate::confirm;
 use crate::failure::{Failure, Result, configuration, refused};
 use crate::runs::store::StoreError;
 
-/// The newest events `experiment-status` shows.
-const EVENTS_SHOWN: i64 = 20;
+/// The newest events `experiment-status` shows: enough to follow every call of a small
+/// experiment (each call records about three), while the run database keeps up to 10,000.
+const EVENTS_SHOWN: i64 = 500;
 /// The items `experiment-results` lists where the judges disagreed most.
 const DISAGREEMENTS_SHOWN: usize = 5;
 
@@ -374,10 +375,35 @@ fn disagreements(rows: &Value, metric: &str) -> Vec<Value> {
         .collect()
 }
 
+/// The finished calls' running totals, oldest first: at each finish time, how many calls had
+/// succeeded and how many had failed by then (each call counted once, by how its last attempt
+/// ended). `calls` is `calls_detail`, in finish order.
+fn timeline(calls: &[Value]) -> Vec<Value> {
+    let (mut succeeded, mut failed) = (0, 0);
+    let mut points: Vec<Value> = Vec::new();
+    for call in calls {
+        let Some(at) = call["finished_at"].as_str() else {
+            continue;
+        };
+        if call["status"] == "succeeded" {
+            succeeded += 1;
+        } else {
+            failed += 1;
+        }
+        let point = json!({"at": at, "succeeded": succeeded, "failed": failed});
+        match points.last_mut() {
+            Some(last) if last["at"] == at => *last = point,
+            _ => points.push(point),
+        }
+    }
+    points
+}
+
 /// `experiment-results`: the comparison with each arm's interval and verdict, the arms the
-/// accept rule takes, and the items the judges disagreed on most. A failed experiment's partial
+/// accept rule takes, the items the judges disagreed on most, and every call with its duration
+/// and finish time, with the running totals of finished calls. A failed experiment's partial
 /// result is shown too.
-pub fn results_view(found: &Experiment) -> Result<Value> {
+pub fn results_view(store: &ExperimentStore, found: &Experiment) -> Result<Value> {
     let id = &found.experiment_id;
     let Some(result) = &found.result else {
         return Err(refused(format!(
@@ -394,6 +420,8 @@ pub fn results_view(found: &Experiment) -> Result<Value> {
         .map(|arm| &arm["arm"])
         .collect();
     let metric = result["primary_metric"].as_str().unwrap_or_default();
+    let calls_detail = store.calls_detail(id).map_err(refusal)?;
+    let timeline = timeline(&calls_detail);
     Ok(json!({
         "format": 1,
         "experiment_id": id,
@@ -406,6 +434,8 @@ pub fn results_view(found: &Experiment) -> Result<Value> {
         "accepted": accepted,
         "disagreements": disagreements(&result["rows"], metric),
         "calls": result["calls"],
+        "calls_detail": calls_detail,
+        "timeline": timeline,
         "ran_without": result["ran_without"],
         "error": found.error,
     }))
@@ -413,7 +443,7 @@ pub fn results_view(found: &Experiment) -> Result<Value> {
 
 pub fn results(path: &Path, id: &str) -> Result<Value> {
     let store = open(path)?;
-    results_view(&experiment(&store, id)?)
+    results_view(&store, &experiment(&store, id)?)
 }
 
 /// `experiments`: one line per experiment, newest first.
@@ -441,8 +471,15 @@ pub fn list(path: &Path) -> Result<Value> {
 /// `experiment-cancel`: the daemon stops the experiment's calls within one poll.
 pub fn cancel(path: &Path, id: &str) -> Result<Value> {
     let store = open(path)?;
-    experiment(&store, id)?;
+    let found = experiment(&store, id)?;
     store.cancel(id).map_err(refusal)?;
+    super::execute::event(
+        &store,
+        id,
+        "cancelled",
+        &format!("Cancelled while {}", found.status),
+        json!({"phase": "cancelled", "from_status": found.status}),
+    );
     let _ = crate::notify_runs_changed();
     Ok(json!({"format": 1, "experiment_id": id, "status": "cancelled"}))
 }
@@ -486,6 +523,14 @@ pub fn resume(path: &Path, id: &str, flags: &confirm::Flags) -> Result<Option<Va
         return Ok(None);
     }
     let resumed = store.resume(id).map_err(refusal)?;
+    super::execute::event(
+        &store,
+        id,
+        "resumed",
+        &format!("Resumed: {succeeded} succeeded calls are kept, {failed} failed calls run again"),
+        json!({"phase": "resumed", "from_status": found.status, "succeeded_calls": succeeded,
+               "failed_calls": failed}),
+    );
     let _ = crate::notify_runs_changed();
     Ok(Some(json!({
         "format": 1,
@@ -521,6 +566,23 @@ mod tests {
                 &json!("/abs/b"),
                 &json!("~/c"),
                 &Value::Null
+            ]
+        );
+    }
+
+    #[test]
+    fn the_timeline_counts_finished_calls_once_per_finish_time() {
+        let calls = json!([
+            {"status": "failed", "finished_at": null},
+            {"status": "succeeded", "finished_at": "2026-12-04T00:00:01+00:00"},
+            {"status": "failed", "finished_at": "2026-12-04T00:00:02+00:00"},
+            {"status": "succeeded", "finished_at": "2026-12-04T00:00:02+00:00"},
+        ]);
+        assert_eq!(
+            timeline(calls.as_array().unwrap()),
+            [
+                json!({"at": "2026-12-04T00:00:01+00:00", "succeeded": 1, "failed": 0}),
+                json!({"at": "2026-12-04T00:00:02+00:00", "succeeded": 2, "failed": 1}),
             ]
         );
     }

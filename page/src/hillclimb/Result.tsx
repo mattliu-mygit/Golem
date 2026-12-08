@@ -6,6 +6,9 @@ import { plural } from "../run/words";
 import type { ArmDiff, Experiment, ExperimentComparison, ExperimentResults } from "../shared/types";
 import type { PageStore } from "../store";
 import { Fold } from "./Fold";
+import { ResultCharts } from "./ResultCharts";
+import { VizSwitcher } from "./vizVariant";
+import type { VizResults } from "./vizTypes";
 import { folderName, readPlan, safeguardWords } from "./words";
 
 /** What skill-install prints: the SKILL.md it wrote, the backup of the folder it replaced (none
@@ -147,8 +150,9 @@ function Install(props: { store: PageStore; detail: Experiment; results: Experim
 
 /**
  * The result: the verdict in words first, what it was measured on, then each arm's difference from
- * the base, a rough look per source, the items the judges disagreed on most in a fold, and, for a
- * finished experiment, Install for an arm the accept rule took.
+ * the base, a rough look per source, and the charts in the prototype's chosen layout, the items the
+ * judges disagreed on most in a fold, and, for a finished experiment, Install for an arm the accept
+ * rule took.
  */
 export function ResultSection(props: { store: PageStore; detail: Experiment; results: ExperimentResults }) {
   const results = () => props.results;
@@ -175,11 +179,20 @@ export function ResultSection(props: { store: PageStore; detail: Experiment; res
                   .join("; ")}
               </p>
             </Show>
-            <DiffChart comparison={comparison()} />
-            <Show when={bySource()}>{(text) => <p class="m-quiet">By source, a rough look: {text()}</p>}</Show>
+            <ResultCharts
+              results={results() as VizResults}
+              comparison={comparison()}
+              summary={() => (
+                <>
+                  <DiffChart comparison={comparison()} />
+                  <Show when={bySource()}>{(text) => <p class="m-quiet">By source, a rough look: {text()}</p>}</Show>
+                </>
+              )}
+            />
           </>
         )}
       </Show>
+      <VizSwitcher />
       <Show when={results().disagreements.length > 0}>
         <Fold label={`Most disagreed items · ${results().disagreements.length}`}>
           <ul class="m-list">

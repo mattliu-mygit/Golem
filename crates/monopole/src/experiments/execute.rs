@@ -15,12 +15,19 @@
 //! was. Tool-free calls go through the confined CLI judge client, so Devin keeps its deny-all
 //! configuration and its sessions are deleted. A step with `"tools": true` runs each call in its
 //! own Smol machine from the sandbox runtime's image (`vm`), whose digest the experiment pins.
+//!
+//! The experiment's events let a reader follow it: the pinned plan, the pilot and full run
+//! starting and ending, each call's start, retries, and end (with its step, item, arm or judge,
+//! provider, model, attempt, duration, and outcome), each tool-using call's machine, each judge's
+//! labels, the score, and a cancel or a daemon stop. Each event's message is a short sentence and
+//! its details hold the same facts under stable snake_case keys; every text is redacted.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use monopole_eval::hillclimb::{ArmDiff, Clears, JudgedAnswer, accepts, compare, verdict};
 use monopole_eval::judges::cli::{CliError, CliJudge, Provider};
@@ -39,6 +46,8 @@ use crate::runs::store::StoreError;
 const MAX_CALLS: usize = 4;
 /// How many times a call asks again when its answer doesn't fit.
 const MAX_VALIDATION_ATTEMPTS: u32 = 3;
+/// The longest text an event's details keep, such as a call's error.
+const DETAIL_TEXT_LIMIT: usize = 2000;
 
 /// How an experiment stopped other than by finishing.
 enum Stop {
@@ -70,14 +79,37 @@ fn listed(problems: &[Problem]) -> String {
         .join("; ")
 }
 
-/// Appends an activity event with its message redacted; a failure to record it never affects
-/// the experiment.
-fn event(store: &ExperimentStore, id: &str, phase: &str, message: &str, details: Value) {
+/// `value` with every text in it redacted as event messages are and cut to DETAIL_TEXT_LIMIT.
+fn redacted(value: Value) -> Value {
+    match value {
+        Value::String(_) => match crate::runs::events::text(&value, DETAIL_TEXT_LIMIT) {
+            Ok(text) => Value::String(text),
+            Err(_) => value,
+        },
+        Value::Array(items) => Value::Array(items.into_iter().map(redacted).collect()),
+        Value::Object(fields) => Value::Object(
+            fields
+                .into_iter()
+                .map(|(key, item)| (key, redacted(item)))
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
+/// Appends an activity event with its message and details redacted; a failure to record it
+/// never affects the experiment.
+pub(super) fn event(store: &ExperimentStore, id: &str, phase: &str, message: &str, detail: Value) {
     let message =
         crate::runs::events::text(&json!(message), 500).unwrap_or_else(|_| phase.to_string());
-    if let Err(error) = store.append_event(id, phase, &message, &details) {
+    if let Err(error) = store.append_event(id, phase, &message, &redacted(detail)) {
         eprintln!("Experiment {id} activity could not be recorded: {error}");
     }
+}
+
+/// A duration in milliseconds as seconds for a message, such as `2.5s`.
+fn seconds(duration_ms: i64) -> String {
+    format!("{:.1}s", duration_ms as f64 / 1000.0)
 }
 
 /// Hands the experiments an earlier daemon claimed back to the queue; their pinned plan and
@@ -99,16 +131,45 @@ pub fn recover(store: &ExperimentStore) {
     }
 }
 
-/// Runs the claimed experiment `id` to its end, or fails it; a cancel ends it quietly.
+/// Runs the claimed experiment `id` to its end, or fails it; a cancel or a daemon stop ends it
+/// with an event saying which.
 pub fn run(store: &ExperimentStore, id: &str, cancel: &AtomicBool) {
-    let Err(Stop::Failed(error)) = execute(store, id, cancel) else {
-        return;
+    let cancelled = || matches!(store.get(id), Ok(Some(found)) if found.status == "cancelled");
+    let error = match execute(store, id, cancel) {
+        Ok(()) => return,
+        Err(Stop::Cancelled) if cancelled() => {
+            event(
+                store,
+                id,
+                "stopped",
+                "Stopped the experiment's calls: it was cancelled",
+                json!({"phase": "cancelled"}),
+            );
+            return;
+        }
+        Err(Stop::Cancelled) => {
+            event(
+                store,
+                id,
+                "paused",
+                "The daemon stopped; the experiment resumes when a daemon starts again",
+                json!({"phase": "paused"}),
+            );
+            return;
+        }
+        Err(Stop::Failed(error)) => error,
     };
-    if matches!(store.get(id), Ok(Some(found)) if found.status == "cancelled") {
+    if cancelled() {
         return;
     }
     eprintln!("Experiment {id} failed: {error}");
-    event(store, id, "failed", &error, json!({}));
+    event(
+        store,
+        id,
+        "failed",
+        &error,
+        json!({"phase": "failed", "error": error}),
+    );
     if let Err(conflict) = store.fail(id, &error, None) {
         eprintln!("Experiment {id} could not be failed: {conflict}");
     }
@@ -125,6 +186,21 @@ fn execute(store: &ExperimentStore, id: &str, cancel: &AtomicBool) -> Result<(),
         None => pin(store, id, &experiment.plan)?,
         Some(pinned) => resume(pinned)?,
     };
+    if experiment.pinned_plan.is_some() {
+        let (succeeded, failed) = store.call_counts(id)?;
+        let mut details = pinned_details(&checked, runtime.as_ref());
+        details["succeeded_calls"] = json!(succeeded);
+        details["failed_calls"] = json!(failed);
+        event(
+            store,
+            id,
+            "plan_resumed",
+            &format!(
+                "Resumed the pinned plan: {succeeded} succeeded calls are kept and the rest run"
+            ),
+            details,
+        );
+    }
     let sandbox = runtime.as_ref().map(Sandbox::from_runtime);
     let mut clients: BTreeMap<&'static str, CliJudge> = BTreeMap::new();
     for step in &checked.plan.steps {
@@ -201,19 +277,57 @@ fn pin(
         "sandbox_image_digest": runtime.as_ref().map(|found| found.image_digest.clone()),
     });
     store.pin(id, &pinned)?;
+    let exceptions = checked.plan.safeguards.exceptions.len();
+    let without = if exceptions == 0 {
+        String::new()
+    } else {
+        format!(", without {exceptions} safeguards")
+    };
     event(
         store,
         id,
         "pinned",
         &format!(
-            "Pinned the plan: {} items, {} arms, {} steps",
+            "Pinned the plan: {} items, {} arms, {} steps{without}",
             checked.dataset.items.len(),
             checked.plan.arms.len(),
             checked.plan.steps.len()
         ),
-        json!({}),
+        pinned_details(&checked, runtime.as_ref()),
     );
     Ok((checked, runtime))
+}
+
+/// What a pinned plan runs, as an event's details: its items, arms, steps, and judges, the
+/// safeguards it runs without, and the digests of its dataset and sandbox image.
+fn pinned_details(checked: &Checked, runtime: Option<&SandboxRuntime>) -> Value {
+    let plan = &checked.plan;
+    let items = checked.dataset.items.len();
+    let steps: Vec<Value> = plan
+        .steps
+        .iter()
+        .map(|step| {
+            json!({
+                "name": step.name, "type": step.kind, "provider": step.provider,
+                "model": step.model, "tools": step.tools, "judges": step.judges,
+                "metrics": step.metrics,
+            })
+        })
+        .collect();
+    json!({
+        "phase": "pilot",
+        "items": items,
+        "split": plan.split,
+        "pilot_items": plan.pilot_items.min(items),
+        "arms": plan.arms.iter().map(|arm| arm.id.as_str()).collect::<Vec<_>>(),
+        "steps": steps,
+        "judges": plan.judge().map_or(0, |step| step.judges.unwrap_or(1)),
+        "blind_judging": !plan.exception("blind_judging"),
+        "primary_metric": plan.primary_metric,
+        "safeguard_exceptions": plan.safeguards.exceptions,
+        "dataset_sha256": checked.dataset.sha256,
+        "sandbox_image_digest": runtime.map(|found| found.image_digest.as_str()),
+    })
 }
 
 /// The pinned plan and skills, with the dataset and the sandbox runtime loaded again, which
@@ -255,6 +369,16 @@ struct Job<'a> {
     judge: usize,
 }
 
+/// One attempt at a job: its number among the job's recorded attempts (1, then 2 after one
+/// failed run resumed), whether it runs in the pilot or the full run, and how many times it has
+/// asked its model so far.
+struct Attempt<'j, 'a> {
+    job: &'j Job<'a>,
+    number: i64,
+    phase: &'static str,
+    tries: Cell<u32>,
+}
+
 struct Work<'a> {
     store: &'a ExperimentStore,
     id: &'a str,
@@ -277,6 +401,58 @@ impl<'a> Work<'a> {
         event(self.store, self.id, phase, message, details);
     }
 
+    /// An event about one attempt at a call: its call ID, step, item, arm (or judge number,
+    /// from 1), provider, model, attempt, and phase, and `extra`.
+    fn call_event(&self, at: &Attempt, phase: &str, message: &str, extra: Value) {
+        let job = at.job;
+        let mut details = json!({
+            "call_id": job.call_id,
+            "step": job.step.name,
+            "item": self.checked.dataset.items[job.item].id,
+            "provider": job.step.provider,
+            "model": job.step.model,
+            "attempt": at.number,
+            "phase": at.phase,
+        });
+        match job.arm {
+            Some(arm) => details["arm"] = json!(arm),
+            None => details["judge"] = json!(job.judge + 1),
+        }
+        if job.step.tools {
+            details["tools"] = json!(true);
+        }
+        if let (Some(fields), Value::Object(extra)) = (details.as_object_mut(), extra) {
+            fields.extend(extra);
+        }
+        self.event(phase, message, details);
+    }
+
+    /// Records that an attempt asks its model again, and why, unless it has no tries left.
+    fn retried(&self, at: &Attempt, why: &str) {
+        let tries = at.tries.get();
+        if tries >= MAX_VALIDATION_ATTEMPTS {
+            return;
+        }
+        self.call_event(
+            at,
+            "call_retried",
+            &format!(
+                "{} asks again after try {tries} of {MAX_VALIDATION_ATTEMPTS}: {why}",
+                at.job.call_id
+            ),
+            json!({"tries": tries, "outcome": "retried", "error": why}),
+        );
+    }
+
+    /// The calls the plan's steps make for `items`.
+    fn calls_for(&self, items: Range<usize>) -> usize {
+        self.plan()
+            .steps
+            .iter()
+            .map(|step| self.jobs(step, items.clone()).len())
+            .sum()
+    }
+
     fn result_of(&self, call_id: &str) -> Option<Value> {
         let results = self.results.lock().unwrap_or_else(|e| e.into_inner());
         results.get(call_id).cloned()
@@ -290,46 +466,59 @@ impl<'a> Work<'a> {
     fn execute(&self, in_pilot: bool) -> Result<(), Stop> {
         let items = self.checked.dataset.items.len();
         let pilot = self.plan().pilot_items.min(items);
-        let total: usize = self
-            .plan()
-            .steps
-            .iter()
-            .map(|step| self.jobs(step, 0..items).len())
-            .sum();
+        let total = self.calls_for(0..items);
+        let pilot_calls = self.calls_for(0..pilot);
         let progress =
             |phase: &str| json!({"phase": phase, "total_calls": total, "pilot_items": pilot});
         self.store.record_progress(self.id, &progress("pilot"))?;
         self.event(
             "pilot_started",
-            &format!("Pilot: {pilot} of {items} items through every step and arm"),
-            json!({}),
+            &format!(
+                "Pilot: {pilot} of {items} items through every step and arm, {pilot_calls} calls"
+            ),
+            json!({"phase": "pilot", "pilot_items": pilot, "items": items,
+                   "calls": pilot_calls, "total_calls": total}),
         );
-        let failures = self.run(0..pilot)?;
+        let failures = self.run(0..pilot, "pilot")?;
         if let Some((call_id, error)) = failures.first() {
             let message =
                 format!("The pilot failed, so the full run didn't start: {call_id}: {error}");
             self.event(
                 "pilot_failed",
                 &message,
-                json!({"failed_calls": failures.len()}),
+                json!({"phase": "pilot", "failed_calls": failures.len(), "call_id": call_id,
+                       "error": error}),
             );
             return Err(Stop::Failed(message));
         }
-        self.event("pilot_passed", "Pilot passed", json!({}));
+        self.event(
+            "pilot_passed",
+            &format!("Pilot passed: {pilot_calls} calls succeeded"),
+            json!({"phase": "pilot", "calls": pilot_calls}),
+        );
         if in_pilot {
             self.store.set_running(self.id)?;
         }
         self.store.record_progress(self.id, &progress("running"))?;
         self.event(
             "running",
-            &format!("Full run: {} more items", items - pilot),
-            json!({}),
+            &format!(
+                "Full run: {} more items, {} calls",
+                items - pilot,
+                total - pilot_calls
+            ),
+            json!({"phase": "running", "items": items - pilot, "calls": total - pilot_calls}),
         );
-        let failures = self.run(pilot..items)?;
+        let failures = self.run(pilot..items, "running")?;
         let result = self.result(total, failures.len());
+        self.scored(&result);
         let Some((call_id, error)) = failures.first() else {
             self.store.finish(self.id, &result)?;
-            self.event("done", &format!("Done: {total} calls succeeded"), json!({}));
+            self.event(
+                "done",
+                &format!("Done: {total} calls succeeded"),
+                json!({"phase": "done", "total_calls": total, "succeeded": total, "failed": 0}),
+            );
             return Ok(());
         };
         let message = format!(
@@ -337,9 +526,37 @@ impl<'a> Work<'a> {
              so a resumed experiment reruns only the failed ones.",
             failures.len()
         );
-        self.event("failed", &message, json!({"failed_calls": failures.len()}));
+        self.event(
+            "failed",
+            &message,
+            json!({"phase": "failed", "total_calls": total, "failed_calls": failures.len(),
+                   "call_id": call_id, "error": error}),
+        );
         self.store.fail(self.id, &message, Some(&result))?;
         Ok(())
+    }
+
+    /// Records the score: each arm's difference from the base on the primary metric, with its
+    /// interval and whether the accept rule takes it, and the verdict.
+    fn scored(&self, result: &Value) {
+        let comparison = &result["comparison"];
+        let rows = result["rows"].as_array().map_or(0, Vec::len);
+        let Some(verdict) = comparison["verdict"].as_str() else {
+            self.event(
+                "scored",
+                &format!("Scored {rows} judged rows; no arm shares an item with the base"),
+                json!({"phase": "scoring", "rows": rows, "metric": result["primary_metric"],
+                       "base": result["base"]}),
+            );
+            return;
+        };
+        self.event(
+            "scored",
+            &format!("Scored {rows} judged rows: {verdict}"),
+            json!({"phase": "scoring", "rows": rows, "metric": comparison["metric"],
+                   "base": comparison["base"], "verdict": verdict,
+                   "arms": comparison["arms"]}),
+        );
     }
 
     /// The calls `step` makes for `items`.
@@ -372,9 +589,9 @@ impl<'a> Work<'a> {
         jobs
     }
 
-    /// Runs every step for `items`, step after step, up to MAX_CALLS calls at once; the calls
-    /// that failed, by call ID.
-    fn run(&self, items: Range<usize>) -> Result<Vec<(String, String)>, Stop> {
+    /// Runs every step for `items` (the pilot's or the full run's, as `phase` says), step after
+    /// step, up to MAX_CALLS calls at once; the calls that failed, by call ID.
+    fn run(&self, items: Range<usize>, phase: &'static str) -> Result<Vec<(String, String)>, Stop> {
         let mut failures = Vec::new();
         for step in &self.plan().steps {
             let jobs = self.jobs(step, items.clone());
@@ -389,7 +606,7 @@ impl<'a> Work<'a> {
                                 cancelled.store(true, Ordering::SeqCst);
                                 return;
                             }
-                            match self.call(job) {
+                            match self.call(job, phase) {
                                 Ok(()) => {}
                                 Err(CallError::Cancelled) => {
                                     cancelled.store(true, Ordering::SeqCst);
@@ -414,17 +631,27 @@ impl<'a> Work<'a> {
         Ok(failures)
     }
 
-    /// Runs one call, or reuses it when it succeeded before, and records how it ended.
-    fn call(&self, job: &Job) -> Result<(), CallError> {
-        if let Some(found) = self
+    /// Runs one call, or reuses it when it succeeded before, and records how it ended, how long
+    /// it took, and its events.
+    fn call(&self, job: &Job, phase: &'static str) -> Result<(), CallError> {
+        let stored = self
             .store
             .get_call(self.id, &job.call_id)
-            .map_err(store_failure)?
-            && found.status == "succeeded"
-        {
-            self.keep(&job.call_id, found.result);
-            return Ok(());
-        }
+            .map_err(store_failure)?;
+        let number = match stored {
+            Some(found) if found.status == "succeeded" => {
+                self.keep(&job.call_id, found.result);
+                return Ok(());
+            }
+            Some(found) => found.attempt + 1,
+            None => 1,
+        };
+        let at = Attempt {
+            job,
+            number,
+            phase,
+            tries: Cell::new(0),
+        };
         let item = &self.checked.dataset.items[job.item];
         let row = CallRow {
             call_id: &job.call_id,
@@ -432,36 +659,84 @@ impl<'a> Work<'a> {
             item_id: &item.id,
             arm_id: job.arm,
         };
+        self.call_event(
+            &at,
+            "call_started",
+            &format!("{} started (attempt {number})", job.call_id),
+            json!({}),
+        );
+        let started = Instant::now();
         let outcome = if job.step.kind == "judge" {
-            self.judge(job, item)
+            self.judge(&at, item)
         } else {
-            self.answer(job, item)
+            self.answer(&at, item)
         };
+        let duration_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
+        let took = seconds(duration_ms);
+        let tries = at.tries.get();
         match outcome {
             Ok(result) => {
                 self.store
-                    .record_call(self.id, &row, true, &result)
+                    .record_call(self.id, &row, true, &result, duration_ms)
                     .map_err(store_failure)?;
+                let answer_chars = result["answer"].to_string().chars().count();
+                self.call_event(
+                    &at,
+                    "call_succeeded",
+                    &format!("{} succeeded in {took}", job.call_id),
+                    json!({"outcome": "succeeded", "duration_ms": duration_ms, "tries": tries,
+                           "answer_chars": answer_chars}),
+                );
+                if let Some(labels) = result.get("labels") {
+                    self.labels_event(&at, labels);
+                }
                 self.keep(&job.call_id, result);
                 Ok(())
             }
-            Err(CallError::Cancelled) => Err(CallError::Cancelled),
+            Err(CallError::Cancelled) => {
+                self.call_event(
+                    &at,
+                    "call_cancelled",
+                    &format!("{} stopped after {took}", job.call_id),
+                    json!({"outcome": "cancelled", "duration_ms": duration_ms, "tries": tries}),
+                );
+                Err(CallError::Cancelled)
+            }
             Err(CallError::Failed(error)) => {
                 self.store
-                    .record_call(self.id, &row, false, &json!({"error": error}))
+                    .record_call(self.id, &row, false, &json!({"error": error}), duration_ms)
                     .map_err(store_failure)?;
-                self.event(
+                self.call_event(
+                    &at,
                     "call_failed",
-                    &format!("{} failed: {error}", job.call_id),
-                    json!({"call_id": job.call_id}),
+                    &format!("{} failed after {took}: {error}", job.call_id),
+                    json!({"outcome": "failed", "duration_ms": duration_ms, "tries": tries,
+                           "error": error}),
                 );
                 Err(CallError::Failed(error))
             }
         }
     }
 
+    /// Records which arm a judge saw under each label, once it judged.
+    fn labels_event(&self, at: &Attempt, labels: &Value) {
+        let shown: Vec<String> = labels
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(label, arm)| format!("{label}={}", arm.as_str().unwrap_or_default()))
+            .collect();
+        self.call_event(
+            at,
+            "judge_labels",
+            &format!("{} saw {}", at.job.call_id, shown.join(", ")),
+            json!({"labels": labels, "blind": !self.plan().exception("blind_judging")}),
+        );
+    }
+
     /// A draft or custom step's answer for one item and arm.
-    fn answer(&self, job: &Job, item: &Item) -> Result<Value, CallError> {
+    fn answer(&self, at: &Attempt, item: &Item) -> Result<Value, CallError> {
+        let job = at.job;
         let step = job.step;
         let arm = job.arm.unwrap_or_default();
         let template = step.template();
@@ -481,7 +756,7 @@ impl<'a> Work<'a> {
         });
         let schema = step.answer_schema();
         if step.tools {
-            let answer = self.answer_in_machine(job, item, &rendered, &schema)?;
+            let answer = self.answer_in_machine(at, item, &rendered, &schema)?;
             return Ok(json!({"answer": answer}));
         }
         let messages = if step.kind == "draft" {
@@ -495,7 +770,7 @@ impl<'a> Work<'a> {
             schema: schema.clone(),
             examples: Vec::new(),
         };
-        let (answer, ()) = self.ask(step, &messages, &spec, |answer| {
+        let (answer, ()) = self.ask(at, &messages, &spec, |answer| {
             prompts::check_fields(answer, &schema)
         })?;
         Ok(json!({"answer": answer}))
@@ -504,14 +779,16 @@ impl<'a> Work<'a> {
     /// A tool-using call's answer: each attempt runs in a fresh Smol machine, and the call asks
     /// again, at most MAX_VALIDATION_ATTEMPTS times, while its /out/answer.json is missing or
     /// doesn't fit; a machine, agent, or provider failure ends the call at once. A draft's machine
-    /// shares the arm's skill folder at /skill.
+    /// shares the arm's skill folder at /skill. Each machine's life is recorded as the call's
+    /// events.
     fn answer_in_machine(
         &self,
-        job: &Job,
+        at: &Attempt,
         item: &Item,
         rendered: &str,
         schema: &Value,
     ) -> Result<Map<String, Value>, CallError> {
+        let job = at.job;
         let step = job.step;
         let (Some(sandbox), Some(provider)) = (self.sandbox, Provider::parse(&step.provider))
         else {
@@ -531,6 +808,9 @@ impl<'a> Work<'a> {
             .map(crate::state::expand_user);
         let prompt = prompts::tools(item, draft, rendered, skill_dir.is_some(), schema);
         let cancelled = || self.cancel.load(Ordering::SeqCst);
+        let log = |phase: &str, message: String, details: Value| {
+            self.call_event(at, phase, &format!("{}: {message}", job.call_id), details);
+        };
         let call = vm::Call {
             provider,
             model: &step.model,
@@ -538,18 +818,22 @@ impl<'a> Work<'a> {
             skill_dir: skill_dir.as_deref(),
             prompt: &prompt,
             cancelled: &cancelled,
+            log: &log,
         };
         let mut reason = String::new();
-        for _ in 0..MAX_VALIDATION_ATTEMPTS {
-            match vm::run(sandbox, &call) {
+        for tries in 1..=MAX_VALIDATION_ATTEMPTS {
+            at.tries.set(tries);
+            let why = match vm::run(sandbox, &call) {
                 Ok(answer) => match prompts::check_fields(&answer, schema) {
                     Ok(()) => return Ok(answer),
-                    Err(why) => reason = why,
+                    Err(why) => why,
                 },
-                Err(VmError::Unusable(why)) => reason = why,
+                Err(VmError::Unusable(why)) => why,
                 Err(VmError::Failed(error)) => return Err(CallError::Failed(error)),
                 Err(VmError::Cancelled) => return Err(CallError::Cancelled),
-            }
+            };
+            self.retried(at, &why);
+            reason = why;
         }
         Err(CallError::Failed(format!(
             "{reason} (after {MAX_VALIDATION_ATTEMPTS} attempts)"
@@ -557,7 +841,8 @@ impl<'a> Work<'a> {
     }
 
     /// One judge's scores of every arm's draft of an item.
-    fn judge(&self, job: &Job, item: &Item) -> Result<Value, CallError> {
+    fn judge(&self, at: &Attempt, item: &Item) -> Result<Value, CallError> {
+        let job = at.job;
         let plan = self.plan();
         let draft = plan.draft().map_or("", |step| step.name.as_str());
         let arms: Vec<String> = plan.arms.iter().map(|arm| arm.id.clone()).collect();
@@ -583,7 +868,7 @@ impl<'a> Work<'a> {
             .unwrap_or_default();
         let messages = prompts::judge(item, &real, &answers, metrics, blind);
         let spec = prompts::judge_schema(&labels, metrics);
-        let (answer, scores) = self.ask(job.step, &messages, &spec, |answer| {
+        let (answer, scores) = self.ask(at, &messages, &spec, |answer| {
             prompts::read_judgment(answer, &shown, metrics)
         })?;
         let shown: Map<String, Value> = shown
@@ -594,14 +879,16 @@ impl<'a> Work<'a> {
     }
 
     /// Asks the step's model until `read` accepts the answer, at most MAX_VALIDATION_ATTEMPTS
-    /// times; a provider error ends the call at once (the client already retried it).
+    /// times, recording each retry; a provider error ends the call at once (the client already
+    /// retried it).
     fn ask<T>(
         &self,
-        step: &Step,
+        at: &Attempt,
         messages: &[Message],
         spec: &JsonSchemaSpec,
         read: impl Fn(&Map<String, Value>) -> Result<T, String>,
     ) -> Result<(Map<String, Value>, T), CallError> {
+        let step = at.job.step;
         let client = Provider::parse(&step.provider).and_then(|p| self.clients.get(p.name()));
         let Some(client) = client else {
             return Err(CallError::Failed(format!(
@@ -610,7 +897,8 @@ impl<'a> Work<'a> {
             )));
         };
         let mut reason = String::new();
-        for _ in 0..MAX_VALIDATION_ATTEMPTS {
+        for tries in 1..=MAX_VALIDATION_ATTEMPTS {
+            at.tries.set(tries);
             let answer = match client.chat_json(&step.model, messages, Some(spec), &|_: Value| {}) {
                 Ok((answer, _)) => answer,
                 Err(CliError::Cancelled) => return Err(CallError::Cancelled),
@@ -618,7 +906,10 @@ impl<'a> Work<'a> {
             };
             match read(&answer) {
                 Ok(found) => return Ok((answer, found)),
-                Err(why) => reason = why,
+                Err(why) => {
+                    self.retried(at, &why);
+                    reason = why;
+                }
             }
         }
         Err(CallError::Failed(format!(

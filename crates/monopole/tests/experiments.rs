@@ -247,16 +247,46 @@ impl World {
     }
 
     fn phases(&self) -> Vec<String> {
+        self.events().into_iter().map(|(phase, ..)| phase).collect()
+    }
+
+    /// The milestones among the events: every phase but each call's and judge's.
+    fn milestones(&self) -> Vec<String> {
+        self.phases()
+            .into_iter()
+            .filter(|phase| !phase.starts_with("call_") && phase != "judge_labels")
+            .collect()
+    }
+
+    /// Each event's phase, message, and details, in order.
+    fn events(&self) -> Vec<(String, String, Value)> {
         let db = self.db();
         let mut statement = db
             .prepare(
-                "SELECT phase FROM experiment_events WHERE experiment_id = ? ORDER BY sequence",
+                "SELECT phase, message, details_json FROM experiment_events \
+                 WHERE experiment_id = ? ORDER BY sequence",
             )
             .unwrap();
         statement
-            .query_map([ID], |row| row.get(0))
+            .query_map([ID], |row| {
+                let details: String = row.get(2)?;
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    serde_json::from_str(&details).unwrap(),
+                ))
+            })
             .unwrap()
             .map(Result::unwrap)
+            .collect()
+    }
+
+    /// The details of each event in `phase`.
+    fn details(&self, phase: &str) -> Vec<Value> {
+        self.events()
+            .into_iter()
+            .filter(|(found, ..)| found == phase)
+            .map(|(.., details)| details)
             .collect()
     }
 
@@ -350,8 +380,158 @@ fn the_pilot_runs_first_then_every_item_and_each_arm_gets_its_judged_rows() {
         "SKILL-labeled: write plainly.\n"
     );
     assert_eq!(
-        world.phases(),
-        ["pinned", "pilot_started", "pilot_passed", "running", "done"]
+        world.milestones(),
+        [
+            "pinned",
+            "pilot_started",
+            "pilot_passed",
+            "running",
+            "scored",
+            "done"
+        ]
+    );
+
+    // The pinned plan's event names what runs and on what.
+    let pinned = &world.details("pinned")[0];
+    assert_eq!(pinned["items"], 3);
+    assert_eq!(pinned["arms"], json!(["base", "labeled"]));
+    assert_eq!(pinned["judges"], 2);
+    assert_eq!(pinned["steps"][1]["provider"], "devin");
+    assert_eq!(pinned["safeguard_exceptions"], json!([]));
+    assert!(
+        pinned["dataset_sha256"]
+            .as_str()
+            .is_some_and(|sha| sha.len() == 64),
+        "{pinned}"
+    );
+
+    // Every call started and succeeded once, its end carrying its duration and outcome.
+    assert_eq!(world.details("call_started").len(), 12);
+    let succeeded = world.details("call_succeeded");
+    assert_eq!(succeeded.len(), 12);
+    for details in &succeeded {
+        assert_eq!(
+            (
+                &details["outcome"],
+                &details["provider"],
+                &details["model"],
+                &details["attempt"],
+                &details["tries"],
+            ),
+            (
+                &json!("succeeded"),
+                &json!("devin"),
+                &json!("m"),
+                &json!(1),
+                &json!(1),
+            ),
+            "{details}"
+        );
+        assert!(details["duration_ms"].as_i64().is_some(), "{details}");
+        assert!(
+            details["answer_chars"].as_u64().is_some_and(|n| n > 0),
+            "{details}"
+        );
+        assert!(
+            details["arm"].is_string() != details["judge"].is_number(),
+            "a call names its arm or its judge: {details}"
+        );
+    }
+    let draft = succeeded
+        .iter()
+        .find(|details| details["call_id"] == "draft/i1/base")
+        .unwrap();
+    assert_eq!(
+        (
+            &draft["step"],
+            &draft["item"],
+            &draft["arm"],
+            &draft["phase"]
+        ),
+        (
+            &json!("draft"),
+            &json!("i1"),
+            &json!("base"),
+            &json!("pilot")
+        )
+    );
+
+    // Each judge's labels: item 0's first judge saw base as A, its second saw base as B.
+    let labels = world.details("judge_labels");
+    assert_eq!(labels.len(), 6);
+    let seen = |call_id: &str| {
+        labels
+            .iter()
+            .find(|details| details["call_id"] == call_id)
+            .map(|details| details["labels"].clone())
+            .unwrap()
+    };
+    assert_eq!(seen("judge/i1/1"), json!({"A": "base", "B": "labeled"}));
+    assert_eq!(seen("judge/i1/2"), json!({"A": "labeled", "B": "base"}));
+
+    // The score names each arm's difference from the base, its interval, and the verdict.
+    let scored = &world.details("scored")[0];
+    assert_eq!(scored["metric"], "reasoning");
+    assert_eq!(scored["verdict"], comparison["verdict"]);
+    let arm = &scored["arms"][0];
+    assert_eq!(arm["arm"], "labeled", "{scored}");
+    assert!(
+        arm["delta"].is_number() && arm["lo"].is_number() && arm["hi"].is_number(),
+        "{scored}"
+    );
+
+    // experiment-results lists every call with its duration, and the running totals.
+    let results = world
+        .plugin
+        .run(&["experiment-results", "--item", ID])
+        .json();
+    let calls = results["calls_detail"].as_array().unwrap();
+    assert_eq!(calls.len(), 12, "{results}");
+    assert!(
+        calls.iter().all(|call| call["status"] == "succeeded"
+            && call["duration_ms"].is_number()
+            && call["finished_at"].is_string()),
+        "{calls:?}"
+    );
+    let judge = calls
+        .iter()
+        .find(|call| call["call_id"] == "judge/i2/1")
+        .unwrap();
+    assert_eq!(
+        (
+            &judge["step"],
+            &judge["item"],
+            &judge["arm"],
+            &judge["attempt"]
+        ),
+        (&json!("judge"), &json!("i2"), &Value::Null, &json!(1))
+    );
+    let timeline = results["timeline"].as_array().unwrap();
+    let last = timeline.last().unwrap();
+    assert_eq!(
+        (&last["succeeded"], &last["failed"]),
+        (&json!(12), &json!(0))
+    );
+    let totals: Vec<i64> = timeline
+        .iter()
+        .map(|point| point["succeeded"].as_i64().unwrap())
+        .collect();
+    assert!(
+        totals.windows(2).all(|pair| pair[0] < pair[1]),
+        "{totals:?}"
+    );
+
+    // experiment-status shows the events with their details.
+    let status = world
+        .plugin
+        .run(&["experiment-status", "--item", ID])
+        .json();
+    let events = status["events"].as_array().unwrap();
+    assert_eq!(status["event_count"], json!(events.len()));
+    assert!(
+        events.iter().any(|event| event["phase"] == "call_succeeded"
+            && event["details"]["duration_ms"].is_number()),
+        "{status}"
     );
 }
 
@@ -385,7 +565,47 @@ fn a_pilot_failure_stops_the_experiment_before_the_full_run() {
         .collect();
     assert_eq!(judged, [("judge/i1/1", "failed"), ("judge/i1/2", "failed")]);
     assert_eq!(world.succeeded("draft/i1/"), 2);
-    assert!(world.phases().contains(&"pilot_failed".to_string()));
+    assert_eq!(
+        world.milestones(),
+        ["pinned", "pilot_started", "pilot_failed", "failed"]
+    );
+    let pilot_failed = &world.details("pilot_failed")[0];
+    assert_eq!(pilot_failed["call_id"], "judge/i1/1", "{pilot_failed}");
+    // Each judge's first two answers were asked again, with why.
+    let retried = world.details("call_retried");
+    assert_eq!(retried.len(), 4, "{retried:?}");
+    for details in &retried {
+        assert_eq!(details["outcome"], "retried");
+        assert!(
+            details["error"]
+                .as_str()
+                .is_some_and(|why| why.starts_with("judge label mapping inconsistent")),
+            "{details}"
+        );
+    }
+    let failed = world
+        .details("call_failed")
+        .into_iter()
+        .find(|details| details["call_id"] == "judge/i1/1")
+        .unwrap();
+    assert_eq!(
+        (
+            &failed["outcome"],
+            &failed["tries"],
+            &failed["judge"],
+            &failed["step"]
+        ),
+        (&json!("failed"), &json!(3), &json!(1), &json!("judge")),
+        "{failed}"
+    );
+    assert!(failed["duration_ms"].is_number(), "{failed}");
+    assert!(
+        failed["error"]
+            .as_str()
+            .is_some_and(|error| error.contains("(after 3 attempts)")),
+        "{failed}"
+    );
+    assert!(world.details("judge_labels").is_empty());
 }
 
 #[test]
@@ -425,6 +645,13 @@ fn a_killed_daemons_successor_resumes_without_repeating_succeeded_calls() {
             .all(|(_, status, attempt, _)| status == "succeeded" && *attempt == 1)
     );
     assert_eq!(world.result()["rows"].as_array().unwrap().len(), 6);
+    // The successor said what it kept: the pilot's four calls and three of the full run's drafts.
+    let resumed = world.details("plan_resumed");
+    assert_eq!(resumed.len(), 1, "{resumed:?}");
+    assert_eq!(
+        (&resumed[0]["succeeded_calls"], &resumed[0]["failed_calls"]),
+        (&json!(7), &json!(0))
+    );
 }
 
 #[test]
@@ -479,4 +706,59 @@ fn a_failed_call_is_recorded_as_failed_and_fails_the_experiment_keeping_its_rows
     let rows = result["rows"].as_array().unwrap();
     assert_eq!(rows.len(), 4, "i3 has no judged rows");
     assert!(rows.iter().all(|row| row["item"] != "i3"));
+
+    // The failed calls' events carry the error, and the partial result was still scored.
+    assert_eq!(
+        world.milestones(),
+        [
+            "pinned",
+            "pilot_started",
+            "pilot_passed",
+            "running",
+            "scored",
+            "failed"
+        ]
+    );
+    let failed = world.details("call_failed");
+    assert_eq!(failed.len(), 3, "{failed:?}");
+    let draft = failed
+        .iter()
+        .find(|details| details["call_id"] == "draft/i3/labeled")
+        .unwrap();
+    assert_eq!(
+        (
+            &draft["outcome"],
+            &draft["arm"],
+            &draft["phase"],
+            &draft["attempt"],
+            &draft["tries"]
+        ),
+        (
+            &json!("failed"),
+            &json!("labeled"),
+            &json!("running"),
+            &json!(1),
+            &json!(1)
+        ),
+        "{draft}"
+    );
+    assert!(
+        draft["error"]
+            .as_str()
+            .is_some_and(|error| error.starts_with("devin judge exited 1")),
+        "{draft}"
+    );
+    assert!(draft["duration_ms"].is_number(), "{draft}");
+    let calls = world
+        .plugin
+        .run(&["experiment-results", "--item", ID])
+        .json()["calls_detail"]
+        .clone();
+    let failed_rows = calls
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|call| call["status"] == "failed")
+        .count();
+    assert_eq!(failed_rows, 3, "{calls}");
 }

@@ -215,6 +215,21 @@ fn an_experiment_is_planned_through_its_problems_then_started_cancelled_and_resu
         "pilot"
     );
     assert_eq!(resume(&["--print"]).code, 1, "a pilot doesn't resume");
+    // The cancel and the resume are in the experiment's log, with their details.
+    let status = plugin.run(&["experiment-status", "--item", &id]).json();
+    let logged: Vec<(&Value, &Value)> = status["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|event| (&event["phase"], &event["details"]["from_status"]))
+        .collect();
+    assert_eq!(
+        logged,
+        [
+            (&json!("cancelled"), &json!("pilot")),
+            (&json!("resumed"), &json!("cancelled"))
+        ]
+    );
 
     let listed = plugin.run(&["experiments"]).json();
     assert_eq!(listed["experiments"][0]["experiment_id"], json!(id));

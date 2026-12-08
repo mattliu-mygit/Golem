@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
 use monopole_eval::judges::cli::Provider;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use super::dataset::Item;
 use super::plan::{Plan, Problem, problem};
@@ -189,6 +189,9 @@ fn stored_login(provider: Provider) -> Result<String, String> {
     })
 }
 
+/// Where a call reports its machine's life: an event phase, a short message, and details.
+pub type Log<'a> = &'a dyn Fn(&str, String, Value);
+
 /// One tool-using call.
 pub struct Call<'a> {
     pub provider: Provider,
@@ -198,6 +201,8 @@ pub struct Call<'a> {
     pub skill_dir: Option<&'a Path>,
     pub prompt: &'a str,
     pub cancelled: Cancelled<'a>,
+    /// Told when the machine is created, when the agent exits, and when the machine is deleted.
+    pub log: Log<'a>,
 }
 
 /// How a tool-using call ended other than with an answer.
@@ -305,14 +310,29 @@ pub fn run(sandbox: &Sandbox, call: &Call) -> Result<Map<String, Value>, VmError
             safe_error(&error)
         ))
     })?;
-    let ran = work(sandbox, call, &*machine, &login);
+    (call.log)(
+        "vm_created",
+        format!("Machine {name} created"),
+        json!({"machine": name, "image": sandbox.image}),
+    );
+    let ran = work(sandbox, call, &*machine, &login, &name);
     // The machine goes whatever happened, so a failure, timeout, or cancel leaves none behind,
     // and the answer is read only once nothing in the machine can change it.
-    if let Err(error) = machine.delete() {
-        eprintln!(
-            "Smol machine cleanup failed for {name}: {}",
-            safe_error(&error)
-        );
+    match machine.delete() {
+        Ok(()) => (call.log)(
+            "vm_deleted",
+            format!("Machine {name} deleted"),
+            json!({"machine": name}),
+        ),
+        Err(error) => {
+            let error = safe_error(&error);
+            eprintln!("Smol machine cleanup failed for {name}: {error}");
+            (call.log)(
+                "vm_delete_failed",
+                format!("Machine {name} could not be deleted"),
+                json!({"machine": name, "error": error}),
+            );
+        }
     }
     ran?;
     read_answer(&staging.output.join(ANSWER))
@@ -365,8 +385,14 @@ fn shell(script: &str, args: &[&str]) -> Vec<String> {
     command
 }
 
-/// In the machine: checks the image has Devin, writes Devin's login, and runs the agent.
-fn work(sandbox: &Sandbox, call: &Call, machine: &dyn Machine, login: &str) -> Result<(), VmError> {
+/// In the machine `name`: checks the image has Devin, writes Devin's login, and runs the agent.
+fn work(
+    sandbox: &Sandbox,
+    call: &Call,
+    machine: &dyn Machine,
+    login: &str,
+    name: &str,
+) -> Result<(), VmError> {
     let setup = |command: Vec<String>, env: BTreeMap<String, String>, what: &str| {
         machine
             .exec(
@@ -423,6 +449,11 @@ fn work(sandbox: &Sandbox, call: &Call, machine: &dyn Machine, login: &str) -> R
             )),
         )
         .map_err(|error| exec_failure(error, DEVIN, timeout))?;
+    (call.log)(
+        "vm_agent_exited",
+        format!("{DEVIN} exited {} in machine {name}", done.exit_code),
+        json!({"machine": name, "exit_code": done.exit_code}),
+    );
     if done.exit_code != 0 {
         return Err(VmError::Failed(format!(
             "{DEVIN} exited {}: {}",
@@ -626,6 +657,8 @@ mod tests {
         Fixture { dir, skill, item }
     }
 
+    const QUIET: Log<'static> = &|_: &str, _: String, _: Value| {};
+
     fn call<'a>(fixture: &'a Fixture, cancelled: Cancelled<'a>) -> Call<'a> {
         Call {
             provider: Provider::Devin,
@@ -634,7 +667,39 @@ mod tests {
             skill_dir: Some(fixture.skill.as_path()),
             prompt: "Write the reply to /out/answer.json",
             cancelled,
+            log: QUIET,
         }
+    }
+
+    #[test]
+    fn a_call_reports_its_machine_created_the_agents_exit_and_the_machine_deleted() {
+        let fixture = fixture();
+        let world = world(&[], |_: &MachineSpec, _: &str| {
+            Ok(exited(1, "usage_limit_reached"))
+        });
+        let never = || false;
+        let seen: Mutex<Vec<(String, String, Value)>> = Mutex::new(Vec::new());
+        let log = |phase: &str, message: String, details: Value| {
+            seen.lock()
+                .unwrap()
+                .push((phase.to_string(), message, details));
+        };
+        let call = Call {
+            log: &log,
+            ..call(&fixture, &never)
+        };
+        assert!(run(&world.sandbox, &call).is_err());
+        let seen = seen.into_inner().unwrap();
+        let phases: Vec<&str> = seen.iter().map(|(phase, ..)| phase.as_str()).collect();
+        assert_eq!(phases, ["vm_created", "vm_agent_exited", "vm_deleted"]);
+        let name = world.specs.lock().unwrap()[0].0.clone();
+        assert_eq!(
+            seen[0].2,
+            json!({"machine": name, "image": world.sandbox.image})
+        );
+        assert_eq!(seen[1].1, format!("devin exited 1 in machine {name}"));
+        assert_eq!(seen[1].2, json!({"machine": name, "exit_code": 1}));
+        assert_eq!(seen[2].2, json!({"machine": name}));
     }
 
     fn deletes(world: &World) -> usize {
