@@ -313,10 +313,18 @@ fn the_pilot_runs_first_then_every_item_and_each_arm_gets_its_judged_rows() {
         result["calls"],
         json!({"total": 12, "succeeded": 12, "failed": 0})
     );
+    let comparison = &result["comparison"];
+    assert_eq!(comparison["base"], "base", "{comparison}");
     assert_eq!(
-        result["comparison"],
-        Value::Null,
-        "the scorer isn't merged yet"
+        comparison["arms"].as_array().map(Vec::len),
+        Some(1),
+        "{comparison}"
+    );
+    assert!(
+        comparison["verdict"]
+            .as_str()
+            .is_some_and(|v| v.contains(" vs base: ")),
+        "{comparison}"
     );
     assert_eq!(result["ran_without"], json!([]));
     let rows = result["rows"].as_array().unwrap();
