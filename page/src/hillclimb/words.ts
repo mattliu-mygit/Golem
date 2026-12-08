@@ -1,9 +1,26 @@
 // Words and plan reading the Hill climbs pages share.
 import type { ExperimentStatus } from "../shared/types";
+import type { ChatStatus, ToolStatus } from "./chatTypes";
 
-/** The one line both pages show where prototype F had its chat, until the page hosts the agent. */
-export const AGENT_NOTE =
-  "An agent in Devin or Claude Code drives hill climbs with the hill-climb skill; this page shows each plan, its progress, and its result.";
+/** A chat's status in words. Only "Needs you" (orange) and "Failed" (red) take a color. */
+export const CHAT_STATUS_WORDS: Record<ChatStatus, string> = {
+  waiting: "Waiting for the agent",
+  running: "Agent working",
+  needs_you: "Needs you",
+  idle: "Your turn",
+  cancelling: "Stopping",
+};
+
+/** A tool call's status in words, as each Step says it. */
+export const TOOL_STATUS_WORDS: Record<ToolStatus, string> = {
+  pending: "Waiting",
+  in_progress: "Running",
+  completed: "Done",
+  failed: "Failed",
+};
+
+/** "devin" → "Devin"; a custom command's name as the server gives it. */
+export const harnessName = (harness: string) => (harness ? harness[0].toUpperCase() + harness.slice(1) : "Agent");
 
 export const STATUS_WORDS: Record<ExperimentStatus, string> = {
   draft: "Draft",

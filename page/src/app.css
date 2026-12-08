@@ -973,6 +973,68 @@ ol {
   gap: var(--s-space-12);
 }
 
+.m-hc-list-title {
+  color: var(--s-text-secondary);
+  font-size: var(--s-size-sm);
+  font-weight: var(--s-weight-semibold);
+}
+
+/* A chat, after prototype F: the conversation on the left fills the tab's height and scrolls on its
+   own, with the working line and the composer under it; the newest hill climb scrolls on the right.
+   The chat's pieces are solid-chat-ui's, themed by its prompting-time.css. */
+.m-hc-chat-page {
+  display: flex;
+  flex-direction: column;
+  block-size: 100%;
+}
+
+.m-hc-split {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(320px, 2fr) minmax(0, 3fr);
+  min-block-size: 0;
+}
+
+.m-hc-chat {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-space-8);
+  min-block-size: 0;
+  padding: var(--s-space-8) var(--s-space-16) var(--s-space-16);
+  border-inline-end: 1px solid var(--s-border-muted);
+}
+
+.m-hc-chat-text {
+  white-space: pre-wrap;
+}
+
+.m-hc-side {
+  min-block-size: 0;
+  overflow: auto;
+}
+
+.m-hc-side > .m-panel {
+  margin: var(--s-space-16) var(--s-space-24);
+}
+
+.m-hc-pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-space-16);
+  padding: var(--s-space-16) var(--s-space-24) var(--s-space-48);
+}
+
+.m-hc-pane-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-space-16);
+}
+
+.m-hc-pane-head h2 {
+  font-size: var(--s-size-base);
+  font-weight: var(--s-weight-semibold);
+}
+
 .m-chart {
   display: flex;
   flex-direction: column;

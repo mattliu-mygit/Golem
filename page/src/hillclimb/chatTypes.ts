@@ -1,0 +1,106 @@
+import type { ChatCardResponse, ChatResponse } from "../shared/api.gen";
+
+// What the chat actions print, as the page reads it: `chats`, `chat-new`, and `chat-read`
+// (crates/monopole/src/chat/actions.rs, Phase 7 of the hill-climb outline).
+//
+// Written by hand from the outline's contract while the Rust page types land in parallel. Once
+// page_types.rs renders the chat types into api.gen.ts, replace these interfaces with aliases in
+// shared/types.ts, as the experiment types are, and fix whatever names differ.
+
+/** Where a chat is: `waiting` for the daemon to hand the user's message to the agent, `working` on
+ * the agent's turn, `needs_you` while the agent waits for a permission answer, `idle` once the turn
+ * ended, or `failed` when the harness could not start or stopped. */
+export type ChatStatus = "idle" | "waiting" | "running" | "needs_you" | "cancelling";
+
+interface ItemBase {
+  seq: number;
+  at: string;
+}
+
+/** What the user sent. */
+export interface UserItem extends ItemBase {
+  kind: "user";
+  text: string;
+}
+
+/** The agent's text for one turn, its chunks merged. */
+export interface AgentItem extends ItemBase {
+  kind: "agent";
+  text: string;
+}
+
+/** ACP's tool call status. */
+export type ToolStatus = "pending" | "in_progress" | "completed" | "failed";
+
+/** One tool call, updated in place by its id as the agent reports it. `tool_kind` is ACP's tool
+ * kind, such as "read", "edit", or "execute". */
+export interface ToolItem extends ItemBase {
+  kind: "tool";
+  tool_call_id: string;
+  title: string;
+  tool_kind?: string;
+  status: ToolStatus;
+}
+
+/** One answer the agent offers; `kind` is ACP's option kind, such as "allow_once" or "reject_once". */
+export interface PermissionOption {
+  option_id: string;
+  name: string;
+  kind: string;
+}
+
+/** The agent asks permission; `answer` is the chosen option's id, or null until it is answered. */
+export interface PermissionItem extends ItemBase {
+  kind: "permission";
+  request_id: string;
+  title: string;
+  options: PermissionOption[];
+  status: "waiting" | "answered" | "cancelled";
+  answer?: string;
+}
+
+/** Why something failed, such as the harness exiting. */
+export interface ErrorItem extends ItemBase {
+  kind: "error";
+  text: string;
+}
+
+export type ChatItem = UserItem | AgentItem | ToolItem | PermissionItem | ErrorItem;
+
+/** What `chat-read --item <chat>` prints. `experiments` are the experiments the chat's agent made,
+ * newest first. */
+export interface ChatDetail {
+  format: 1;
+  chat_id: string;
+  created_at: string;
+  error: string | null;
+  harness: string;
+  status: ChatStatus;
+  items: ChatItem[];
+  experiments: string[];
+}
+
+/** One chat as `chats` lists it: `title` is its first message, empty before one is sent. */
+export interface ChatCard {
+  chat_id: string;
+  created_at: string;
+  harness: string;
+  status: ChatStatus;
+  title: string;
+  experiments: string[];
+}
+
+/** What `chats` prints, newest first. */
+export interface ChatList {
+  format: 1;
+  chats: ChatCard[];
+}
+
+/** What `chat-new` prints. */
+export interface NewChat {
+  format: number;
+  chat_id: string;
+}
+
+// These shapes must stay assignable to the generated types the actions are checked against.
+export const fitsGenerated = (detail: ChatDetail, card: ChatCard): [ChatResponse, ChatCardResponse] => [detail, card];

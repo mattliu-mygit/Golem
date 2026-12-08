@@ -12,6 +12,7 @@ import type {
   ReflectionResult,
   ReviewAttempt,
 } from "./shared/types";
+import type { ChatCard, ChatDetail, ChatItem } from "./hillclimb/chatTypes";
 import type { Analysis, Card, Catalog, ModelDescriptor, ProviderCheck, RunDetail, SessionEstimates, SessionList } from "./protocol";
 
 // Invented runs in the shapes `bin/monopole runs` and `run` print, for development and tests.
@@ -799,4 +800,74 @@ export function experimentResults(card: ExperimentCard): ExperimentResults {
     ran_without: [],
     error: null,
   };
+}
+
+// Invented chats with the orchestrator agent in the shapes `chats` and `chat-read` print
+// (crates/monopole/src/chat/actions.rs).
+
+/** A new chat with nothing in it yet, a chat waiting on a permission answer beside its running hill
+ * climb, and a chat whose hill climb is done, newest first. */
+export function chatCards(): ChatCard[] {
+  return [
+    { chat_id: "chat-0000new", created_at: "2026-12-04T19:00:00+00:00", harness: "devin", status: "idle", title: "", experiments: [] },
+    {
+      chat_id: "chat-000ask1",
+      created_at: "2026-12-04T18:30:00+00:00",
+      harness: "devin",
+      status: "needs_you",
+      title: "Make agents reply in Slack and on GitHub the way I would",
+      experiments: ["exp-0000run1", "exp-000draft"],
+    },
+    {
+      chat_id: "chat-000done",
+      created_at: "2026-12-04T15:30:00+00:00",
+      harness: "claude",
+      status: "idle",
+      title: "Do past replies help drafts sound like me?",
+      experiments: ["exp-0000done"],
+    },
+  ];
+}
+
+const at = (time: string) => `2026-12-04T${time}+00:00`;
+
+/** What the agent and the user said in the chat so far. */
+export function chatItems(card: ChatCard): ChatItem[] {
+  if (card.chat_id === "chat-000ask1")
+    return [
+      { seq: 1, at: at("18:30:00"), kind: "user", text: card.title },
+      {
+        seq: 2,
+        at: at("18:30:40"),
+        kind: "agent",
+        text: "I found 2,410 past situations where you replied, and two skills that shape replies. I planned a first test on the right: stating the point before drafting, on 12 dev items.",
+      },
+      { seq: 3, at: at("18:31:00"), kind: "tool", tool_call_id: "call-1", title: "bin/monopole experiment-new", tool_kind: "execute", status: "completed" },
+      { seq: 4, at: at("18:31:05"), kind: "tool", tool_call_id: "call-2", title: "Read ~/notes/voice-corpus/answers", tool_kind: "read", status: "failed" },
+      {
+        seq: 5,
+        at: at("18:31:10"),
+        kind: "permission",
+        request_id: "req-7",
+        title: "Run bin/monopole experiment-start --item exp-0000run1",
+        options: [
+          { option_id: "allow-once", name: "Allow once", kind: "allow_once" },
+          { option_id: "allow-always", name: "Always allow", kind: "allow_always" },
+          { option_id: "reject-once", name: "Reject", kind: "reject_once" },
+        ],
+        status: "waiting",
+      },
+    ];
+  if (card.chat_id === "chat-000done")
+    return [
+      { seq: 1, at: at("15:30:00"), kind: "user", text: card.title },
+      { seq: 2, at: at("15:31:00"), kind: "tool", tool_call_id: "call-1", title: "bin/monopole experiment-start --item exp-0000done", tool_kind: "execute", status: "completed" },
+      { seq: 3, at: at("16:06:10"), kind: "agent", text: "Done: labeled beat the base, +0.22 (range +0.05 to +0.40). Install it from the result on the right." },
+      { seq: 4, at: at("16:07:00"), kind: "error", text: "claude-code-acp exited with status 1; the next message starts it again." },
+    ];
+  return [];
+}
+
+export function chatDetail(card: ChatCard, items = chatItems(card)): ChatDetail {
+  return { format: 1, chat_id: card.chat_id, created_at: card.created_at, error: null, harness: card.harness, status: card.status, items, experiments: card.experiments };
 }
