@@ -24,6 +24,7 @@
 use std::collections::HashMap;
 use std::io::{BufReader, Read};
 use std::os::unix::process::CommandExt;
+use std::path::PathBuf;
 use std::process::{Child, ChildStderr, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -138,6 +139,31 @@ fn note(store: &ChatStore, id: &str, text: &str) {
     }
 }
 
+/// The data folder the chats' Devin runs with: `<state>/chats/.devin-data`, holding a link to the
+/// user's Devin login so the agent signs in as the user.
+fn devin_data() -> Result<PathBuf, String> {
+    let data = crate::state::state_dir().join("chats").join(".devin-data");
+    let login = data.join("devin").join("credentials.toml");
+    let user_data = std::env::var_os("XDG_DATA_HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))
+        .ok_or("HOME isn't set, so Monopole can't find Devin's login")?;
+    let source = user_data.join("devin").join("credentials.toml");
+    std::fs::create_dir_all(login.parent().expect("the login has a folder"))
+        .map_err(|error| format!("Couldn't create {}: {error}", data.display()))?;
+    if std::fs::read_link(&login).ok().as_deref() != Some(source.as_path()) {
+        let _ = std::fs::remove_file(&login);
+        std::os::unix::fs::symlink(&source, &login).map_err(|error| {
+            format!(
+                "Couldn't link Devin's login into {}: {error}",
+                data.display()
+            )
+        })?;
+    }
+    Ok(data)
+}
+
 /// Starts the chat's harness and opens its session: the chat's own when the agent loads it,
 /// else a new one, which the chat keeps.
 fn start(store: &ChatStore, chat: &Chat) -> Result<Agent, String> {
@@ -146,7 +172,13 @@ fn start(store: &ChatStore, chat: &Chat) -> Result<Agent, String> {
     let cwd = folder(id);
     std::fs::create_dir_all(&cwd)
         .map_err(|error| format!("Couldn't create {}: {error}", cwd.display()))?;
-    let mut child = Command::new(&harness.command[0])
+    let mut command = Command::new(&harness.command[0]);
+    if harness.name == "devin" {
+        // Devin keeps its sessions in its data folder, which Devin Desktop lists as recents; a
+        // data folder of the chats' own keeps them out of that list, with only the login linked.
+        command.env("XDG_DATA_HOME", devin_data()?);
+    }
+    let mut child = command
         .args(&harness.command[1..])
         .env_remove("ACP_BACKEND")
         .env_remove("WINDSURF_EXT_HOST_PID")
