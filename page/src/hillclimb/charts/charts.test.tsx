@@ -1,0 +1,163 @@
+import { fireEvent as dom, screen, within } from "@testing-library/dom";
+import { flush } from "solid-js";
+import { describe, expect, it, vi } from "vitest";
+import * as fixtures from "../../fixtures";
+import { render } from "../../test/render";
+import { CLEAR_WIN, NOISE } from "../vizFixtures";
+import { armsOf, climbPoints, itemScoresOf, timelineFromCalls, verdictArms } from "../vizTypes";
+import { ClimbHistory } from "./ClimbHistory";
+import { ItemArmHeatmap } from "./ItemArmHeatmap";
+import { JudgeAgreement } from "./JudgeAgreement";
+import { CallDurations, CallsOverTime } from "./RunTimeline";
+import { ScoreDistributions } from "./ScoreDistributions";
+
+// Solid applies updates in a microtask, so each event is followed by flush() to see its effect.
+const click = (element: Element) => (dom.click(element), flush());
+
+const done = fixtures.experimentCards().find((card) => card.experiment_id === "exp-0000done")!;
+const results = fixtures.experimentResults(done);
+const comparison = results.comparison!;
+const ARMS = armsOf(comparison.base, comparison.arms);
+
+describe("the verdict reader", () => {
+  it("reads each arm of a verdict and puts each hill climb at its best arm, oldest first", () => {
+    expect(verdictArms("labeled vs base: +0.22 (95% range +0.05 to +0.40), beats base\nterse vs base: −0.05 (95% range −0.20 to +0.10), within noise")).toEqual([
+      { arm: "labeled", base: "base", delta: 0.22, lo: 0.05, hi: 0.4, clears: "up" },
+      { arm: "terse", base: "base", delta: -0.05, lo: -0.2, hi: 0.1, clears: "none" },
+    ]);
+    expect(verdictArms("no arm shares an item with base")).toEqual([]);
+    expect(climbPoints(fixtures.experimentCards()).map((point) => [point.experiment_id, point.arm, point.clears])).toEqual([
+      ["exp-00worse1", "fewer", "down"],
+      ["exp-00noise1", "checklist", "none"],
+      ["exp-0000done", "labeled", "up"],
+    ]);
+  });
+
+  it("counts succeeded and failed calls in the order they finished", () => {
+    const timeline = timelineFromCalls(NOISE.calls_detail);
+    expect(timeline).toHaveLength(40);
+    expect(timeline.at(-1)).toMatchObject({ succeeded: 39, failed: 1 });
+    expect(timeline.map((point) => Date.parse(point.at))).toEqual([...timeline.map((point) => Date.parse(point.at))].sort((a, b) => a - b));
+  });
+});
+
+describe("Items × arms", () => {
+  it("shows each item's mean score per arm, base first, and opens an item's answers on click", () => {
+    render(() => <ItemArmHeatmap items={CLEAR_WIN.items} arms={ARMS} every />);
+    const table = screen.getByRole("table", { name: "Mean judge score per item and arm" });
+    expect(within(table).getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual(["Item", "base", "labeled", "terse"]);
+    const rows = within(table).getAllByRole("row").slice(1);
+    expect(rows).toHaveLength(12);
+    const i04 = rows[3];
+    expect(within(i04).getAllByRole("cell").map((cell) => cell.textContent)).toEqual(["3.5", "4.0", "3.0"]);
+
+    const button = within(i04).getByRole("button", { name: "i04" });
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    click(i04.querySelector("td")!);
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    const answers = screen.getByRole("region", { name: "Answers for i04" });
+    expect(answers).toHaveTextContent("i04 · slack · judges differ by up to 3");
+    expect(answers).toHaveTextContent("base judges 2, 5 · mean 3.5");
+    expect(answers).toHaveTextContent("labeled judges 4, 4 · mean 4.0");
+
+    click(button);
+    expect(screen.queryByRole("region", { name: "Answers for i04" })).not.toBeInTheDocument();
+  });
+
+  it("says when it has only the most-disagreed items, and marks an arm with no score", () => {
+    const { items, every } = itemScoresOf({ ...results, item_scores: undefined });
+    render(() => <ItemArmHeatmap items={[...items, { item: "i99", source: "slack", scores: { base: [3, 3] } }]} arms={ARMS} every={every} />);
+    expect(screen.getByText(/Only the 3 items the judges disagreed on most/)).toBeInTheDocument();
+    const i99 = screen.getByRole("button", { name: "i99" }).closest("tr")!;
+    expect(within(i99).getAllByRole("cell").map((cell) => cell.textContent)).toEqual(["3.0", "—", "—"]);
+  });
+});
+
+describe("Scores per arm", () => {
+  it("draws a dot per item in each arm's row, with each arm's range in its color and words", () => {
+    render(() => <ScoreDistributions items={CLEAR_WIN.items} comparison={comparison} every />);
+    const chart = screen.getByRole("group", { name: "Each item's score per arm against base" });
+    const rows = [...chart.querySelectorAll("[data-arm]")];
+    expect(rows.map((row) => row.getAttribute("data-arm"))).toEqual(["base", "labeled", "terse"]);
+    expect(rows.map((row) => row.querySelectorAll("circle").length)).toEqual([12, 12, 12]);
+    expect(rows[1].querySelector(".m-viz-range")).toHaveClass("m-viz-up");
+    expect(rows[2].querySelector(".m-viz-range")).toHaveClass("m-viz-none");
+    expect(within(rows[1] as HTMLElement).getByText("+0.22 beats base")).toHaveClass("m-good");
+    expect(within(rows[2] as HTMLElement).getByText("−0.05 within noise")).toHaveClass("m-quiet");
+    expect(rows[0].querySelector(".m-viz-range")).toBeNull();
+  });
+
+  it("picks an item in every row on a click and lets it go on another", () => {
+    render(() => <ScoreDistributions items={CLEAR_WIN.items} comparison={comparison} every />);
+    const dot = screen.getByRole("button", { name: "i04: labeled 4.0" });
+    click(dot);
+    expect(screen.getAllByRole("button", { name: /^i04: / }).map((found) => found.getAttribute("aria-pressed"))).toEqual(["true", "true", "true"]);
+    expect(screen.getByRole("status")).toHaveTextContent("i04 · slack: base 3.5 · labeled 4.0 · terse 3.0");
+    click(dot);
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(dot).toHaveAttribute("aria-pressed", "false");
+  });
+});
+
+describe("Judge 1 vs judge 2", () => {
+  it("says how often the judges agreed and lists the answers at a circle on click", () => {
+    render(() => <JudgeAgreement items={CLEAR_WIN.items} arms={ARMS} every />);
+    expect(screen.getByText(/The judges gave the same score on 21 of 36 answers, and were within one point on 34\./)).toBeInTheDocument();
+    const apart = screen.getByRole("button", { name: "Judge 1 2, judge 2 5: 1 answer" });
+    click(apart);
+    expect(apart).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("region", { name: "Answers judge 1 scored 2 and judge 2 5" })).toHaveTextContent("i04 base");
+    click(apart);
+    expect(screen.queryByRole("region", { name: "Answers judge 1 scored 2 and judge 2 5" })).not.toBeInTheDocument();
+  });
+});
+
+describe("Run", () => {
+  it("counts calls over time, failed in red, and reads the counts where the chart is clicked", () => {
+    render(() => <CallsOverTime timeline={NOISE.timeline} calls={NOISE.calls_detail} />);
+    expect(screen.getByText("1 failed")).toHaveClass("m-failed");
+    expect(screen.getByText(/^39 succeeded/)).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Calls succeeded and failed over time" }).querySelector("path.m-viz-down")).not.toBeNull();
+    const moments = screen.getAllByRole("button", { name: /^At / });
+    expect(moments).toHaveLength(40);
+    click(moments[9]);
+    expect(screen.getByRole("status")).toHaveTextContent(/in: \d+ succeeded · [01] failed/);
+    expect(screen.getByRole("status")).toHaveTextContent(`${NOISE.timeline[9].succeeded} succeeded`);
+    click(moments[9]);
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("bins how long calls took and says what a clicked bar holds", () => {
+    render(() => <CallDurations calls={CLEAR_WIN.calls_detail} />);
+    const bars = screen.getAllByRole("button", { name: / to .*: \d+ calls?/ });
+    const counts = bars.map((bar) => Number(/: (\d+) calls?/.exec(bar.getAttribute("aria-label")!)![1]));
+    expect(counts.reduce((sum, count) => sum + count, 0)).toBe(72);
+    const fullest = bars[counts.indexOf(Math.max(...counts))];
+    click(fullest);
+    expect(fullest).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("status")).toHaveTextContent(new RegExp(`^${Math.max(...counts)} calls took .*: (draft|judge) \\d+.* · slowest (draft|judge)-`));
+  });
+
+  it("says so when no call has finished", () => {
+    render(() => <CallsOverTime timeline={[]} calls={[]} />);
+    expect(screen.getByText("No call has finished yet.")).toBeInTheDocument();
+  });
+});
+
+describe("Climb so far", () => {
+  it("puts each finished hill climb in order at its best arm, colored with its words, and opens one on click", () => {
+    const onOpen = vi.fn();
+    render(() => <ClimbHistory points={climbPoints(fixtures.experimentCards())} onOpen={onOpen} />);
+    const points = screen.getAllByRole("button", { name: /Open it$/ });
+    expect(points.map((point) => point.getAttribute("aria-label"))).toEqual([
+      "1. Do fewer rules keep drafts in your voice?: fewer −0.38, worse than base. Open it",
+      "2. Does a checklist help drafts reach your point?: checklist +0.11, within noise. Open it",
+      "3. Do past replies help drafts sound like you?: labeled +0.22, beats base. Open it",
+    ]);
+    expect(points.map((point) => point.querySelector("circle")?.getAttribute("class"))).toEqual(["m-viz-mark m-viz-down", "m-viz-mark m-viz-none", "m-viz-mark m-viz-up"]);
+    expect(screen.getByText("beats base")).toHaveClass("m-good");
+    expect(screen.getByText("worse than base")).toHaveClass("m-failed");
+    click(points[1]);
+    expect(onOpen).toHaveBeenCalledWith("exp-00noise1");
+  });
+});

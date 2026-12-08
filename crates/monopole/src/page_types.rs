@@ -306,6 +306,20 @@ pub struct ExperimentArmDiffResponse {
 
 #[derive(TS, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct ExperimentCallDetailResponse {
+    pub arm: Option<String>,
+    pub attempt: f64,
+    pub call_id: String,
+    pub duration_ms: Option<f64>,
+    pub finished_at: Option<String>,
+    pub item: String,
+    #[ts(type = r#""succeeded" | "failed""#)]
+    pub status: String,
+    pub step: String,
+}
+
+#[derive(TS, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ExperimentCallsResponse {
     pub failed: f64,
     pub succeeded: f64,
@@ -347,6 +361,10 @@ pub struct ExperimentDisagreementResponse {
 #[serde(deny_unknown_fields)]
 pub struct ExperimentEventResponse {
     pub at: String,
+    #[ts(type = "{ [key in string]: unknown }")]
+    #[ts(optional)]
+    #[serde(default)]
+    pub details: Option<HashMap<String, Value>>,
     pub message: String,
     pub phase: String,
     pub sequence: f64,
@@ -421,6 +439,9 @@ pub struct ExperimentResultsResponse {
     pub accepted: Vec<String>,
     pub base: String,
     pub calls: ExperimentCallsResponse,
+    #[ts(optional)]
+    #[serde(default)]
+    pub calls_detail: Option<Vec<ExperimentCallDetailResponse>>,
     pub comparison: Option<ExperimentComparisonResponse>,
     pub disagreements: Vec<ExperimentDisagreementResponse>,
     pub error: Option<String>,
@@ -433,6 +454,9 @@ pub struct ExperimentResultsResponse {
     pub split: String,
     #[ts(type = r#""draft" | "pilot" | "running" | "done" | "failed" | "cancelled""#)]
     pub status: String,
+    #[ts(optional)]
+    #[serde(default)]
+    pub timeline: Option<Vec<ExperimentTimelinePointResponse>>,
 }
 
 #[derive(TS, Deserialize)]
@@ -449,6 +473,14 @@ pub struct ExperimentSourceComparisonResponse {
 pub struct ExperimentSuggestionResponse {
     pub kind: String,
     pub message: String,
+}
+
+#[derive(TS, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExperimentTimelinePointResponse {
+    pub at: String,
+    pub failed: f64,
+    pub succeeded: f64,
 }
 
 #[derive(TS, Deserialize)]
@@ -1314,6 +1346,7 @@ pub fn render() -> String {
         EvaluatorRecordResponse::decl(&config),
         ExecutionIdentity::decl(&config),
         ExperimentArmDiffResponse::decl(&config),
+        ExperimentCallDetailResponse::decl(&config),
         ExperimentCallsResponse::decl(&config),
         ExperimentCardResponse::decl(&config),
         ExperimentComparisonResponse::decl(&config),
@@ -1327,6 +1360,7 @@ pub fn render() -> String {
         ExperimentResultsResponse::decl(&config),
         ExperimentSourceComparisonResponse::decl(&config),
         ExperimentSuggestionResponse::decl(&config),
+        ExperimentTimelinePointResponse::decl(&config),
         GenerationAttemptResponse::decl(&config),
         InferenceResponseDiagnosticResponse::decl(&config),
         InferenceStepAuditResponse::decl(&config),
@@ -1471,7 +1505,8 @@ mod tests {
 
     #[test]
     fn experiment_views_match_their_types() {
-        use crate::experiments::{actions, store::ExperimentStore};
+        use crate::experiments::actions;
+        use crate::experiments::store::{CallRow, ExperimentStore};
         use serde_json::json;
         let folder = tempfile::tempdir().unwrap();
         let store = ExperimentStore::open(&folder.path().join("runs.db")).unwrap();
@@ -1491,6 +1526,33 @@ mod tests {
         store
             .append_event("exp-1", "pilot_started", "Pilot", &json!({}))
             .unwrap();
+        store
+            .append_event(
+                "exp-1",
+                "call_succeeded",
+                "draft/i1/b succeeded in 1.2s",
+                &json!({"call_id": "draft/i1/b", "step": "draft", "item": "i1", "arm": "b",
+                        "duration_ms": 1200, "outcome": "succeeded"}),
+            )
+            .unwrap();
+        let row = |call_id: &'static str, arm: Option<&'static str>| CallRow {
+            call_id,
+            step: if arm.is_some() { "draft" } else { "judge" },
+            item_id: "i1",
+            arm_id: arm,
+        };
+        store
+            .record_call(
+                "exp-1",
+                &row("draft/i1/b", Some("b")),
+                true,
+                &json!({}),
+                1200,
+            )
+            .unwrap();
+        store
+            .record_call("exp-1", &row("judge/i1/1", None), false, &json!({}), 300)
+            .unwrap();
         let diff = json!({"arm": "b", "n": 2, "mean": 3.5, "delta": 0.5, "lo": 0.1, "hi": 0.9,
                           "clears": "up", "accepted": true});
         let result = json!({
@@ -1508,9 +1570,23 @@ mod tests {
         let detail = actions::detail(&store, &done).unwrap();
         check::<ExperimentResponse>(&detail, "a finished experiment");
         assert_eq!(detail["progress"]["total_calls"], json!(12));
-        let results = actions::results_view(&done).unwrap();
+        assert_eq!(detail["events"][1]["details"]["duration_ms"], json!(1200));
+        let results = actions::results_view(&store, &done).unwrap();
         assert_eq!(results["accepted"], json!(["b"]));
         check::<ExperimentResultsResponse>(&results, "the results");
+        let calls = results["calls_detail"].as_array().unwrap();
+        assert_eq!(calls.len(), 2);
+        assert!(
+            calls
+                .iter()
+                .all(|call| call["duration_ms"].is_number() && call["finished_at"].is_string()),
+            "{calls:?}"
+        );
+        let last = results["timeline"].as_array().unwrap().last().unwrap();
+        assert_eq!(
+            (&last["succeeded"], &last["failed"]),
+            (&json!(1), &json!(1))
+        );
         let list =
             json!({"format": 1, "experiments": [actions::card(&done), actions::card(&draft)]});
         check::<ExperimentListResponse>(&list, "the list");

@@ -4,7 +4,6 @@ import type {
   ExperimentCard,
   ExperimentComparison,
   ExperimentPlan,
-  ExperimentResults,
   JudgingAttemptSummary,
   JudgingPlan,
   JudgingProgress,
@@ -13,6 +12,8 @@ import type {
   ReviewAttempt,
 } from "./shared/types";
 import type { ChatCard, ChatDetail, ChatItem } from "./hillclimb/chatTypes";
+import { CLEAR_WIN, disagreementsOf, NOISE, WORSE, type ClimbData } from "./hillclimb/vizFixtures";
+import type { VizResults } from "./hillclimb/vizTypes";
 import type { Analysis, Card, Catalog, ModelDescriptor, ProviderCheck, RunDetail, SessionEstimates, SessionList } from "./protocol";
 
 // Invented runs in the shapes `bin/monopole runs` and `run` print, for development and tests.
@@ -673,29 +674,41 @@ export function settings(): Record<string, unknown> {
 const EXPERIMENTS = "/Users/me/.local/state/monopole/experiments";
 
 const VERDICT = "labeled vs base: +0.22 (95% range +0.05 to +0.40), beats base\nterse vs base: −0.05 (95% range −0.20 to +0.10), within noise";
+const NOISE_VERDICT = "checklist vs base: +0.11 (95% range −0.08 to +0.30), within noise";
+const WORSE_VERDICT = "fewer vs base: −0.38 (95% range −0.56 to −0.19), worse than base";
 
-/** A running hill climb, a draft, a finished one, and one whose pilot failed, newest first. */
+/** A running hill climb, a draft, a finished one that beats the base, one whose pilot failed, and
+ * two older finished ones, within noise and worse than the base, newest first. */
 export function experimentCards(): ExperimentCard[] {
   return [
     { experiment_id: "exp-0000run1", status: "running", created_at: "2026-12-04T18:00:00+00:00", question: "Does stating the point first help drafts?", split: "dev", verdict: null },
     { experiment_id: "exp-000draft", status: "draft", created_at: "2026-12-04T17:00:00+00:00", question: "Do labeled examples help drafts reach your point?", split: "tune", verdict: null },
     { experiment_id: "exp-0000done", status: "done", created_at: "2026-12-04T16:00:00+00:00", question: "Do past replies help drafts sound like you?", split: "tune", verdict: VERDICT },
     { experiment_id: "exp-0000fail", status: "failed", created_at: "2026-12-04T15:00:00+00:00", question: "Does a shorter skill keep the gain?", split: "tune", verdict: null },
+    { experiment_id: "exp-00noise1", status: "done", created_at: "2026-12-04T14:00:00+00:00", question: "Does a checklist help drafts reach your point?", split: "tune", verdict: NOISE_VERDICT },
+    { experiment_id: "exp-00worse1", status: "done", created_at: "2026-12-04T13:00:00+00:00", question: "Do fewer rules keep drafts in your voice?", split: "tune", verdict: WORSE_VERDICT },
   ];
 }
 
-/** A valid plan: a base and two arms, a draft step, and two judges on reasoning and wording. */
+/** Each hill climb's arms after the base, with the skill folder each was tested with. */
+const ARMS: Record<string, [string, string][]> = {
+  "exp-00noise1": [["checklist", "checklist"]],
+  "exp-00worse1": [["fewer", "fewer-rules"]],
+};
+
+/** A valid plan: a base and two arms (one for the older finished ones), a draft step, and two
+ * judges on reasoning and wording. */
 export function experimentPlan(card: ExperimentCard): Record<string, unknown> {
   const folder = `${EXPERIMENTS}/${card.experiment_id}`;
+  const arms = ARMS[card.experiment_id] ?? [
+    ["labeled", "matt-voice"],
+    ["terse", "terse"],
+  ];
   return {
     question: card.question,
     dataset: `${folder}/data`,
     split: card.split,
-    arms: [
-      { id: "base", skill_dir: `${folder}/skills/base` },
-      { id: "labeled", skill_dir: `${folder}/skills/matt-voice` },
-      { id: "terse", skill_dir: `${folder}/skills/terse` },
-    ],
+    arms: [{ id: "base", skill_dir: `${folder}/skills/base` }, ...arms.map(([id, dir]) => ({ id, skill_dir: `${folder}/skills/${dir}` }))],
     steps: [
       { name: "draft", type: "draft", provider: "devin", model: "claude-opus-5-5-low" },
       { name: "judge", type: "judge", provider: "devin", model: "claude-opus-5-5-medium", judges: 2, metrics: ["reasoning", "wording"] },
@@ -705,10 +718,10 @@ export function experimentPlan(card: ExperimentCard): Record<string, unknown> {
   };
 }
 
-const armDiff = (arm: string, delta: number, lo: number, hi: number, accepted: boolean, n = 12): ArmDiff => ({
+const armDiff = (arm: string, delta: number, lo: number, hi: number, accepted: boolean, n = 12, baseMean = 3): ArmDiff => ({
   arm,
   n,
-  mean: 3 + delta,
+  mean: baseMean + delta,
   delta,
   lo,
   hi,
@@ -716,30 +729,52 @@ const armDiff = (arm: string, delta: number, lo: number, hi: number, accepted: b
   accepted,
 });
 
-/** labeled beats the base on reasoning and is accepted; terse is within noise. */
-function comparison(): ExperimentComparison {
-  return {
-    metric: "reasoning",
-    base: "base",
-    arms: [armDiff("labeled", 0.22, 0.05, 0.4, true), armDiff("terse", -0.05, -0.2, 0.1, false)],
-    by_source: [
+/** exp-0000done: labeled beats the base on reasoning and is accepted; terse is within noise.
+ * exp-00noise1: checklist is within noise. exp-00worse1: fewer is worse than the base. */
+function comparison(card: ExperimentCard): ExperimentComparison {
+  const compared = (arms: ArmDiff[], by_source: ExperimentComparison["by_source"], verdict: string) => ({ metric: "reasoning", base: "base", arms, by_source, verdict });
+  if (card.experiment_id === "exp-00noise1")
+    return compared(
+      [armDiff("checklist", 0.11, -0.08, 0.3, false, 9, 3.17)],
+      [
+        { source: "github", arms: [armDiff("checklist", 0, -0.3, 0.3, false, 5, 3.2)] },
+        { source: "slack", arms: [armDiff("checklist", 0.25, -0.05, 0.55, false, 4, 3.13)] },
+      ],
+      NOISE_VERDICT,
+    );
+  if (card.experiment_id === "exp-00worse1") return compared([armDiff("fewer", -0.38, -0.56, -0.19, false, 8, 3.13)], [], WORSE_VERDICT);
+  return compared(
+    [armDiff("labeled", 0.22, 0.05, 0.4, true), armDiff("terse", -0.05, -0.2, 0.1, false)],
+    [
       { source: "github", arms: [armDiff("labeled", 0.3, 0.02, 0.55, true, 6), armDiff("terse", -0.1, -0.35, 0.15, false, 6)] },
       { source: "slack", arms: [armDiff("labeled", 0.14, -0.1, 0.38, false, 6), armDiff("terse", 0, -0.2, 0.2, false, 6)] },
     ],
-    verdict: VERDICT,
-  };
+    VERDICT,
+  );
+}
+
+/** A finished hill climb's per-item scores and call times. */
+const climbOf = (card: ExperimentCard): ClimbData => (card.experiment_id === "exp-00noise1" ? NOISE : card.experiment_id === "exp-00worse1" ? WORSE : CLEAR_WIN);
+
+/** How many of a finished hill climb's calls succeeded and failed. */
+function callCounts(card: ExperimentCard) {
+  const calls = climbOf(card).calls_detail;
+  const failed = calls.filter((call) => call.status === "failed").length;
+  return { succeeded: calls.length - failed, failed, total: calls.length };
 }
 
 const event = (sequence: number, at: string, phase: string, message: string) => ({ sequence, at: `2026-12-04T${at}+00:00`, phase, message });
 
 /** What experiment-status prints for the card: the running one has 10 of 24 calls succeeded and 1
- * failed, the finished one its comparison, and the failed one the pilot's failure. */
+ * failed, the finished ones their comparison and their calls' counts, and the failed one the
+ * pilot's failure. */
 export function experiment(card: ExperimentCard, plan = experimentPlan(card), plan_revision = 1): Experiment {
+  const counts = callCounts(card);
   const progress =
     card.status === "running"
       ? { phase: "running", total_calls: 24, pilot_items: 2, succeeded: 10, failed: 1 }
       : card.status === "done"
-        ? { phase: "running", total_calls: 24, pilot_items: 2, succeeded: 24, failed: 0 }
+        ? { phase: "running", total_calls: counts.total, pilot_items: 2, succeeded: counts.succeeded, failed: counts.failed }
         : card.status === "failed"
           ? { phase: "pilot", total_calls: 24, pilot_items: 2, succeeded: 3, failed: 1 }
           : null;
@@ -753,7 +788,7 @@ export function experiment(card: ExperimentCard, plan = experimentPlan(card), pl
           event(4, "18:02:40", "call_failed", "draft terse i05 failed: the answer didn't match its schema after 3 tries"),
         ]
       : card.status === "done"
-        ? [...pilot, event(2, "18:01:10", "pilot_passed", "Pilot passed"), event(3, "18:01:11", "running", "Full run: 6 more items"), event(4, "18:06:00", "done", "Done: 24 calls succeeded")]
+        ? [...pilot, event(2, "18:01:10", "pilot_passed", "Pilot passed"), event(3, "18:01:11", "running", "Full run: 6 more items"), event(4, "18:06:00", "done", `Done: ${counts.succeeded} calls succeeded`)]
         : card.status === "failed"
           ? [...pilot, event(2, "18:00:50", "pilot_failed", "The pilot failed, so the full run didn't start: judge i01: provider error (spend cap)")]
           : [];
@@ -769,7 +804,7 @@ export function experiment(card: ExperimentCard, plan = experimentPlan(card), pl
     error: card.status === "failed" ? "The pilot failed, so the full run didn't start: judge i01: provider error (spend cap)" : null,
     events,
     event_count: events.length,
-    comparison: card.status === "done" ? comparison() : null,
+    comparison: card.status === "done" ? comparison(card) : null,
     ran_without: [],
     suggestions: [],
   };
@@ -780,8 +815,11 @@ export function experimentPlanView(card: ExperimentCard, plan = experimentPlan(c
   return { format: 1, experiment_id: card.experiment_id, status: card.status, folder: `${EXPERIMENTS}/${card.experiment_id}`, plan_revision, plan, valid: true, problems: [] };
 }
 
-/** What experiment-results prints for the finished card. */
-export function experimentResults(card: ExperimentCard): ExperimentResults {
+/** What experiment-results prints for the finished card, with the newer fields the charts read:
+ * every call's time and outcome, the running counts, and every item's scores. */
+export function experimentResults(card: ExperimentCard): VizResults {
+  const shown = comparison(card);
+  const climb = climbOf(card);
   return {
     format: 1,
     experiment_id: card.experiment_id,
@@ -790,15 +828,22 @@ export function experimentResults(card: ExperimentCard): ExperimentResults {
     split: card.split,
     base: "base",
     primary_metric: "reasoning",
-    comparison: comparison(),
-    accepted: ["labeled"],
-    disagreements: [
-      { item: "i04", source: "slack", spread: 3, scores: { base: [2, 5], labeled: [4, 4], terse: [3, 3] } },
-      { item: "i07", source: "github", spread: 2, scores: { base: [3, 3], labeled: [3, 5], terse: [2, 3] } },
-    ],
-    calls: { succeeded: 24, failed: 0, total: 24 },
+    comparison: shown,
+    accepted: shown.arms.filter((arm) => arm.accepted).map((arm) => arm.arm),
+    // exp-0000done keeps the two items its tests name; the others pick theirs as the server does.
+    disagreements:
+      climb === CLEAR_WIN
+        ? [
+            { item: "i04", source: "slack", spread: 3, scores: { base: [2, 5], labeled: [4, 4], terse: [3, 3] } },
+            { item: "i07", source: "github", spread: 2, scores: { base: [3, 3], labeled: [3, 5], terse: [2, 3] } },
+          ]
+        : disagreementsOf(climb.items),
+    calls: callCounts(card),
     ran_without: [],
     error: null,
+    calls_detail: climb.calls_detail,
+    timeline: climb.timeline,
+    item_scores: climb.items,
   };
 }
 
