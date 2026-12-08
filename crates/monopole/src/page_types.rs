@@ -135,6 +135,84 @@ pub struct ChallengeResult {
 
 #[derive(TS, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct ChatCardResponse {
+    pub chat_id: String,
+    pub created_at: String,
+    pub harness: String,
+    #[ts(type = r#""idle" | "waiting" | "running" | "needs_you" | "cancelling""#)]
+    pub status: String,
+    pub title: String,
+    pub experiments: Vec<String>,
+}
+
+// One chat item: `seq`, `at`, and `kind`, and the fields its kind has (the `chat` module lists
+// them).
+#[derive(TS, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChatItemResponse {
+    #[ts(optional)]
+    #[serde(default)]
+    pub answer: Option<String>,
+    pub at: String,
+    #[ts(type = r#""user" | "agent" | "tool" | "permission" | "error""#)]
+    pub kind: String,
+    #[ts(optional)]
+    #[serde(default)]
+    pub options: Option<Vec<ChatPermissionOptionResponse>>,
+    #[ts(optional)]
+    #[serde(default)]
+    pub request_id: Option<String>,
+    pub seq: f64,
+    #[ts(optional)]
+    #[serde(default)]
+    pub status: Option<String>,
+    #[ts(optional)]
+    #[serde(default)]
+    pub text: Option<String>,
+    #[ts(optional)]
+    #[serde(default)]
+    pub title: Option<String>,
+    #[ts(optional)]
+    #[serde(default)]
+    pub tool_call_id: Option<String>,
+    #[ts(optional)]
+    #[serde(default)]
+    pub tool_kind: Option<String>,
+}
+
+#[derive(TS, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChatListResponse {
+    pub chats: Vec<ChatCardResponse>,
+    #[ts(type = "1")]
+    pub format: f64,
+}
+
+#[derive(TS, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChatPermissionOptionResponse {
+    pub kind: String,
+    pub name: String,
+    pub option_id: String,
+}
+
+#[derive(TS, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChatResponse {
+    pub chat_id: String,
+    pub created_at: String,
+    pub error: Option<String>,
+    pub experiments: Vec<String>,
+    #[ts(type = "1")]
+    pub format: f64,
+    pub harness: String,
+    pub items: Vec<ChatItemResponse>,
+    #[ts(type = r#""idle" | "waiting" | "running" | "needs_you" | "cancelling""#)]
+    pub status: String,
+}
+
+#[derive(TS, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DataSelectionResponse {
     pub session_ids: Vec<String>,
     pub since: Option<String>,
@@ -1224,6 +1302,11 @@ pub fn render() -> String {
         BundleSnapshotResponse::decl(&config),
         ChallengeCesRecord::decl(&config),
         ChallengeResult::decl(&config),
+        ChatCardResponse::decl(&config),
+        ChatItemResponse::decl(&config),
+        ChatListResponse::decl(&config),
+        ChatPermissionOptionResponse::decl(&config),
+        ChatResponse::decl(&config),
         DataSelectionResponse::decl(&config),
         EffectiveModelSelection::decl(&config),
         EffectiveRunConfig::decl(&config),
@@ -1431,6 +1514,45 @@ mod tests {
         let list =
             json!({"format": 1, "experiments": [actions::card(&done), actions::card(&draft)]});
         check::<ExperimentListResponse>(&list, "the list");
+    }
+
+    #[test]
+    fn chat_views_match_their_types() {
+        use crate::chat::{ChatStore, actions};
+        use serde_json::json;
+        let folder = tempfile::tempdir().unwrap();
+        let store = ChatStore::open(&folder.path().join("runs.db")).unwrap();
+        store.create("chat-1", &json!("devin")).unwrap();
+        store.send("chat-1", "Make my reviews shorter").unwrap();
+        for (kind, item) in [
+            ("agent", json!({"text": "Reading your reviews."})),
+            (
+                "tool",
+                json!({"tool_call_id": "c1", "title": "Run gh", "tool_kind": "execute",
+                            "status": "completed"}),
+            ),
+            (
+                "permission",
+                json!({"request_id": "7", "title": "Run gh", "status": "answered",
+                                  "answer": "allow",
+                                  "options": [{"option_id": "allow", "name": "Allow",
+                                               "kind": "allow_once"}]}),
+            ),
+            (
+                "error",
+                json!({"text": "The harness exited during the turn"}),
+            ),
+        ] {
+            store.add_item("chat-1", kind, &item).unwrap();
+        }
+        store.link_experiment("chat-1", "exp-1").unwrap();
+        let found = store.get("chat-1").unwrap().unwrap();
+        let view = actions::view(&store, &found).unwrap();
+        assert_eq!(view["items"].as_array().map(Vec::len), Some(5));
+        check::<ChatResponse>(&view, "a chat");
+        let list = json!({"format": 1, "chats": [actions::card(&store, &found).unwrap()]});
+        assert_eq!(list["chats"][0]["title"], "Make my reviews shorter");
+        check::<ChatListResponse>(&list, "the chat list");
     }
 
     #[test]

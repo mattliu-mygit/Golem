@@ -7,6 +7,7 @@ mod cards;
 mod catalog;
 mod ces;
 mod challenges;
+mod chat;
 mod cli;
 mod confirm;
 mod experiments;
@@ -216,8 +217,40 @@ enum Action {
         #[command(flatten)]
         confirm: confirm::Flags,
     },
-    /// Execute run stages until stopped (Prompting Time's start command, through
-    /// bin/monopole-run)
+    /// Every chat with the hill-climb agent, newest first
+    Chats,
+    /// Create a chat with the hill-climb agent, in the harness the chat_harness setting names
+    ChatNew,
+    /// A chat's messages, tool calls, and permission requests, and the experiments its agent
+    /// created
+    ChatRead {
+        #[arg(long = "item", value_name = "CHAT_ID")]
+        item: String,
+    },
+    /// Send the agent a message; the daemon runs its turn
+    ChatSend {
+        #[arg(long = "item", value_name = "CHAT_ID")]
+        item: String,
+        /// The message
+        #[arg(allow_hyphen_values = true)]
+        text: String,
+    },
+    /// Answer the agent's waiting permission request with one of its options
+    ChatApprove {
+        #[arg(long = "item", value_name = "CHAT_ID")]
+        item: String,
+        #[arg(long, value_name = "REQUEST_ID")]
+        request: String,
+        #[arg(long, value_name = "OPTION_ID")]
+        option: String,
+    },
+    /// Stop the agent's turn, or drop a message the daemon hasn't sent
+    ChatCancel {
+        #[arg(long = "item", value_name = "CHAT_ID")]
+        item: String,
+    },
+    /// Execute run stages, experiments, and chats until stopped (Prompting Time's start
+    /// command, through bin/monopole-run)
     Daemon,
     /// The models and rubrics a new run can choose
     Catalog,
@@ -737,6 +770,16 @@ fn run(action: Action) -> Result<()> {
                 print_json(&found);
             }
         }
+        Action::Chats => print_json(&chat::actions::list(&run_db)?),
+        Action::ChatNew => print_json(&chat::actions::new_chat(&run_db, &settings)?),
+        Action::ChatRead { item } => print_json(&chat::actions::read(&run_db, &item)?),
+        Action::ChatSend { item, text } => print_json(&chat::actions::send(&run_db, &item, &text)?),
+        Action::ChatApprove {
+            item,
+            request,
+            option,
+        } => print_json(&chat::actions::approve(&run_db, &item, &request, &option)?),
+        Action::ChatCancel { item } => print_json(&chat::actions::cancel(&run_db, &item)?),
         Action::Daemon => {
             let code = runs::daemon::run(&run_db)?;
             if code != 0 {

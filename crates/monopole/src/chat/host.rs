@@ -1,0 +1,521 @@
+//! The daemon's side of a chat: a thread per claimed chat, which runs the chat's harness and
+//! relays between its agent and the run database.
+//!
+//! ```text
+//! start: the harness in <state>/chats/<id>/ with MONOPOLE_CHAT_ID set; initialize; session/load
+//!        of the chat's ACP session when the agent can load one, else session/new
+//! turn:  waiting → running; session/prompt (a new session's first prompt carries the hill-climb
+//!        skill before the user's text); updates become items; a permission request becomes a
+//!        waiting permission item and the chat needs_you, until chat-approve saves the answer and
+//!        the thread passes it on; cancelling sends session/cancel; the prompt's answer: idle
+//! ```
+//!
+//! The harness stays up between turns and stops after IDLE_LIMIT without one, or with the
+//! daemon; the next turn starts it again and loads the session. A harness that exits, an agent
+//! that stops answering, or a daemon that stops ends the turn with an error item.
+//!
+//! The agent works with its own tools, login, and the daemon's environment (without Devin
+//! Desktop's ACP_BACKEND and WINDSURF_EXT_HOST_PID, as Whooper runs Devin): it is the user's
+//! agent, which builds datasets with `gh` and slackdump, and it asks in the chat before what its
+//! mode needs permission for.
+
+use std::collections::HashMap;
+use std::io::{BufReader, Read};
+use std::os::unix::process::CommandExt;
+use std::process::{Child, ChildStderr, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use super::acp::{self, Client, Incoming, Recv, Update};
+use super::harness::Harness;
+use super::{Chat, ChatStore, folder};
+use crate::runs::store::StoreError;
+
+/// What a new session's first prompt carries before the user's text.
+const SKILL: &str = include_str!("../../../../skills/hill-climb/SKILL.md");
+const POLL: Duration = Duration::from_millis(250);
+/// How long a harness stays up without a turn; the next turn starts it again and loads the
+/// session.
+const IDLE_LIMIT: Duration = Duration::from_secs(30 * 60);
+/// How long initialize, session/new, and session/load may take: npx may download the adapter
+/// first.
+const SETUP_TIMEOUT: Duration = Duration::from_secs(180);
+/// How long the agent may take to end its turn after session/cancel.
+const CANCEL_GRACE: Duration = Duration::from_secs(30);
+/// How much of the harness's stderr an error item quotes, at most.
+const STDERR_KEPT: usize = 2000;
+
+/// Why a turn ended so that the harness must stop: the error item's text.
+struct Halt(String);
+
+impl From<String> for Halt {
+    fn from(text: String) -> Self {
+        Halt(text)
+    }
+}
+
+impl From<StoreError> for Halt {
+    fn from(error: StoreError) -> Self {
+        Halt(error.to_string())
+    }
+}
+
+/// A running harness and its ACP session; dropping it stops the harness.
+struct Agent {
+    child: Child,
+    client: Client,
+    stderr: Arc<Mutex<String>>,
+    session_id: String,
+    /// Created by session/new and not prompted yet, so its first prompt carries the skill.
+    fresh: bool,
+}
+
+impl Agent {
+    /// `what`, with the end of what the harness wrote to stderr.
+    fn failure(&self, what: &str) -> String {
+        let kept = self.stderr.lock().unwrap_or_else(|e| e.into_inner());
+        match kept.trim() {
+            "" => what.to_string(),
+            tail => format!("{what}: {tail}"),
+        }
+    }
+}
+
+impl Drop for Agent {
+    /// Stops the harness and what it started: TERM to its process group, KILL after 2 s.
+    fn drop(&mut self) {
+        let group = self.child.id() as i32;
+        // SAFETY: signals the process group this harness leads; it is unreaped until the wait
+        // below, so the ID can't name another group.
+        unsafe { libc::killpg(group, libc::SIGTERM) };
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while matches!(self.child.try_wait(), Ok(None)) {
+            if Instant::now() > deadline {
+                // SAFETY: as above.
+                unsafe { libc::killpg(group, libc::SIGKILL) };
+                let _ = self.child.wait();
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+/// Keeps the last STDERR_KEPT bytes the harness writes to stderr.
+fn keep_stderr(pipe: Option<ChildStderr>) -> Arc<Mutex<String>> {
+    let kept = Arc::new(Mutex::new(String::new()));
+    if let Some(mut pipe) = pipe {
+        let kept = kept.clone();
+        std::thread::spawn(move || {
+            let mut buffer = [0u8; 4096];
+            while let Ok(read) = pipe.read(&mut buffer) {
+                if read == 0 {
+                    break;
+                }
+                let mut text = kept.lock().unwrap_or_else(|e| e.into_inner());
+                text.push_str(&String::from_utf8_lossy(&buffer[..read]));
+                if text.len() > STDERR_KEPT {
+                    let from = (text.len() - STDERR_KEPT..text.len())
+                        .find(|index| text.is_char_boundary(*index))
+                        .unwrap_or(text.len());
+                    text.drain(..from);
+                }
+            }
+        });
+    }
+    kept
+}
+
+/// Records a notice in the chat; a failure to record it never stops the chat.
+fn note(store: &ChatStore, id: &str, text: &str) {
+    if let Err(error) = store.add_item(id, "error", &json!({"text": text})) {
+        eprintln!("monopole daemon: chat {id}: {error}");
+    }
+}
+
+/// Starts the chat's harness and opens its session: the chat's own when the agent loads it,
+/// else a new one, which the chat keeps.
+fn start(store: &ChatStore, chat: &Chat) -> Result<Agent, String> {
+    let id = &chat.chat_id;
+    let harness = Harness::from_setting(&chat.harness)?;
+    let cwd = folder(id);
+    std::fs::create_dir_all(&cwd)
+        .map_err(|error| format!("Couldn't create {}: {error}", cwd.display()))?;
+    let mut child = Command::new(&harness.command[0])
+        .args(&harness.command[1..])
+        .env_remove("ACP_BACKEND")
+        .env_remove("WINDSURF_EXT_HOST_PID")
+        .envs(&harness.env)
+        .env("MONOPOLE_CHAT_ID", id)
+        .current_dir(&cwd)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .spawn()
+        .map_err(|error| {
+            format!(
+                "Couldn't start the {} harness ({}): {error}",
+                harness.name,
+                harness.command.join(" ")
+            )
+        })?;
+    let stderr = keep_stderr(child.stderr.take());
+    let stdin = child.stdin.take().expect("stdin is piped");
+    let stdout = child.stdout.take().expect("stdout is piped");
+    let mut agent = Agent {
+        child,
+        client: Client::new(stdin, BufReader::new(stdout)),
+        stderr,
+        session_id: String::new(),
+        fresh: false,
+    };
+    let cwd = cwd.display().to_string();
+    let hello = json!({"protocolVersion": acp::PROTOCOL_VERSION, "clientCapabilities": {}});
+    let initialized = agent
+        .client
+        .call("initialize", hello, SETUP_TIMEOUT)
+        .map_err(|error| agent.failure(&error))?;
+    let loads = initialized["agentCapabilities"]["loadSession"] == json!(true);
+    if let Some(session) = &chat.acp_session_id {
+        if loads {
+            let request = json!({"sessionId": session, "cwd": cwd, "mcpServers": []});
+            match agent.client.call("session/load", request, SETUP_TIMEOUT) {
+                Ok(_) => {
+                    agent.session_id = session.clone();
+                    return Ok(agent);
+                }
+                Err(error) => note(
+                    store,
+                    id,
+                    &format!(
+                        "The agent couldn't load this chat's session ({error}), so this message \
+                         starts a new session without the earlier messages."
+                    ),
+                ),
+            }
+        } else {
+            note(
+                store,
+                id,
+                "The harness can't load an earlier session, so this message starts a new \
+                 session without the earlier messages.",
+            );
+        }
+    }
+    let created = agent
+        .client
+        .call(
+            "session/new",
+            json!({"cwd": cwd, "mcpServers": []}),
+            SETUP_TIMEOUT,
+        )
+        .map_err(|error| agent.failure(&error))?;
+    let Some(session) = created["sessionId"].as_str() else {
+        return Err(agent.failure("session/new answered without a sessionId"));
+    };
+    store
+        .set_session(id, session)
+        .map_err(|error| error.to_string())?;
+    agent.session_id = session.to_string();
+    agent.fresh = true;
+    Ok(agent)
+}
+
+/// The prompt's content blocks: a new session's first prompt opens with the skill.
+fn prompt(agent: &mut Agent, text: &str) -> Vec<Value> {
+    let mut blocks = Vec::new();
+    if std::mem::take(&mut agent.fresh) {
+        let monopole = std::env::current_exe()
+            .map_or_else(|_| "bin/monopole".into(), |path| path.display().to_string());
+        let preamble = format!(
+            "You are the agent in the chat on Monopole's Hill climbs page, and the user writes to \
+             you there. Follow the skill below. Run `monopole` as {monopole}; the experiments you \
+             create from this chat show beside it.\n\n{SKILL}"
+        );
+        blocks.push(json!({"type": "text", "text": preamble}));
+    }
+    blocks.push(json!({"type": "text", "text": text}));
+    blocks
+}
+
+/// The error a turn's stop reason means; none for a turn that ended or was cancelled.
+fn stop_problem(result: &Value) -> Option<String> {
+    match result["stopReason"].as_str() {
+        None | Some("end_turn" | "cancelled") => None,
+        Some(reason) => Some(format!("The agent stopped its turn: {reason}.")),
+    }
+}
+
+/// Writes one turn's updates as items: consecutive agent text into one item, and each tool call
+/// into one item that its updates rewrite.
+struct Relay<'a> {
+    store: &'a ChatStore,
+    id: &'a str,
+    /// The agent item text goes to, and its text so far.
+    text: Option<(i64, String)>,
+    /// Each tool call's item and fields, by tool call ID.
+    tools: HashMap<String, (i64, Value)>,
+}
+
+impl Relay<'_> {
+    fn update(&mut self, params: &Value) -> Result<(), StoreError> {
+        match acp::update(params) {
+            Update::AgentText(chunk) => {
+                if let Some((seq, text)) = &mut self.text {
+                    text.push_str(&chunk);
+                    self.store.set_item(self.id, *seq, &json!({"text": text}))?;
+                } else {
+                    let seq = self
+                        .store
+                        .add_item(self.id, "agent", &json!({"text": chunk}))?;
+                    self.text = Some((seq, chunk));
+                }
+            }
+            Update::ToolCall(call) | Update::ToolProgress(call) => {
+                self.text = None;
+                if let Some((seq, item)) = self.tools.get_mut(&call.id) {
+                    let changed = [
+                        ("title", call.title),
+                        ("tool_kind", call.kind),
+                        ("status", call.status),
+                    ];
+                    for (field, value) in changed {
+                        if let Some(value) = value {
+                            item[field] = json!(value);
+                        }
+                    }
+                    self.store.set_item(self.id, *seq, item)?;
+                } else {
+                    let item = json!({
+                        "tool_call_id": call.id,
+                        "title": call.title.unwrap_or_else(|| "Tool call".into()),
+                        "tool_kind": call.kind.unwrap_or_else(|| "other".into()),
+                        "status": call.status.unwrap_or_else(|| "pending".into()),
+                    });
+                    let seq = self.store.add_item(self.id, "tool", &item)?;
+                    self.tools.insert(call.id, (seq, item));
+                }
+            }
+            Update::Other => {}
+        }
+        Ok(())
+    }
+}
+
+/// Runs the chat's waiting turn to its end; a Halt when the harness must stop.
+fn turn(store: &ChatStore, id: &str, agent: &mut Agent, stop: &AtomicBool) -> Result<(), Halt> {
+    let Some(text) = store.last_user_text(id)? else {
+        store.end_turn(id, None)?;
+        return Ok(());
+    };
+    if !store.move_status(id, "waiting", "running")? {
+        // Cancelled before the turn started.
+        return Ok(());
+    }
+    let blocks = prompt(agent, &text);
+    let request = json!({"sessionId": agent.session_id, "prompt": blocks});
+    let prompt_id = agent
+        .client
+        .request("session/prompt", request)
+        .map_err(|error| agent.failure(&format!("Couldn't send the message: {error}")))?;
+    let mut relay = Relay {
+        store,
+        id,
+        text: None,
+        tools: HashMap::new(),
+    };
+    // The permission requests waiting for an answer: each item's seq and the request's ID.
+    let mut pending: Vec<(i64, Value)> = Vec::new();
+    let mut cancelled: Option<Instant> = None;
+    let mut polled = Instant::now();
+    loop {
+        match agent.client.recv(POLL) {
+            Recv::Message(Incoming::Notification { method, params })
+                if method == "session/update" =>
+            {
+                relay.update(&params)?;
+            }
+            Recv::Message(Incoming::Request {
+                id: request,
+                method,
+                params,
+            }) if method == "session/request_permission" => {
+                if cancelled.is_some() {
+                    let _ = agent.client.respond(&request, acp::cancelled());
+                } else {
+                    relay.text = None;
+                    let asked = acp::permission(&params);
+                    let options: Vec<Value> = asked
+                        .options
+                        .iter()
+                        .map(|option| {
+                            json!({"option_id": option.option_id, "name": option.name,
+                                   "kind": option.kind})
+                        })
+                        .collect();
+                    let item = json!({"request_id": acp::request_key(&request),
+                                      "title": asked.title, "options": options,
+                                      "status": "waiting"});
+                    pending.push((store.add_item(id, "permission", &item)?, request));
+                    store.move_status(id, "running", "needs_you")?;
+                }
+            }
+            Recv::Message(Incoming::Request {
+                id: request,
+                method,
+                ..
+            }) => {
+                let _ = agent.client.refuse(&request, &method);
+            }
+            Recv::Message(Incoming::Response {
+                id: answered,
+                outcome,
+            }) if answered.as_i64() == Some(prompt_id) => {
+                let error = match outcome {
+                    Ok(result) => stop_problem(&result),
+                    Err(error) => Some(format!("The agent's turn failed: {error}")),
+                };
+                store.end_turn(id, error.as_deref())?;
+                return Ok(());
+            }
+            Recv::Message(_) | Recv::Idle => {}
+            Recv::Closed => return Err(Halt(agent.failure("The harness exited during the turn"))),
+        }
+        if polled.elapsed() < POLL {
+            continue;
+        }
+        polled = Instant::now();
+        if stop.load(Ordering::SeqCst) {
+            return Err(Halt(
+                "Monopole stopped during this turn, so it stopped.".into(),
+            ));
+        }
+        let mut answered = Vec::new();
+        for (index, (seq, _)) in pending.iter().enumerate() {
+            if let Some(item) = store.item(id, *seq)?
+                && item["status"] == "answered"
+            {
+                answered.push((
+                    index,
+                    item["answer"].as_str().unwrap_or_default().to_string(),
+                ));
+            }
+        }
+        for (index, option) in answered.into_iter().rev() {
+            let (_, request) = pending.remove(index);
+            let _ = agent.client.respond(&request, acp::selected(&option));
+        }
+        let status = store.get(id)?.map(|chat| chat.status).unwrap_or_default();
+        if status == "needs_you" && pending.is_empty() {
+            store.move_status(id, "needs_you", "running")?;
+        }
+        if status == "cancelling" && cancelled.is_none() {
+            let _ = agent
+                .client
+                .notify("session/cancel", json!({"sessionId": agent.session_id}));
+            for (_, request) in pending.drain(..) {
+                let _ = agent.client.respond(&request, acp::cancelled());
+            }
+            store.cancel_permissions(id)?;
+            cancelled = Some(Instant::now());
+        }
+        if cancelled.is_some_and(|at| at.elapsed() > CANCEL_GRACE) {
+            return Err(Halt(format!(
+                "The agent didn't stop within {} s of the cancel, so Monopole stopped its harness.",
+                CANCEL_GRACE.as_secs()
+            )));
+        }
+    }
+}
+
+/// Answers what the agent sent between turns; false when the harness exited.
+fn drain(agent: &mut Agent) -> bool {
+    loop {
+        match agent.client.recv(Duration::ZERO) {
+            Recv::Message(Incoming::Request { id, method, .. }) => {
+                let _ = agent.client.refuse(&id, &method);
+            }
+            Recv::Message(_) => {}
+            Recv::Idle => return true,
+            Recv::Closed => return false,
+        }
+    }
+}
+
+/// Starts the harness if it isn't running, then runs the waiting turn.
+fn run_turn(
+    store: &ChatStore,
+    chat: &Chat,
+    agent: &mut Option<Agent>,
+    stop: &AtomicBool,
+) -> Result<(), Halt> {
+    let running = match agent.take() {
+        Some(running) => running,
+        None => start(store, chat)?,
+    };
+    let running = agent.insert(running);
+    turn(store, &chat.chat_id, running, stop)
+}
+
+/// Hosts chat `id`, which this daemon claimed as `claim`: runs each turn the chat waits for,
+/// until the harness has had no turn for IDLE_LIMIT or `stop`; then stops the harness and
+/// releases the claim.
+pub fn serve(store: &ChatStore, id: &str, claim: &str, stop: &AtomicBool) {
+    let mut agent: Option<Agent> = None;
+    let mut active = Instant::now();
+    while !stop.load(Ordering::SeqCst) {
+        let chat = match store.get(id) {
+            Ok(Some(chat)) if chat.claim.as_deref() == Some(claim) => chat,
+            Ok(_) => break,
+            Err(error) => {
+                eprintln!("monopole daemon: chat {id}: {error}");
+                break;
+            }
+        };
+        if chat.status == "waiting" {
+            if let Err(Halt(error)) = run_turn(store, &chat, &mut agent, stop) {
+                eprintln!("monopole daemon: chat {id}: {error}");
+                agent = None;
+                if let Err(error) = store.end_turn(id, Some(&error)) {
+                    eprintln!("monopole daemon: chat {id}: {error}");
+                }
+            }
+            active = Instant::now();
+        } else if chat.status == "idle" && active.elapsed() > IDLE_LIMIT {
+            break;
+        }
+        if !agent.as_mut().is_none_or(drain) {
+            agent = None;
+        }
+        std::thread::sleep(POLL);
+    }
+    drop(agent);
+    if let Err(error) = store.release(id, claim) {
+        eprintln!("monopole daemon: chat {id}: {error}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_unusual_stop_reason_is_an_error() {
+        assert_eq!(stop_problem(&json!({"stopReason": "end_turn"})), None);
+        assert_eq!(stop_problem(&json!({"stopReason": "cancelled"})), None);
+        assert_eq!(stop_problem(&json!(null)), None);
+        assert_eq!(
+            stop_problem(&json!({"stopReason": "max_tokens"})),
+            Some("The agent stopped its turn: max_tokens.".into())
+        );
+    }
+
+    #[test]
+    fn the_skill_is_embedded() {
+        assert!(SKILL.contains("# Hill-climb a skill with Monopole"));
+    }
+}

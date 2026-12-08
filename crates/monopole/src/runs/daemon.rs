@@ -1,8 +1,10 @@
 //! `monopole daemon`, Prompting Time's start command (through bin/monopole-run): executes run
-//! stages and experiments until stopped. Plugin actions start, continue, and cancel runs by
-//! writing the run database; the daemon notices through SQLite's `data_version` and claims each
-//! active run whose stage waits (`stage_claim` NULL), then each waiting experiment, at most
-//! three at a time in all.
+//! stages and experiments, and hosts chats, until stopped. Plugin actions start, continue, and
+//! cancel runs by writing the run database; the daemon notices through SQLite's `data_version`
+//! and claims each active run whose stage waits (`stage_claim` NULL), then each waiting
+//! experiment, at most three at a time in all. Each chat with a message waiting gets a host
+//! thread of its own (`chat::host`), outside that limit, since a chat waits on its user most of
+//! the time.
 //!
 //! - One daemon per state folder: it holds `<state>/run.lock`, as bin/monopole-run always has
 //!   (mkdir, then its process ID in `run.lock/pid`; a lock whose process is gone or no longer
@@ -11,12 +13,14 @@
 //! - At start, active runs an earlier daemon claimed go through recovery: a persisted success
 //!   is finalized, reflection resumes its review initialization, anything else fails, so no paid
 //!   call repeats. Experiments an earlier daemon claimed go back to the queue: each of their
-//!   calls is recorded as it ends, so only the calls that hadn't succeeded run again.
+//!   calls is recorded as it ends, so only the calls that hadn't succeeded run again. A chat
+//!   turn an earlier daemon ran ends with an error, since its harness stopped with it.
 //! - A run cancelled in the database gets its stage's cancel token within one poll; the judge
 //!   clients stop at their next call boundary, and sandbox and CLI processes are stopped.
 //! - Every commit by anyone touches `<state>/runs-changed`, which Prompting Time watches.
-//! - SIGUSR1 (set-key) re-executes the daemon once no stage runs, so it reads saved keys and
-//!   settings again; SIGTERM, SIGINT, or SIGHUP cancel in-flight stages and exit.
+//! - SIGUSR1 (set-key) re-executes the daemon once no stage or chat turn runs, so it reads saved
+//!   keys and settings again; SIGTERM, SIGINT, or SIGHUP cancel in-flight stages, stop the chat
+//!   harnesses, and exit.
 
 use std::collections::HashMap;
 use std::os::fd::AsRawFd;
@@ -30,6 +34,7 @@ use rusqlite::Connection;
 
 use super::service::{self, Recovered};
 use super::store::Store;
+use crate::chat::{self, ChatStore};
 use crate::experiments::{self, store::ExperimentStore};
 use crate::failure::{Failure, Result, configuration};
 
@@ -155,6 +160,12 @@ struct Flight {
     experiment: bool,
 }
 
+/// A chat's host thread.
+struct Host {
+    stop: Arc<AtomicBool>,
+    handle: JoinHandle<()>,
+}
+
 fn new_instance() -> String {
     let mut bytes = [0u8; 4];
     super::store::getrandom(&mut bytes);
@@ -164,14 +175,17 @@ fn new_instance() -> String {
 struct Daemon {
     store: Arc<Store>,
     experiments: Arc<ExperimentStore>,
+    chats: Arc<ChatStore>,
     instance: String,
     /// In-flight run stages by run ID and experiments by experiment ID.
     flights: HashMap<String, Flight>,
+    /// Chat hosts by chat ID.
+    hosts: HashMap<String, Host>,
 }
 
 impl Daemon {
     /// Claims each waiting active run, then each waiting experiment, oldest first, while fewer
-    /// than MAX_STAGES run.
+    /// than MAX_STAGES run; then each chat with a message waiting for a host.
     fn claim_waiting(&mut self) {
         for run in self.store.list_active().unwrap_or_default() {
             if self.flights.len() >= MAX_STAGES {
@@ -207,6 +221,41 @@ impl Daemon {
                 Err(error) => eprintln!("monopole daemon: claiming {id}: {error}"),
             }
         }
+        for id in self.chats.list_waiting().unwrap_or_default() {
+            if self.hosts.contains_key(&id) {
+                continue;
+            }
+            match self.chats.claim(&id, &self.instance) {
+                Ok(true) => self.start_host(id),
+                Ok(false) => {}
+                Err(error) => eprintln!("monopole daemon: claiming {id}: {error}"),
+            }
+        }
+    }
+
+    fn start_host(&mut self, id: String) {
+        eprintln!("monopole daemon: {id}");
+        let stop = Arc::new(AtomicBool::new(false));
+        let (store, token, claimed, claim) = (
+            self.chats.clone(),
+            stop.clone(),
+            id.clone(),
+            self.instance.clone(),
+        );
+        let handle = std::thread::spawn(move || {
+            chat::host::serve(&store, &claimed, &claim, &token);
+        });
+        self.hosts.insert(id, Host { stop, handle });
+    }
+
+    /// Stops every chat host and waits for them, at most until `deadline`.
+    fn stop_hosts(&self, deadline: Instant) {
+        for host in self.hosts.values() {
+            host.stop.store(true, Ordering::SeqCst);
+        }
+        while self.hosts.values().any(|h| !h.handle.is_finished()) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 
     fn start(&mut self, run_id: String, stage: &'static str) {
@@ -240,7 +289,7 @@ impl Daemon {
     }
 
     /// Sets the cancel token of each in-flight run or experiment cancelled in the database;
-    /// drops finished flights.
+    /// drops finished flights and chat hosts, and counts them.
     fn propagate_cancels(&mut self, watcher: &Connection) -> usize {
         for (id, flight) in &mut self.flights {
             let query = if flight.experiment {
@@ -253,16 +302,26 @@ impl Daemon {
                 flight.cancel.store(true, Ordering::SeqCst);
             }
         }
-        let before = self.flights.len();
+        let before = self.flights.len() + self.hosts.len();
         self.flights
             .retain(|_, flight| !flight.handle.is_finished());
-        before - self.flights.len()
+        self.hosts.retain(|_, host| !host.handle.is_finished());
+        before - self.flights.len() - self.hosts.len()
     }
 }
 
-/// Recovers the active runs earlier daemons claimed; their experiments go back to the queue.
-fn recover(store: &Store, experiment_store: &ExperimentStore) -> Result<()> {
+/// Recovers the active runs earlier daemons claimed; their experiments go back to the queue,
+/// and so do their chats, a turn under way ending with an error.
+fn recover(store: &Store, experiment_store: &ExperimentStore, chats: &ChatStore) -> Result<()> {
     experiments::execute::recover(experiment_store);
+    match chats.recover() {
+        Ok(released) => {
+            for id in released {
+                eprintln!("monopole daemon: released {id}");
+            }
+        }
+        Err(error) => eprintln!("monopole daemon: recovering chats: {error}"),
+    }
     for run in store
         .list_active()
         .map_err(|e| Failure::Other(e.to_string()))?
@@ -317,14 +376,17 @@ fn serve(db: &Path) -> Result<bool> {
     let store = Arc::new(Store::open(db).map_err(|e| configuration(e.to_string()))?);
     let experiment_store =
         Arc::new(ExperimentStore::open(db).map_err(|e| configuration(e.to_string()))?);
-    recover(&store, &experiment_store)?;
+    let chats = Arc::new(ChatStore::open(db).map_err(|e| configuration(e.to_string()))?);
+    recover(&store, &experiment_store, &chats)?;
     let watcher = Connection::open(db)?;
     watcher.busy_timeout(Duration::from_millis(5000))?;
     let mut daemon = Daemon {
         store,
         experiments: experiment_store,
+        chats,
         instance: new_instance(),
         flights: HashMap::new(),
+        hosts: HashMap::new(),
     };
     eprintln!(
         "monopole daemon: serving {} as {}",
@@ -338,6 +400,7 @@ fn serve(db: &Path) -> Result<bool> {
                 flight.cancel.store(true, Ordering::SeqCst);
             }
             let deadline = Instant::now() + Duration::from_secs(5);
+            daemon.stop_hosts(deadline);
             while daemon.flights.values().any(|f| !f.handle.is_finished())
                 && Instant::now() < deadline
             {
@@ -356,8 +419,12 @@ fn serve(db: &Path) -> Result<bool> {
             seen = version;
             daemon.claim_waiting();
         }
-        if RESTART.load(Ordering::SeqCst) && daemon.flights.is_empty() {
+        if RESTART.load(Ordering::SeqCst)
+            && daemon.flights.is_empty()
+            && !daemon.chats.busy(&daemon.instance).unwrap_or(true)
+        {
             eprintln!("monopole daemon: restarting to read keys and settings again");
+            daemon.stop_hosts(Instant::now() + Duration::from_secs(5));
             return Ok(true);
         }
         std::thread::sleep(POLL);

@@ -115,7 +115,9 @@ then run all gates before declaring completion.
 - `crates/monopole/` — the binary: plugin actions, terminal commands (`cli`,
   `judge`, `scoring`), the daemon and durable run lifecycle (`runs/`, with
   reflection under `runs/reflection/`), skill hill-climb experiments the daemon
-  runs from a saved plan (`experiments/`), review and promotion (`review`,
+  runs from a saved plan (`experiments/`), the Hill climbs page's chat, an ACP
+  session with the agent harness the `chat_harness` setting names, which the
+  daemon hosts (`chat/`), review and promotion (`review`,
   `targets`), the A/B sandbox (`challenges/`), and the page types
 - `page/` — the page Prompting Time shows; its tests sit beside `page/src/`
 
@@ -141,6 +143,11 @@ The entry point is `bin/monopole` (the binary `libexec/monopole`). Use command
 - the `experiment-*` actions and `skill-install`, which an agent drives with the
   skill `skills/hill-climb/SKILL.md`; each experiment's dataset and arm skills
   live in `<state>/experiments/<id>/`
+- the `chat*` actions, the page's chat with that agent: `chat-send` and
+  `chat-approve` only write the run database, and the daemon relays them to the
+  chat's harness, which runs in `<state>/chats/<id>/` with `MONOPOLE_CHAT_ID`
+  set, so `experiment-new` links the experiments it creates to the chat. Chat
+  tests use the stand-in ACP agent `crates/monopole/tests/fixtures/fake-acp-harness`
 
 `score`, `backfill`, and `monitor` are plugin actions too: with `--print` or
 `--expect` they follow Prompting Time's confirmation and record a tool run;
@@ -161,7 +168,9 @@ a CES or API error, and 1 on any other error.
 - Only one daemon may use a run database: each holds an
   exclusive lock on `<db>.daemon-lock`, and `bin/monopole-run` allows one daemon
   per state folder. Run actions hand stages to the daemon through
-  `runs.stage_claim` (NULL = waiting); never run paid stage work in an action.
+  `runs.stage_claim` (NULL = waiting), experiments through
+  `experiments.stage_claim`, and chat turns through `chats.claim`; never run
+  paid stage work or start an agent in an action.
 - Plugin state (settings, provider check and sign-in, tool runs, the OpenAI key,
   and the `runs-changed` file Prompting Time watches) lives in
   `$XDG_STATE_HOME/monopole`, default `~/.local/state/monopole`; tests point

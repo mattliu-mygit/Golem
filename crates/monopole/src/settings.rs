@@ -102,6 +102,11 @@ fn merge(mut settings: Value, changes: &Value, source: &str) -> Result<Value> {
                     }
                 }
             }
+        } else if key == "chat_harness" {
+            // Not among the defaults: a missing setting means devin (`chat::harness`).
+            let harness =
+                crate::chat::harness::Harness::from_setting(value).map_err(configuration)?;
+            merged.insert(key.clone(), harness.setting());
         } else if key == "models" {
             let Some(models) = value.as_object() else {
                 return Err(configuration("models must be an object"));
