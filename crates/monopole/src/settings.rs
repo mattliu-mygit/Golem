@@ -104,9 +104,31 @@ fn merge(mut settings: Value, changes: &Value, source: &str) -> Result<Value> {
             }
         } else if key == "chat_harness" {
             // Not among the defaults: a missing setting means devin (`chat::harness`).
-            let harness =
-                crate::chat::harness::Harness::from_setting(value).map_err(configuration)?;
-            merged.insert(key.clone(), harness.setting());
+            let Some(name) = value.as_str().map(str::trim) else {
+                return Err(configuration(
+                    "chat_harness must be devin, claude, codex, or custom",
+                ));
+            };
+            merged.insert(key.clone(), json!(name));
+        } else if key == "chat_harness_command" {
+            let words = value
+                .as_array()
+                .and_then(|words| {
+                    words
+                        .iter()
+                        .map(|w| w.as_str().map(str::trim))
+                        .collect::<Option<Vec<_>>>()
+                })
+                .ok_or_else(|| configuration("chat_harness_command must be a list of text"))?;
+            merged.insert(
+                key.clone(),
+                json!(
+                    words
+                        .into_iter()
+                        .filter(|w| !w.is_empty())
+                        .collect::<Vec<_>>()
+                ),
+            );
         } else if key == "models" {
             let Some(models) = value.as_object() else {
                 return Err(configuration("models must be an object"));
@@ -120,6 +142,7 @@ fn merge(mut settings: Value, changes: &Value, source: &str) -> Result<Value> {
             )));
         }
     }
+    crate::chat::harness::Harness::from_settings(&settings).map_err(configuration)?;
     Ok(settings)
 }
 

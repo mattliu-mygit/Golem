@@ -36,9 +36,18 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "url": { "title": "CES URL", "type": "string" },
-        "scope_ref": { "title": "Scope", "type": "string" },
-        "dataset_id": { "title": "Dataset ID", "type": "string" }
+        "url": {
+          "title": "CES URL",
+          "type": "string"
+        },
+        "scope_ref": {
+          "title": "Scope",
+          "type": "string"
+        },
+        "dataset_id": {
+          "title": "Dataset ID",
+          "type": "string"
+        }
       }
     },
     "models": {
@@ -47,10 +56,51 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "judges": { "title": "Judges", "description": "One to three judge models, one per line, in panel order.", "type": "array", "items": { "type": "string" } },
-        "ab_judges": { "title": "A/B judges", "description": "One to three judge models, one per line, for the A/B check that runs a proposal and the current instructions side by side. Blank uses the first judge.", "type": "array", "items": { "type": "string" } },
-        "proposal_writer": { "title": "Proposal writer", "description": "The model that writes proposed instruction changes.", "type": "string" },
-        "proposal_evaluator": { "title": "Proposal evaluator", "description": "The model that predicts how well each proposal will do.", "type": "string" }
+        "judges": {
+          "title": "Judges",
+          "description": "One to three judge models, one per line, in panel order.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "ab_judges": {
+          "title": "A/B judges",
+          "description": "One to three judge models, one per line, for the A/B check that runs a proposal and the current instructions side by side. Blank uses the first judge.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "proposal_writer": {
+          "title": "Proposal writer",
+          "description": "The model that writes proposed instruction changes.",
+          "type": "string"
+        },
+        "proposal_evaluator": {
+          "title": "Proposal evaluator",
+          "description": "The model that predicts how well each proposal will do.",
+          "type": "string"
+        }
+      }
+    },
+    "chat_harness": {
+      "title": "Chat agent",
+      "description": "The agent the Hill climbs chat runs, over ACP: devin (devin acp), claude (npx -y @zed-industries/claude-code-acp), codex (npx -y @zed-industries/codex-acp), or custom, which runs Chat agent command. New chats use it; existing chats keep the agent they started with.",
+      "type": "string",
+      "enum": [
+        "devin",
+        "claude",
+        "codex",
+        "custom"
+      ]
+    },
+    "chat_harness_command": {
+      "title": "Chat agent command",
+      "description": "For a custom chat agent: the program, then each argument, one per line. It must speak ACP over stdin and stdout.",
+      "type": "array",
+      "items": {
+        "type": "string"
       }
     }
   }

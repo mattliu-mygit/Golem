@@ -38,8 +38,10 @@ impl World {
     /// A run database and settings whose chat harness is the stand-in agent.
     fn new() -> World {
         let plugin = Plugin::new();
-        let harness = json!({"command": ["python3", HARNESS], "env": {"FAKE_ACP": "1"}});
-        plugin.write_state("settings.json", &json!({"chat_harness": harness}));
+        plugin.write_state(
+            "settings.json",
+            &json!({"chat_harness": "custom", "chat_harness_command": ["python3", HARNESS]}),
+        );
         World {
             plugin,
             daemons: RefCell::default(),
@@ -229,7 +231,6 @@ fn a_chat_streams_the_agents_reply_asks_permission_in_the_page_and_survives_a_re
         "{started}"
     );
     assert_eq!(started["acp_backend"], Value::Null);
-    assert_eq!(started["fake_acp"], "1");
     let new = &world.events(&id, "new")[0];
     assert_eq!(new["params"]["mcpServers"], json!([]));
     // The first prompt carries the skill before the user's text.

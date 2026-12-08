@@ -1,5 +1,5 @@
 import { createMemo, createSignal, createUniqueId, For, Show } from "solid-js";
-import { Button, changedSettings, fieldKey, formValue, leafFields, NumberField, settingFields, Textarea, TextField, valueAt, type FormValue, type LeafField } from "@prompting-time/ui";
+import { Button, changedSettings, fieldKey, formValue, leafFields, NumberField, Select, settingFields, Textarea, TextField, valueAt, type FormValue, type LeafField } from "@prompting-time/ui";
 import schema from "../../schemas/plugin-settings.json";
 import { PageHeader } from "./PageHeader";
 import type { PageStore } from "./store";
@@ -93,6 +93,8 @@ export function Settings(props: { store: PageStore }) {
   const field = (leaf: LeafField) =>
     leaf.kind === "list" ? (
       list(leaf)
+    ) : leaf.kind === "choice" ? (
+      <Select label={leaf.title} hint={leaf.description ?? undefined} error={error(leaf)} value={value(leaf) as string} disabled={saving()} options={leaf.options.map((option) => ({ value: option, label: option }))} onChange={(event) => edit(leaf, event.currentTarget.value)} />
     ) : leaf.kind === "integer" ? (
       <NumberField label={leaf.title} hint={leaf.description ?? undefined} error={error(leaf)} value={value(leaf) as string} disabled={saving()} step={1} onInput={(event) => edit(leaf, event.currentTarget.value)} />
     ) : (
