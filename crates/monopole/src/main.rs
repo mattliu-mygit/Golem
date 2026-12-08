@@ -9,6 +9,7 @@ mod ces;
 mod challenges;
 mod cli;
 mod confirm;
+mod experiments;
 mod failure;
 mod judge;
 mod keys;

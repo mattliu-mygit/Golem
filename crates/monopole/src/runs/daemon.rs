@@ -1,7 +1,8 @@
 //! `monopole daemon`, Prompting Time's start command (through bin/monopole-run): executes run
-//! stages until stopped. Plugin actions start, continue, and cancel runs by writing the run
-//! database; the daemon notices through SQLite's `data_version` and claims each active run whose
-//! stage waits (`stage_claim` NULL), at most three at a time.
+//! stages and experiments until stopped. Plugin actions start, continue, and cancel runs by
+//! writing the run database; the daemon notices through SQLite's `data_version` and claims each
+//! active run whose stage waits (`stage_claim` NULL), then each waiting experiment, at most
+//! three at a time in all.
 //!
 //! - One daemon per state folder: it holds `<state>/run.lock`, as bin/monopole-run always has
 //!   (mkdir, then its process ID in `run.lock/pid`; a lock whose process is gone or no longer
@@ -9,7 +10,8 @@
 //!   on `<db>.daemon-lock`, which the OS drops even on SIGKILL.
 //! - At start, active runs an earlier daemon claimed go through recovery: a persisted success
 //!   is finalized, reflection resumes its review initialization, anything else fails, so no paid
-//!   call repeats.
+//!   call repeats. Experiments an earlier daemon claimed go back to the queue: each of their
+//!   calls is recorded as it ends, so only the calls that hadn't succeeded run again.
 //! - A run cancelled in the database gets its stage's cancel token within one poll; the judge
 //!   clients stop at their next call boundary, and sandbox and CLI processes are stopped.
 //! - Every commit by anyone touches `<state>/runs-changed`, which Prompting Time watches.
@@ -28,6 +30,7 @@ use rusqlite::Connection;
 
 use super::service::{self, Recovered};
 use super::store::Store;
+use crate::experiments::{self, store::ExperimentStore};
 use crate::failure::{Failure, Result, configuration};
 
 const POLL: Duration = Duration::from_millis(250);
@@ -148,6 +151,8 @@ fn lock_database(db: &Path) -> Result<std::fs::File> {
 struct Flight {
     cancel: Arc<AtomicBool>,
     handle: JoinHandle<()>,
+    /// An experiment's, not a run stage's.
+    experiment: bool,
 }
 
 fn new_instance() -> String {
@@ -158,17 +163,17 @@ fn new_instance() -> String {
 
 struct Daemon {
     store: Arc<Store>,
+    experiments: Arc<ExperimentStore>,
     instance: String,
+    /// In-flight run stages by run ID and experiments by experiment ID.
     flights: HashMap<String, Flight>,
 }
 
 impl Daemon {
-    /// Claims each waiting active run, oldest first, while fewer than MAX_STAGES run.
+    /// Claims each waiting active run, then each waiting experiment, oldest first, while fewer
+    /// than MAX_STAGES run.
     fn claim_waiting(&mut self) {
-        let Ok(active) = self.store.list_active() else {
-            return;
-        };
-        for run in active {
+        for run in self.store.list_active().unwrap_or_default() {
             if self.flights.len() >= MAX_STAGES {
                 break;
             }
@@ -189,6 +194,19 @@ impl Daemon {
                 Err(error) => eprintln!("monopole daemon: claiming {}: {error}", run.run_id),
             }
         }
+        for id in self.experiments.list_waiting().unwrap_or_default() {
+            if self.flights.len() >= MAX_STAGES {
+                break;
+            }
+            if self.flights.contains_key(&id) {
+                continue;
+            }
+            match self.experiments.claim(&id, &self.instance) {
+                Ok(true) => self.start_experiment(id),
+                Ok(false) => {}
+                Err(error) => eprintln!("monopole daemon: claiming {id}: {error}"),
+            }
+        }
     }
 
     fn start(&mut self, run_id: String, stage: &'static str) {
@@ -198,20 +216,39 @@ impl Daemon {
         let handle = std::thread::spawn(move || {
             service::execute_stage(&store, &id, stage, &token);
         });
-        self.flights.insert(run_id, Flight { cancel, handle });
+        let flight = Flight {
+            cancel,
+            handle,
+            experiment: false,
+        };
+        self.flights.insert(run_id, flight);
     }
 
-    /// Sets the cancel token of each in-flight run cancelled in the database; drops finished
-    /// flights.
+    fn start_experiment(&mut self, id: String) {
+        eprintln!("monopole daemon: {id}");
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (store, token, claimed) = (self.experiments.clone(), cancel.clone(), id.clone());
+        let handle = std::thread::spawn(move || {
+            experiments::execute::run(&store, &claimed, &token);
+        });
+        let flight = Flight {
+            cancel,
+            handle,
+            experiment: true,
+        };
+        self.flights.insert(id, flight);
+    }
+
+    /// Sets the cancel token of each in-flight run or experiment cancelled in the database;
+    /// drops finished flights.
     fn propagate_cancels(&mut self, watcher: &Connection) -> usize {
-        for (run_id, flight) in &mut self.flights {
-            let status: Option<String> = watcher
-                .query_row(
-                    "SELECT status FROM runs WHERE run_id = ?",
-                    [run_id],
-                    |row| row.get(0),
-                )
-                .ok();
+        for (id, flight) in &mut self.flights {
+            let query = if flight.experiment {
+                "SELECT status FROM experiments WHERE experiment_id = ?"
+            } else {
+                "SELECT status FROM runs WHERE run_id = ?"
+            };
+            let status: Option<String> = watcher.query_row(query, [id], |row| row.get(0)).ok();
             if status.as_deref() == Some("cancelled") || status.is_none() {
                 flight.cancel.store(true, Ordering::SeqCst);
             }
@@ -223,8 +260,9 @@ impl Daemon {
     }
 }
 
-/// Recovers the active runs earlier daemons claimed.
-fn recover(store: &Store) -> Result<()> {
+/// Recovers the active runs earlier daemons claimed; their experiments go back to the queue.
+fn recover(store: &Store, experiment_store: &ExperimentStore) -> Result<()> {
+    experiments::execute::recover(experiment_store);
     for run in store
         .list_active()
         .map_err(|e| Failure::Other(e.to_string()))?
@@ -277,11 +315,14 @@ pub fn run(db: &Path) -> Result<i32> {
 fn serve(db: &Path) -> Result<bool> {
     let _db_lock = lock_database(db)?;
     let store = Arc::new(Store::open(db).map_err(|e| configuration(e.to_string()))?);
-    recover(&store)?;
+    let experiment_store =
+        Arc::new(ExperimentStore::open(db).map_err(|e| configuration(e.to_string()))?);
+    recover(&store, &experiment_store)?;
     let watcher = Connection::open(db)?;
     watcher.busy_timeout(Duration::from_millis(5000))?;
     let mut daemon = Daemon {
         store,
+        experiments: experiment_store,
         instance: new_instance(),
         flights: HashMap::new(),
     };

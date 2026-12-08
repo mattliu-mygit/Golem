@@ -137,7 +137,7 @@ fn python_space(c: char) -> bool {
 }
 
 /// `_text`: whitespace collapsed, secrets redacted, cut to `limit` characters.
-fn text(value: &Value, limit: usize) -> Result<String, String> {
+pub(crate) fn text(value: &Value, limit: usize) -> Result<String, String> {
     let Some(value) = value.as_str() else {
         return Err("event text must be a string".into());
     };

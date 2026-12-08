@@ -1,0 +1,661 @@
+//! Experiments in the run database, beside the runs and under the same daemon lock:
+//! `experiments` holds each plan and its lifecycle, `experiment_calls` one row per model call
+//! (a succeeded call is never overwritten, so a resumed experiment reuses it), and
+//! `experiment_events` the newest activity.
+//!
+//! Lifecycle: draft (the plan may change, compare-and-swap on `plan_revision`) → pilot (the
+//! daemon pins the plan and runs the pilot) → running → done, or failed or cancelled. As for
+//! runs, the daemon claims a waiting experiment through `stage_claim` (NULL = waiting).
+//!
+//! These tables share the run database's schema version (`runs::store::SCHEMA_VERSION`):
+//! change them only together with a bump there.
+
+use std::path::Path;
+use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
+
+use monopole_ces::canonical_json::dumps;
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use serde_json::Value;
+
+use crate::runs::store::{SORTED, Store, StoreError, StoreResult, getrandom, now};
+
+/// The events an experiment keeps, newest first.
+const EVENT_LIMIT: i64 = 1000;
+
+const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS experiments (
+    experiment_id TEXT PRIMARY KEY,
+    status TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    plan TEXT NOT NULL,
+    pinned_plan TEXT,
+    plan_revision INTEGER NOT NULL,
+    progress TEXT,
+    result TEXT,
+    error TEXT,
+    stage_claim TEXT
+);
+CREATE TABLE IF NOT EXISTS experiment_calls (
+    experiment_id TEXT NOT NULL,
+    call_id TEXT NOT NULL,
+    step TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    arm_id TEXT,
+    status TEXT NOT NULL,
+    attempt INTEGER NOT NULL,
+    result_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (experiment_id, call_id),
+    FOREIGN KEY (experiment_id) REFERENCES experiments(experiment_id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS experiment_events (
+    experiment_id TEXT NOT NULL,
+    sequence INTEGER NOT NULL,
+    at TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    message TEXT NOT NULL,
+    details_json TEXT NOT NULL,
+    PRIMARY KEY (experiment_id, sequence),
+    FOREIGN KEY (experiment_id) REFERENCES experiments(experiment_id) ON DELETE CASCADE
+);
+";
+
+/// One `experiments` row, with the JSON columns parsed.
+#[allow(
+    dead_code,
+    reason = "the experiment plugin actions read the other columns"
+)]
+#[derive(Debug, Clone)]
+pub struct Experiment {
+    pub experiment_id: String,
+    pub status: String,
+    pub created_at: String,
+    pub plan: Value,
+    pub pinned_plan: Option<Value>,
+    pub plan_revision: i64,
+    pub progress: Option<Value>,
+    pub result: Option<Value>,
+    pub error: Option<String>,
+    pub stage_claim: Option<String>,
+}
+
+/// A stored call: `succeeded` or `failed`, and its result (`{"error": ...}` when it failed).
+#[derive(Debug, Clone)]
+pub struct Call {
+    pub status: String,
+    pub result: Value,
+}
+
+/// What identifies a call's row.
+pub struct CallRow<'a> {
+    pub call_id: &'a str,
+    pub step: &'a str,
+    pub item_id: &'a str,
+    /// None for a judge call, which sees every arm.
+    pub arm_id: Option<&'a str>,
+}
+
+fn row_to_experiment(row: &rusqlite::Row) -> rusqlite::Result<Experiment> {
+    let json = |name: &str| -> rusqlite::Result<Option<Value>> {
+        Ok(row
+            .get::<_, Option<String>>(name)?
+            .and_then(|text| serde_json::from_str(&text).ok()))
+    };
+    Ok(Experiment {
+        experiment_id: row.get("experiment_id")?,
+        status: row.get("status")?,
+        created_at: row.get("created_at")?,
+        plan: json("plan")?.unwrap_or_default(),
+        pinned_plan: json("pinned_plan")?,
+        plan_revision: row.get("plan_revision")?,
+        progress: json("progress")?,
+        result: json("result")?,
+        error: row.get("error")?,
+        stage_claim: row.get("stage_claim")?,
+    })
+}
+
+fn object(value: &Value, what: &str) -> StoreResult<String> {
+    if !value.is_object() {
+        return Err(StoreError::Invalid(format!("{what} must be a JSON object")));
+    }
+    Ok(dumps(value, &SORTED))
+}
+
+pub struct ExperimentStore {
+    connection: Mutex<Connection>,
+}
+
+impl ExperimentStore {
+    /// Opens the run database's experiment tables, creating them when they are new; the run
+    /// store first checks the database's schema version.
+    pub fn open(path: &Path) -> StoreResult<ExperimentStore> {
+        drop(Store::open(path)?);
+        let connection = Connection::open(path)?;
+        connection.busy_timeout(Duration::from_millis(5000))?;
+        connection.execute_batch(SCHEMA)?;
+        Ok(ExperimentStore {
+            connection: Mutex::new(connection),
+        })
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Connection> {
+        self.connection.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn row(connection: &Connection, id: &str) -> StoreResult<Experiment> {
+        connection
+            .query_row(
+                "SELECT * FROM experiments WHERE experiment_id = ?",
+                params![id],
+                row_to_experiment,
+            )
+            .optional()?
+            .ok_or_else(|| StoreError::Invalid(format!("Experiment {id} not found")))
+    }
+
+    /// Ok when `changed` one row; else a conflict naming the experiment's status now.
+    fn moved(connection: &Connection, id: &str, changed: usize, to: &str) -> StoreResult<()> {
+        if changed == 1 {
+            return Ok(());
+        }
+        let found = Self::row(connection, id)?;
+        Err(StoreError::Conflict(format!(
+            "Experiment {id} can't become {to}; current status is {}",
+            found.status
+        )))
+    }
+
+    pub fn get(&self, id: &str) -> StoreResult<Option<Experiment>> {
+        match Self::row(&self.lock(), id) {
+            Ok(found) => Ok(Some(found)),
+            Err(StoreError::Invalid(_)) => Ok(None),
+            Err(other) => Err(other),
+        }
+    }
+
+    /// Pins the plan, its skills, and its dataset's digest once, while the pilot hasn't.
+    pub fn pin(&self, id: &str, pinned: &Value) -> StoreResult<()> {
+        let encoded = object(pinned, "pinned plan")?;
+        let connection = self.lock();
+        let changed = connection.execute(
+            "UPDATE experiments SET pinned_plan = ? \
+             WHERE experiment_id = ? AND status = 'pilot' AND pinned_plan IS NULL",
+            params![encoded, id],
+        )?;
+        if changed != 1 {
+            return Err(StoreError::Conflict(format!(
+                "Experiment {id} changed while pinning its plan"
+            )));
+        }
+        Ok(())
+    }
+
+    /// The experiments waiting for the daemon (pilot or running, unclaimed), oldest first.
+    pub fn list_waiting(&self) -> StoreResult<Vec<String>> {
+        let connection = self.lock();
+        let mut statement = connection.prepare(
+            "SELECT experiment_id FROM experiments WHERE status IN ('pilot', 'running') \
+             AND stage_claim IS NULL ORDER BY created_at, rowid",
+        )?;
+        let rows = statement.query_map([], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The pilot or running experiments some daemon claimed, with its claim.
+    pub fn list_claimed(&self) -> StoreResult<Vec<(String, String)>> {
+        let connection = self.lock();
+        let mut statement = connection.prepare(
+            "SELECT experiment_id, stage_claim FROM experiments \
+             WHERE status IN ('pilot', 'running') AND stage_claim IS NOT NULL",
+        )?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Claims a waiting experiment for daemon instance `claim`; false when another claim or a
+    /// status change came first.
+    pub fn claim(&self, id: &str, claim: &str) -> StoreResult<bool> {
+        let changed = self.lock().execute(
+            "UPDATE experiments SET stage_claim = ? WHERE experiment_id = ? \
+             AND status IN ('pilot', 'running') AND stage_claim IS NULL",
+            params![claim, id],
+        )?;
+        Ok(changed == 1)
+    }
+
+    /// Hands an experiment an earlier daemon claimed back to the queue.
+    pub fn release_claim(&self, id: &str, claim: &str) -> StoreResult<bool> {
+        let changed = self.lock().execute(
+            "UPDATE experiments SET stage_claim = NULL WHERE experiment_id = ? \
+             AND status IN ('pilot', 'running') AND stage_claim = ?",
+            params![id, claim],
+        )?;
+        Ok(changed == 1)
+    }
+
+    /// Moves a pilot that passed to the full run.
+    pub fn set_running(&self, id: &str) -> StoreResult<()> {
+        let connection = self.lock();
+        let changed = connection.execute(
+            "UPDATE experiments SET status = 'running' \
+             WHERE experiment_id = ? AND status = 'pilot'",
+            params![id],
+        )?;
+        Self::moved(&connection, id, changed, "running")
+    }
+
+    pub fn record_progress(&self, id: &str, progress: &Value) -> StoreResult<()> {
+        let encoded = object(progress, "progress")?;
+        let connection = self.lock();
+        let changed = connection.execute(
+            "UPDATE experiments SET progress = ? \
+             WHERE experiment_id = ? AND status IN ('pilot', 'running')",
+            params![encoded, id],
+        )?;
+        Self::moved(&connection, id, changed, "running")
+    }
+
+    pub fn finish(&self, id: &str, result: &Value) -> StoreResult<()> {
+        let encoded = object(result, "result")?;
+        let connection = self.lock();
+        let changed = connection.execute(
+            "UPDATE experiments SET status = 'done', result = ? \
+             WHERE experiment_id = ? AND status IN ('pilot', 'running')",
+            params![encoded, id],
+        )?;
+        Self::moved(&connection, id, changed, "done")
+    }
+
+    /// Fails a pilot or running experiment, keeping the partial result when there is one; a
+    /// cancelled experiment stays cancelled.
+    pub fn fail(&self, id: &str, error: &str, result: Option<&Value>) -> StoreResult<()> {
+        if error.trim().is_empty() {
+            return Err(StoreError::Invalid(
+                "error must be a nonblank string".into(),
+            ));
+        }
+        let encoded = result.map(|value| object(value, "result")).transpose()?;
+        let connection = self.lock();
+        let changed = connection.execute(
+            "UPDATE experiments SET status = 'failed', error = ?, result = ? \
+             WHERE experiment_id = ? AND status IN ('pilot', 'running')",
+            params![error, encoded, id],
+        )?;
+        Self::moved(&connection, id, changed, "failed")
+    }
+
+    /// The stored call, if any.
+    pub fn get_call(&self, id: &str, call_id: &str) -> StoreResult<Option<Call>> {
+        let connection = self.lock();
+        let found = connection
+            .query_row(
+                "SELECT status, result_json FROM experiment_calls \
+                 WHERE experiment_id = ? AND call_id = ?",
+                params![id, call_id],
+                |row| {
+                    let text: String = row.get(1)?;
+                    Ok(Call {
+                        status: row.get(0)?,
+                        result: serde_json::from_str(&text).unwrap_or_default(),
+                    })
+                },
+            )
+            .optional()?;
+        Ok(found)
+    }
+
+    /// Records how a call ended, counting its attempts; a succeeded call is never overwritten.
+    pub fn record_call(
+        &self,
+        id: &str,
+        row: &CallRow,
+        succeeded: bool,
+        result: &Value,
+    ) -> StoreResult<()> {
+        let encoded = object(result, "call result")?;
+        let status = if succeeded { "succeeded" } else { "failed" };
+        self.lock().execute(
+            "INSERT INTO experiment_calls (experiment_id, call_id, step, item_id, arm_id, status, \
+             attempt, result_json, created_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?) \
+             ON CONFLICT (experiment_id, call_id) DO UPDATE SET status = excluded.status, \
+             attempt = experiment_calls.attempt + 1, result_json = excluded.result_json \
+             WHERE experiment_calls.status != 'succeeded'",
+            params![
+                id,
+                row.call_id,
+                row.step,
+                row.item_id,
+                row.arm_id,
+                status,
+                encoded,
+                now()
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Appends one event with the next sequence, keeping the newest `EVENT_LIMIT`.
+    pub fn append_event(
+        &self,
+        id: &str,
+        phase: &str,
+        message: &str,
+        details: &Value,
+    ) -> StoreResult<()> {
+        let encoded = object(details, "event details")?;
+        let mut connection = self.lock();
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        Self::row(&transaction, id)?;
+        let sequence: i64 = transaction.query_row(
+            "SELECT COALESCE(MAX(sequence), 0) + 1 FROM experiment_events WHERE experiment_id = ?",
+            params![id],
+            |row| row.get(0),
+        )?;
+        transaction.execute(
+            "INSERT INTO experiment_events (experiment_id, sequence, at, phase, message, \
+             details_json) VALUES (?, ?, ?, ?, ?, ?)",
+            params![id, sequence, now(), phase, message, encoded],
+        )?;
+        transaction.execute(
+            "DELETE FROM experiment_events WHERE experiment_id = ? AND sequence <= ?",
+            params![id, sequence - EVENT_LIMIT],
+        )?;
+        transaction.commit()?;
+        Ok(())
+    }
+}
+
+/// The writes an experiment's setup makes before the daemon runs it.
+#[allow(dead_code, reason = "the experiment plugin actions call these")]
+impl ExperimentStore {
+    /// A new draft holding `plan` at revision 1.
+    pub fn create(&self, plan: &Value) -> StoreResult<Experiment> {
+        let encoded = object(plan, "plan")?;
+        let mut bytes = [0u8; 4];
+        getrandom(&mut bytes);
+        let id = format!("exp-{}", hex::encode(bytes));
+        let connection = self.lock();
+        connection.execute(
+            "INSERT INTO experiments (experiment_id, status, created_at, plan, plan_revision) \
+             VALUES (?, 'draft', ?, ?, 1)",
+            params![id, now(), encoded],
+        )?;
+        Self::row(&connection, &id)
+    }
+
+    /// Why a draft-only write at `expected_revision` changed nothing.
+    fn refusal(connection: &Connection, id: &str, expected_revision: i64) -> StoreError {
+        match Self::row(connection, id) {
+            Err(error) => error,
+            Ok(found) if found.status != "draft" => StoreError::Conflict(format!(
+                "Experiment {id} is {}; only a draft's plan can change",
+                found.status
+            )),
+            Ok(found) => StoreError::Conflict(format!(
+                "Experiment {id} plan revision conflict: expected {expected_revision}, current {}",
+                found.plan_revision
+            )),
+        }
+    }
+
+    /// Replaces a draft's plan if it is still at `expected_revision`, bumping the revision.
+    pub fn save_plan(
+        &self,
+        id: &str,
+        plan: &Value,
+        expected_revision: i64,
+    ) -> StoreResult<Experiment> {
+        let encoded = object(plan, "plan")?;
+        let connection = self.lock();
+        let changed = connection.execute(
+            "UPDATE experiments SET plan = ?, plan_revision = plan_revision + 1 \
+             WHERE experiment_id = ? AND status = 'draft' AND plan_revision = ?",
+            params![encoded, id, expected_revision],
+        )?;
+        if changed != 1 {
+            return Err(Self::refusal(&connection, id, expected_revision));
+        }
+        Self::row(&connection, id)
+    }
+
+    /// Hands a draft still at `expected_revision` to the daemon: pilot, unclaimed. The daemon
+    /// pins the plan before its first model call.
+    pub fn start(&self, id: &str, expected_revision: i64) -> StoreResult<Experiment> {
+        let connection = self.lock();
+        let changed = connection.execute(
+            "UPDATE experiments SET status = 'pilot', stage_claim = NULL \
+             WHERE experiment_id = ? AND status = 'draft' AND plan_revision = ?",
+            params![id, expected_revision],
+        )?;
+        if changed != 1 {
+            return Err(Self::refusal(&connection, id, expected_revision));
+        }
+        Self::row(&connection, id)
+    }
+
+    /// Cancels a draft, pilot, or running experiment; the daemon stops its calls.
+    pub fn cancel(&self, id: &str) -> StoreResult<()> {
+        let connection = self.lock();
+        let changed = connection.execute(
+            "UPDATE experiments SET status = 'cancelled' \
+             WHERE experiment_id = ? AND status IN ('draft', 'pilot', 'running')",
+            params![id],
+        )?;
+        Self::moved(&connection, id, changed, "cancelled")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn store() -> (tempfile::TempDir, ExperimentStore) {
+        let folder = tempfile::tempdir().unwrap();
+        let store = ExperimentStore::open(&folder.path().join("runs.db")).unwrap();
+        (folder, store)
+    }
+
+    fn started(store: &ExperimentStore) -> String {
+        let draft = store.create(&json!({"question": "q"})).unwrap();
+        store.start(&draft.experiment_id, 1).unwrap();
+        draft.experiment_id
+    }
+
+    fn count(store: &ExperimentStore, sql: &str, id: &str) -> i64 {
+        store
+            .lock()
+            .query_row(sql, params![id], |r| r.get(0))
+            .unwrap()
+    }
+
+    #[test]
+    fn a_plan_round_trips_and_changes_only_at_its_revision_while_a_draft() {
+        let (_folder, store) = store();
+        let draft = store
+            .create(&json!({"question": "q", "steps": [1, 2]}))
+            .unwrap();
+        assert!(draft.experiment_id.starts_with("exp-"));
+        assert_eq!((draft.status.as_str(), draft.plan_revision), ("draft", 1));
+        assert_eq!(draft.plan, json!({"question": "q", "steps": [1, 2]}));
+        let id = draft.experiment_id;
+        let saved = store.save_plan(&id, &json!({"question": "r"}), 1).unwrap();
+        assert_eq!(
+            (saved.plan["question"].clone(), saved.plan_revision),
+            (json!("r"), 2)
+        );
+        let stale = store
+            .save_plan(&id, &json!({"question": "s"}), 1)
+            .unwrap_err();
+        assert_eq!(
+            stale,
+            StoreError::Conflict(format!(
+                "Experiment {id} plan revision conflict: expected 1, current 2"
+            ))
+        );
+        assert!(matches!(store.start(&id, 1), Err(StoreError::Conflict(_))));
+        let started = store.start(&id, 2).unwrap();
+        assert_eq!(
+            (started.status.as_str(), started.stage_claim),
+            ("pilot", None)
+        );
+        let late = store
+            .save_plan(&id, &json!({"question": "t"}), 2)
+            .unwrap_err();
+        assert_eq!(
+            late,
+            StoreError::Conflict(format!(
+                "Experiment {id} is pilot; only a draft's plan can change"
+            ))
+        );
+        assert!(matches!(
+            store.create(&json!([])),
+            Err(StoreError::Invalid(_))
+        ));
+        assert_eq!(store.get("exp-none").unwrap().map(|e| e.status), None);
+    }
+
+    #[test]
+    fn the_plan_is_pinned_once_and_the_pilot_moves_to_running() {
+        let (_folder, store) = store();
+        let id = started(&store);
+        store.pin(&id, &json!({"plan": {}})).unwrap();
+        assert!(matches!(
+            store.pin(&id, &json!({"plan": {}})),
+            Err(StoreError::Conflict(_))
+        ));
+        store.set_running(&id).unwrap();
+        let found = store.get(&id).unwrap().unwrap();
+        assert_eq!(found.status, "running");
+        assert_eq!(found.pinned_plan, Some(json!({"plan": {}})));
+        store
+            .record_progress(&id, &json!({"phase": "running"}))
+            .unwrap();
+        store.finish(&id, &json!({"rows": []})).unwrap();
+        let found = store.get(&id).unwrap().unwrap();
+        assert_eq!(
+            (found.status.as_str(), found.result),
+            ("done", Some(json!({"rows": []})))
+        );
+        assert_eq!(
+            store.set_running(&id).unwrap_err(),
+            StoreError::Conflict(format!(
+                "Experiment {id} can't become running; current status is done"
+            ))
+        );
+    }
+
+    #[test]
+    fn a_claim_is_taken_once_and_released_only_by_its_holder() {
+        let (_folder, store) = store();
+        let id = started(&store);
+        assert_eq!(store.list_waiting().unwrap(), std::slice::from_ref(&id));
+        assert!(store.claim(&id, "a").unwrap());
+        assert!(!store.claim(&id, "b").unwrap());
+        assert!(store.list_waiting().unwrap().is_empty());
+        assert_eq!(
+            store.list_claimed().unwrap(),
+            [(id.clone(), "a".to_string())]
+        );
+        assert!(!store.release_claim(&id, "b").unwrap());
+        assert!(store.release_claim(&id, "a").unwrap());
+        assert!(store.claim(&id, "b").unwrap());
+    }
+
+    #[test]
+    fn a_failed_call_counts_attempts_and_a_succeeded_one_is_never_overwritten() {
+        let (_folder, store) = store();
+        let id = started(&store);
+        let row = CallRow {
+            call_id: "draft/i1/base",
+            step: "draft",
+            item_id: "i1",
+            arm_id: Some("base"),
+        };
+        store
+            .record_call(&id, &row, false, &json!({"error": "boom"}))
+            .unwrap();
+        store
+            .record_call(&id, &row, false, &json!({"error": "boom"}))
+            .unwrap();
+        store
+            .record_call(&id, &row, true, &json!({"answer": {"reply": "x"}}))
+            .unwrap();
+        store
+            .record_call(&id, &row, false, &json!({"error": "late"}))
+            .unwrap();
+        let call = store.get_call(&id, "draft/i1/base").unwrap().unwrap();
+        assert_eq!(
+            (call.status.as_str(), call.result),
+            ("succeeded", json!({"answer": {"reply": "x"}}))
+        );
+        let attempts = count(
+            &store,
+            "SELECT attempt FROM experiment_calls WHERE experiment_id = ?",
+            &id,
+        );
+        assert_eq!(attempts, 3);
+        assert!(store.get_call(&id, "draft/i2/base").unwrap().is_none());
+    }
+
+    #[test]
+    fn a_failure_needs_a_reason_and_cannot_overwrite_a_cancellation() {
+        let (_folder, store) = store();
+        let id = started(&store);
+        assert!(matches!(
+            store.fail(&id, " ", None),
+            Err(StoreError::Invalid(_))
+        ));
+        store.cancel(&id).unwrap();
+        assert!(matches!(
+            store.fail(&id, "boom", Some(&json!({"rows": []}))),
+            Err(StoreError::Conflict(_))
+        ));
+        let found = store.get(&id).unwrap().unwrap();
+        assert_eq!((found.status.as_str(), found.error), ("cancelled", None));
+    }
+
+    #[test]
+    fn events_get_monotonic_sequences_and_keep_the_newest() {
+        let (_folder, store) = store();
+        let id = started(&store);
+        for index in 0..EVENT_LIMIT + 5 {
+            store
+                .append_event(&id, "call_failed", &format!("call {index}"), &json!({}))
+                .unwrap();
+        }
+        let low = count(
+            &store,
+            "SELECT MIN(sequence) FROM experiment_events WHERE experiment_id = ?",
+            &id,
+        );
+        let total = count(
+            &store,
+            "SELECT COUNT(*) FROM experiment_events WHERE experiment_id = ?",
+            &id,
+        );
+        assert_eq!((low, total), (6, EVENT_LIMIT));
+    }
+
+    #[test]
+    fn the_tables_join_an_existing_run_database_and_another_schema_is_refused() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("runs.db");
+        let runs = Store::open(&path).unwrap();
+        let run = runs.create().unwrap();
+        let store = ExperimentStore::open(&path).unwrap();
+        started(&store);
+        assert!(runs.get(&run.run_id).unwrap().is_some());
+        drop(store);
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch("PRAGMA user_version = 11")
+            .unwrap();
+        assert!(matches!(
+            ExperimentStore::open(&path),
+            Err(StoreError::Database(_))
+        ));
+    }
+}
