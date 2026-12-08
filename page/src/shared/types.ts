@@ -56,6 +56,7 @@ export type ExperimentEvent = Api.ExperimentEventResponse
 export type ExperimentSuggestion = Api.ExperimentSuggestionResponse
 export type ExperimentPlan = Api.ExperimentPlanResponse
 export type ExperimentResults = Api.ExperimentResultsResponse
+export type ExperimentItemScores = Api.ExperimentItemScoresResponse
 export type ExperimentComparison = Api.ExperimentComparisonResponse
 export type ArmDiff = Api.ExperimentArmDiffResponse
 export type SafeguardException = Api.SafeguardExceptionResponse

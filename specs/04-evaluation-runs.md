@@ -523,7 +523,10 @@ stop runs. Each tab's header carries its actions as buttons and one ⋯ menu.
   plugin process and the server never publish at once, and the server reloads
   the registry for each use, since a promotion may add files to it.
 - **Hill climbs** lists the skill hill-climb experiments an agent drives from
-  Devin or Claude Code, newest first, with each one's status and verdict. One
+  Devin or Claude Code, grouped by the chat that made them, newest chat first,
+  with each one's status and verdict; each group folds to its header and shows
+  that chat's climb, and experiments from no chat close the list in their own
+  group. One
   experiment's page shows its plan, its progress in call counts with the event
   log in a fold, its result (the verdict, each arm's difference from the base
   with its interval, a rough look per source, and the items the judges
@@ -540,7 +543,9 @@ stop runs. Each tab's header carries its actions as buttons and one ⋯ menu.
   adapters, or any command that speaks ACP over stdio). A chat keeps its
   harness. The agent runs in the chat's own folder with its own tools and
   sign-in; its first prompt carries the hill-climb skill, and experiments it
-  creates link to the chat, whose newest one the right side shows. Sending a
+  creates link to the chat. The right side shows the newest one until the user
+  picks another of the chat's experiments, which stays picked while the agent
+  works. Sending a
   message only saves it; the daemon relays the agent's reply, tool calls, and
   permission requests into the chat, and the user's answer back. The harness
   stays up between turns and stops after half an hour without one; a turn a

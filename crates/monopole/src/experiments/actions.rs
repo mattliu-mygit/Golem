@@ -332,11 +332,14 @@ pub fn status(path: &Path, id: &str) -> Result<Value> {
     detail(&store, &found)
 }
 
-/// The items whose judges disagreed most on `metric`: per item, the widest gap between two
-/// judges' scores of the same arm, widest first, leaving out items where every judge agreed.
-fn disagreements(rows: &Value, metric: &str) -> Vec<Value> {
-    // (spread, item, source, each arm's scores)
-    let mut items: Vec<(f64, String, String, serde_json::Map<String, Value>)> = Vec::new();
+/// One item's judge scores on a metric: (the widest gap between two judges' scores of the same
+/// arm, item, source, each arm's scores, judge 1 first).
+type ScoredItem = (f64, String, String, serde_json::Map<String, Value>);
+
+/// Every item in the result rows with each arm's judge scores on `metric`, in the order the rows
+/// first name the item.
+fn scored_items(rows: &Value, metric: &str) -> Vec<ScoredItem> {
+    let mut items: Vec<ScoredItem> = Vec::new();
     for row in rows.as_array().into_iter().flatten() {
         let item = row["item"].as_str().unwrap_or_default();
         let scores: Vec<f64> = row["scores"]
@@ -364,6 +367,21 @@ fn disagreements(rows: &Value, metric: &str) -> Vec<Value> {
             json!(scores),
         );
     }
+    items
+}
+
+/// `item_scores`: every item's judge scores on `metric` per arm, for the page's charts.
+fn item_scores(rows: &Value, metric: &str) -> Vec<Value> {
+    scored_items(rows, metric)
+        .into_iter()
+        .map(|(_, item, source, scores)| json!({"item": item, "source": source, "scores": scores}))
+        .collect()
+}
+
+/// The items whose judges disagreed most on `metric`: per item, the widest gap between two
+/// judges' scores of the same arm, widest first, leaving out items where every judge agreed.
+fn disagreements(rows: &Value, metric: &str) -> Vec<Value> {
+    let mut items = scored_items(rows, metric);
     items.retain(|(spread, ..)| *spread > 0.0);
     items.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
     items
@@ -400,9 +418,9 @@ fn timeline(calls: &[Value]) -> Vec<Value> {
 }
 
 /// `experiment-results`: the comparison with each arm's interval and verdict, the arms the
-/// accept rule takes, the items the judges disagreed on most, and every call with its duration
-/// and finish time, with the running totals of finished calls. A failed experiment's partial
-/// result is shown too.
+/// accept rule takes, the items the judges disagreed on most, every item's judge scores, and
+/// every call with its duration and finish time, with the running totals of finished calls. A
+/// failed experiment's partial result is shown too.
 pub fn results_view(store: &ExperimentStore, found: &Experiment) -> Result<Value> {
     let id = &found.experiment_id;
     let Some(result) = &found.result else {
@@ -433,6 +451,7 @@ pub fn results_view(store: &ExperimentStore, found: &Experiment) -> Result<Value
         "comparison": comparison,
         "accepted": accepted,
         "disagreements": disagreements(&result["rows"], metric),
+        "item_scores": item_scores(&result["rows"], metric),
         "calls": result["calls"],
         "calls_detail": calls_detail,
         "timeline": timeline,
@@ -607,5 +626,30 @@ mod tests {
             [(&json!("i2"), &json!(3.0)), (&json!("i1"), &json!(1.0))]
         );
         assert_eq!(found[1]["scores"]["b"], json!([2.0, 3.0]));
+    }
+
+    #[test]
+    fn item_scores_cover_every_item_and_arm() {
+        let rows = json!([
+            {"item": "i1", "source": "slack", "arm": "base",
+             "scores": [{"reasoning": 3.0}, {"reasoning": 3.0}]},
+            {"item": "i1", "source": "slack", "arm": "b",
+             "scores": [{"reasoning": 2.0, "wording": 5.0}, {"reasoning": 3.0}]},
+            {"item": "i2", "source": "github", "arm": "base",
+             "scores": [{"reasoning": 1.0}, {"reasoning": 4.0}]},
+            {"item": "i3", "source": "github", "arm": "base",
+             "scores": [{"reasoning": 4.0}, {"reasoning": 4.0}]},
+        ]);
+        // i3's judges agreed, so disagreements leaves it out; item_scores keeps every item.
+        assert_eq!(disagreements(&rows, "reasoning").len(), 2);
+        assert_eq!(
+            item_scores(&rows, "reasoning"),
+            [
+                json!({"item": "i1", "source": "slack",
+                       "scores": {"base": [3.0, 3.0], "b": [2.0, 3.0]}}),
+                json!({"item": "i2", "source": "github", "scores": {"base": [1.0, 4.0]}}),
+                json!({"item": "i3", "source": "github", "scores": {"base": [4.0, 4.0]}}),
+            ]
+        );
     }
 }

@@ -24,25 +24,54 @@ const enabled = (find: () => HTMLElement) =>
 
 const region = (name: string) => screen.getByRole("region", { name });
 
+const head = (group: HTMLElement) => group.querySelector<HTMLButtonElement>(".m-hc-group-head")!;
+const titles = (list: HTMLElement) => within(list).getAllByRole("listitem").map((item) => item.querySelector(".m-title")?.textContent);
+
 describe("the Hill climbs list", () => {
-  it("lists every hill climb newest first with its status in words, and opens one", async () => {
+  it("groups the hill climbs by chat with only the newest chat open, keeps a group the user opened open across a refresh, and opens a hill climb", async () => {
     const host = renderWithFakeHost({ openOnReady: "/hillclimbs" });
-    const list = await screen.findByRole("list", { name: "Hill climbs" });
+    const fresh = await screen.findByRole("region", { name: "Untitled chat" });
     expect(screen.getByRole("button", { name: /^Hill climbs/ })).toHaveAttribute("aria-current", "page");
-    expect(within(list).getAllByRole("listitem").map((item) => item.querySelector(".m-title")?.textContent)).toEqual([
-      "Does stating the point first help drafts?",
-      "Do labeled examples help drafts reach your point?",
+    const asking = screen.getByRole("region", { name: "Make agents reply in Slack and on GitHub the way I would" });
+    const done = screen.getByRole("region", { name: "Do past replies help drafts sound like me?" });
+    const other = screen.getByRole("region", { name: "Not from a chat · 1" });
+    expect([fresh, asking, done, other].map((group) => head(group).getAttribute("aria-expanded"))).toEqual(["true", "false", "false", "false"]);
+    expect(within(fresh).getByRole("list", { name: "Hill climbs" })).toHaveTextContent("No hill climb yet.");
+    expect(within(done).queryByRole("list", { name: "Hill climbs" })).not.toBeInTheDocument();
+    // Each group has its own climb; the list has no climb of every hill climb.
+    expect(screen.queryByRole("region", { name: "Climb so far" })).not.toBeInTheDocument();
+
+    fireEvent.click(head(done));
+    expect(head(done)).toHaveAttribute("aria-expanded", "true");
+    expect(titles(within(done).getByRole("list", { name: "Hill climbs" }))).toEqual([
       "Do past replies help drafts sound like you?",
-      "Does a shorter skill keep the gain?",
       "Does a checklist help drafts reach your point?",
       "Do fewer rules keep drafts in your voice?",
     ]);
-    expect(within(list).getByText("Running")).toBeInTheDocument();
-    expect(within(list).getByText("Draft")).toBeInTheDocument();
-    expect(within(list).getByText("Failed")).toHaveClass("m-failed");
-    expect(within(list).getByText(/labeled vs base: \+0\.22/)).toBeInTheDocument();
+    expect(within(within(done).getByRole("region", { name: "Climb" })).getAllByRole("button", { name: /Open it$/ })).toHaveLength(3);
 
-    fireEvent.click(within(list).getByRole("button", { name: "Does stating the point first help drafts?" }));
+    // Prompting Time reports a change and the list is read again: the groups stay as the user left them.
+    const before = host.calls().length;
+    host.changed(["runs-changed"]);
+    await waitFor(() => expect(host.calls().slice(before)).toContainEqual(["chats"]));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    flush();
+    const again = screen.getByRole("region", { name: "Do past replies help drafts sound like me?" });
+    expect(head(again)).toHaveAttribute("aria-expanded", "true");
+    expect(head(screen.getByRole("region", { name: "Untitled chat" }))).toHaveAttribute("aria-expanded", "true");
+    expect(head(screen.getByRole("region", { name: "Not from a chat · 1" }))).toHaveAttribute("aria-expanded", "false");
+
+    const chat = screen.getByRole("region", { name: "Make agents reply in Slack and on GitHub the way I would" });
+    fireEvent.click(head(chat));
+    const running = within(chat).getByRole("list", { name: "Hill climbs" });
+    expect(titles(running)).toEqual(["Does stating the point first help drafts?", "Do labeled examples help drafts reach your point?"]);
+    expect(within(running).getByText("Running")).toBeInTheDocument();
+    expect(within(running).getByText("Draft")).toBeInTheDocument();
+    const unlinked = screen.getByRole("region", { name: "Not from a chat · 1" });
+    fireEvent.click(head(unlinked));
+    expect(within(within(unlinked).getByRole("list", { name: "Hill climbs" })).getByText("Failed")).toHaveClass("m-failed");
+
+    fireEvent.click(within(running).getByRole("button", { name: "Does stating the point first help drafts?" }));
     expect(await screen.findByRole("heading", { name: "Does stating the point first help drafts?" })).toBeInTheDocument();
     expect(host.calls()).toContainEqual(["experiment-status", "--item", "exp-0000run1"]);
   });

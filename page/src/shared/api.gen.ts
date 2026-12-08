@@ -55,6 +55,8 @@ export type ExperimentDisagreementResponse = { item: string, scores: { [key in s
 
 export type ExperimentEventResponse = { at: string, details?: { [key in string]: unknown }, message: string, phase: string, sequence: number, };
 
+export type ExperimentItemScoresResponse = { item: string, scores: { [key in string]: Array<number> }, source: string, };
+
 export type ExperimentListResponse = { experiments: Array<ExperimentCardResponse>, format: 1, };
 
 export type ExperimentPlanResponse = { experiment_id: string, folder: string, format: 1, plan: { [key in string]: unknown }, plan_revision: number, problems: Array<ExperimentProblemResponse>, status: "draft" | "pilot" | "running" | "done" | "failed" | "cancelled", valid: boolean, };
@@ -65,7 +67,7 @@ export type ExperimentProgressResponse = { failed: number, phase: string, pilot_
 
 export type ExperimentResponse = { comparison: ExperimentComparisonResponse | null, created_at: string, error: string | null, event_count: number, events: Array<ExperimentEventResponse>, experiment_id: string, format: 1, plan: { [key in string]: unknown }, plan_revision: number, progress: ExperimentProgressResponse | null, question: string, ran_without: Array<SafeguardExceptionResponse>, status: "draft" | "pilot" | "running" | "done" | "failed" | "cancelled", suggestions: Array<ExperimentSuggestionResponse>, };
 
-export type ExperimentResultsResponse = { accepted: Array<string>, base: string, calls: ExperimentCallsResponse, calls_detail?: Array<ExperimentCallDetailResponse>, comparison: ExperimentComparisonResponse | null, disagreements: Array<ExperimentDisagreementResponse>, error: string | null, experiment_id: string, format: 1, primary_metric: string, question: string, ran_without: Array<SafeguardExceptionResponse>, split: string, status: "draft" | "pilot" | "running" | "done" | "failed" | "cancelled", timeline?: Array<ExperimentTimelinePointResponse>, };
+export type ExperimentResultsResponse = { accepted: Array<string>, base: string, calls: ExperimentCallsResponse, calls_detail?: Array<ExperimentCallDetailResponse>, comparison: ExperimentComparisonResponse | null, disagreements: Array<ExperimentDisagreementResponse>, error: string | null, experiment_id: string, format: 1, item_scores?: Array<ExperimentItemScoresResponse>, primary_metric: string, question: string, ran_without: Array<SafeguardExceptionResponse>, split: string, status: "draft" | "pilot" | "running" | "done" | "failed" | "cancelled", timeline?: Array<ExperimentTimelinePointResponse>, };
 
 export type ExperimentSourceComparisonResponse = { arms: Array<ExperimentArmDiffResponse>, source: string, };
 

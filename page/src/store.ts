@@ -44,7 +44,7 @@ export function parentLink(): HostLink {
 }
 
 /** What a route shows: the run list, one run, two runs side by side, the hill climbs and their
- * chats, one hill climb, one chat with its newest hill climb, Trends, New run (blank, or filled in
+ * chats, one hill climb, one chat with one of its hill climbs, Trends, New run (blank, or filled in
  * from the run in `?from=`), the provider checks, Tools, or Settings. Any other route shows the
  * list. */
 export type Place =
@@ -127,8 +127,8 @@ export interface PageState {
   compare: [RunDetail, RunDetail] | null;
   /** The hill climbs, newest first, or null until they are first read. */
   experiments: ExperimentList | null;
-  /** The open hill climb, or null while it is read; in a chat, the chat's newest hill climb, or
-   * null while it is read or when the chat has none. */
+  /** The open hill climb, or null while it is read; in a chat, the hill climb the chat shows beside
+   * it (see chatShown), or null while it is read or when the chat has none. */
   experiment: HillClimb | null;
   /** The chats with the orchestrator agent, newest first, or null until they are first read. */
   chats: ChatList | null;
@@ -136,6 +136,9 @@ export interface PageState {
   chat: ChatDetail | null;
   /** The open chat's hill climbs as the list shows them, oldest first, for its climb chart. */
   chatClimb: ExperimentCard[];
+  /** The hill climb of the open chat the user picked to show beside it, kept while the agent writes
+   * and the chat is read again; null, or one the chat doesn't link, shows its newest. */
+  chatShown: string | null;
   providers: ProviderCheck | null;
   newRun: NewRunData | null;
   tools: ToolRuns | null;
@@ -223,6 +226,7 @@ export function createPageStore(link: HostLink) {
     chats: null,
     chat: null,
     chatClimb: [],
+    chatShown: null,
   });
   const waiting = new Map<number, { resolve: (json: unknown) => void; reject: (error: Error) => void }>();
   let lastId = 0;
@@ -230,6 +234,10 @@ export function createPageStore(link: HostLink) {
   // its next flush, so reads that finish after the user moved on are dropped.
   let route = "/";
   let span: Span = "today";
+  let chatShown: string | null = null;
+  /** The hill climb a chat shows beside it: the one the user picked while the chat links it, else
+   * its newest, or null when it has none. */
+  const shownIn = (chat: ChatDetail): string | null => (chatShown !== null && chat.experiments.includes(chatShown) ? chatShown : (chat.experiments[0] ?? null));
 
   function call(action: string, args: string[] = []): Promise<unknown> {
     const id = ++lastId;
@@ -339,9 +347,9 @@ export function createPageStore(link: HostLink) {
           });
       } else if (place.kind === "chat") {
         const chat = (await call("chat-read", ["--item", place.chatId])) as ChatDetail;
-        const newest = chat.experiments[0];
+        const shown = shownIn(chat);
         const [experiment, listed] = await Promise.all([
-          newest === undefined ? null : readHillClimb(newest),
+          shown === null ? null : readHillClimb(shown),
           chat.experiments.length > 1 ? (call("experiments") as Promise<ExperimentList>) : null,
         ]);
         const linked = new Set(chat.experiments);
@@ -352,7 +360,8 @@ export function createPageStore(link: HostLink) {
             // and a permission card the user is answering stays as it is, while the agent writes.
             if (s.chat?.chat_id === chat.chat_id) reconcile(chat, "seq")(s.chat);
             else s.chat = chat;
-            s.experiment = experiment;
+            // Dropped when the user picked another hill climb while this one was read.
+            if (shownIn(chat) === shown) s.experiment = experiment;
             s.chatClimb = climb;
             s.loadError = null;
           });
@@ -459,8 +468,10 @@ export function createPageStore(link: HostLink) {
     if (release !== undefined) holdFor(HOLD_MS);
     if (next !== route) {
       route = next;
+      chatShown = null;
       setState((s) => {
         s.route = next;
+        s.chatShown = null;
         s.run = null;
         s.compare = null;
         s.experiment = null;
@@ -616,6 +627,16 @@ export function createPageStore(link: HostLink) {
       } finally {
         void readPlace();
       }
+    },
+    /** Shows the open chat's hill climb beside it in place of its newest, and keeps it there while
+     * the chat is read again, until another route opens. */
+    showChatExperiment: (experimentId: string) => {
+      if (experimentId === chatShown) return;
+      chatShown = experimentId;
+      setState((s) => {
+        s.chatShown = experimentId;
+      });
+      void readPlace();
     },
     /** Starts a chat with the orchestrator agent and opens it. */
     newChat: async () => {

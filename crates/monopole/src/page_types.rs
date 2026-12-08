@@ -370,6 +370,15 @@ pub struct ExperimentEventResponse {
     pub sequence: f64,
 }
 
+// One item's judge scores on the primary metric per arm, judge 1 first.
+#[derive(TS, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExperimentItemScoresResponse {
+    pub item: String,
+    pub scores: HashMap<String, Vec<f64>>,
+    pub source: String,
+}
+
 #[derive(TS, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExperimentListResponse {
@@ -448,6 +457,9 @@ pub struct ExperimentResultsResponse {
     pub experiment_id: String,
     #[ts(type = "1")]
     pub format: f64,
+    #[ts(optional)]
+    #[serde(default)]
+    pub item_scores: Option<Vec<ExperimentItemScoresResponse>>,
     pub primary_metric: String,
     pub question: String,
     pub ran_without: Vec<SafeguardExceptionResponse>,
@@ -1352,6 +1364,7 @@ pub fn render() -> String {
         ExperimentComparisonResponse::decl(&config),
         ExperimentDisagreementResponse::decl(&config),
         ExperimentEventResponse::decl(&config),
+        ExperimentItemScoresResponse::decl(&config),
         ExperimentListResponse::decl(&config),
         ExperimentPlanResponse::decl(&config),
         ExperimentProblemResponse::decl(&config),
@@ -1574,6 +1587,10 @@ mod tests {
         let results = actions::results_view(&store, &done).unwrap();
         assert_eq!(results["accepted"], json!(["b"]));
         check::<ExperimentResultsResponse>(&results, "the results");
+        assert_eq!(
+            results["item_scores"],
+            json!([{"item": "i1", "source": "slack", "scores": {"b": [3.0, 4.0]}}])
+        );
         let calls = results["calls_detail"].as_array().unwrap();
         assert_eq!(calls.len(), 2);
         assert!(

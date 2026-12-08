@@ -1,6 +1,9 @@
 // Words and plan reading the Hill climbs pages share.
-import type { ExperimentStatus } from "../shared/types";
+import { signed } from "../format";
+import type { ExperimentCard, ExperimentStatus } from "../shared/types";
+import { clearsWords } from "./charts/common";
 import type { ChatStatus, ToolStatus } from "./chatTypes";
+import { bestArm } from "./vizTypes";
 
 /** A chat's status in words. Only "Needs you" (orange) and "Failed" (red) take a color. */
 export const CHAT_STATUS_WORDS: Record<ChatStatus, string> = {
@@ -30,6 +33,14 @@ export const STATUS_WORDS: Record<ExperimentStatus, string> = {
   failed: "Failed",
   cancelled: "Cancelled",
 };
+
+/** A card's verdict in a few words at its best arm, such as "labeled +0.22 · beats base", or what
+ * it has instead: no comparison when it finished without one, else no result yet. */
+export function verdictWords(card: ExperimentCard): string {
+  const best = bestArm(card);
+  if (best) return `${best.arm} ${signed(best.delta)} · ${clearsWords(best.clears, best.base).words}`;
+  return card.status === "done" ? "No comparison" : "No result yet";
+}
 
 /** "hidden_answers" → "hidden answers". */
 export const safeguardWords = (safeguard: string) => safeguard.replace(/_/g, " ");
