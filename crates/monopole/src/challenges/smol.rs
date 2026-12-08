@@ -110,10 +110,6 @@ pub trait Machine: Send + Sync {
 }
 
 /// How the guest may use a shared host folder.
-#[allow(
-    dead_code,
-    reason = "only tests share folders until experiments' tool-using steps create machines"
-)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Access {
     ReadOnly,
