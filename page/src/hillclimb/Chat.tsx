@@ -7,6 +7,18 @@ import type { ChatDetail, ChatItem, ChatStatus, PermissionItem, PermissionOption
 import { ExperimentPage } from "./ExperimentPage";
 import { CHAT_STATUS_WORDS, harnessName, TOOL_STATUS_WORDS } from "./words";
 
+const WIDTH_KEY = "monopole.hillclimb.chat-width";
+const MIN_CHAT = 280;
+const MIN_SIDE = 320;
+// Prompting Time sandboxes the page to an opaque origin, where storage may throw; the width then
+// lasts only while the page is open.
+const stored = <T,>(use: () => T): T | undefined => {
+  try {
+    return use();
+  } catch {
+    return undefined;
+  }
+};
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 const TOOL_TONES: Record<ToolStatus, StepTone> = { pending: "neutral", in_progress: "running", completed: "done", failed: "failed" };
@@ -47,6 +59,27 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
   const title = () => chat().items.find((item): item is UserItem => item.kind === "user")?.text ?? "";
   const lastSeq = () => chat().items.at(-1)?.seq;
   const newest = () => chat().experiments[0] ?? null;
+  // The chat column's width, dragged on the divider or moved with the arrow keys, kept per browser.
+  let split: HTMLDivElement | undefined;
+  const [chatWidth, setChatWidth] = createSignal(Number(stored(() => globalThis.localStorage?.getItem(WIDTH_KEY))) || 420);
+  const resize = (width: number) => {
+    const most = (split?.clientWidth ?? 1200) - MIN_SIDE;
+    const next = Math.round(Math.max(MIN_CHAT, Math.min(width, most)));
+    setChatWidth(next);
+    stored(() => globalThis.localStorage?.setItem(WIDTH_KEY, String(next)));
+  };
+  const startResize = (event: PointerEvent) => {
+    const divider = event.currentTarget as HTMLElement;
+    divider.setPointerCapture(event.pointerId);
+    const left = split?.getBoundingClientRect().left ?? 0;
+    const move = (moved: PointerEvent) => resize(moved.clientX - left);
+    const stop = () => {
+      divider.removeEventListener("pointermove", move);
+      divider.removeEventListener("pointerup", stop);
+    };
+    divider.addEventListener("pointermove", move);
+    divider.addEventListener("pointerup", stop);
+  };
   const running = () => chat().status === "running" || chat().status === "waiting";
 
   const [draft, setDraft] = createSignal("");
@@ -127,7 +160,7 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
         ]}
         onMenu={onMenu}
       />
-      <div class="m-hc-split">
+      <div class="m-hc-split" ref={(element: HTMLDivElement) => (split = element)} style={{ "grid-template-columns": `${chatWidth()}px 8px minmax(0, 1fr)` }}>
         <section class="m-hc-chat" aria-label="Chat">
           <Thread label="Conversation">
             <Show when={chat().items.length === 0}>
@@ -161,6 +194,22 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
             notice={notice() ? <ErrorNotice title={notice()!.title}>{notice()!.why}</ErrorNotice> : undefined}
           />
         </section>
+        <div
+          class="m-hc-divider"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize the chat"
+          aria-valuemin={MIN_CHAT}
+          aria-valuenow={chatWidth()}
+          tabindex={0}
+          onPointerDown={startResize}
+          onKeyDown={(event) => {
+            const step = event.key === "ArrowLeft" ? -24 : event.key === "ArrowRight" ? 24 : 0;
+            if (!step) return;
+            event.preventDefault();
+            resize(chatWidth() + step);
+          }}
+        />
         <div class="m-hc-side">
           <Show
             when={newest()}
@@ -256,6 +305,7 @@ function Permission(props: { store: PageStore; chatId: string; agent: string; it
   };
   return (
     <ApprovalCard
+      class="m-permission"
       title={props.item.title || "Permission"}
       source={`${props.agent} asks`}
       actions={

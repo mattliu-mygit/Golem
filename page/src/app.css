@@ -991,8 +991,35 @@ ol {
 .m-hc-split {
   display: grid;
   flex: 1;
-  grid-template-columns: minmax(320px, 2fr) minmax(0, 3fr);
   min-block-size: 0;
+}
+
+/* The bar between the chat and the hill climb: drag it, or focus it and use the arrow keys. */
+.m-hc-divider {
+  cursor: col-resize;
+  border-inline: 1px solid transparent;
+  background: var(--s-border-muted);
+  background-clip: content-box;
+  padding-inline: 3px;
+  touch-action: none;
+}
+
+.m-hc-divider:focus-visible {
+  outline: 2px solid var(--s-border-interactive);
+}
+
+/* A permission's options, one per row: long ones such as "Yes, always allow `git remote`
+   commands in all projects" wrap inside the card instead of running past it. */
+.m-permission .sc-approval-actions {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.m-permission .sc-approval-actions .sc-button {
+  justify-content: flex-start;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .m-hc-chat {
