@@ -138,34 +138,26 @@ fn existing_scores(
 }
 
 /// Writes each target's Scores in one request, 10 at a time; returns (written, errors).
-fn write_scores(reads: &Reads, run_id: &str, pending: &Pending) -> (usize, usize) {
-    let mut written = 0;
-    let mut errors = 0;
-    for chunk in pending.chunks(10) {
-        let results: Vec<(usize, usize)> = std::thread::scope(|scope| {
-            let handles: Vec<_> = chunk
-                .iter()
-                .map(|((kind, id), scores)| {
-                    scope.spawn(move || match reads.write_scores(run_id, kind, id, scores) {
-                        Ok(_) => (scores.len(), 0),
-                        Err(error) => {
-                            eprintln!("Run {run_id} score write failed: {error}");
-                            (0, scores.len())
-                        }
-                    })
+/// Writes one batch of targets' Scores at once; how many Scores it wrote and how many failed.
+fn write_batch(reads: &Reads, run_id: &str, batch: &[(Target, Vec<Score>)]) -> (usize, usize) {
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = batch
+            .iter()
+            .map(|((kind, id), scores)| {
+                scope.spawn(move || match reads.write_scores(run_id, kind, id, scores) {
+                    Ok(_) => (scores.len(), 0),
+                    Err(error) => {
+                        eprintln!("Run {run_id} score write failed: {error}");
+                        (0, scores.len())
+                    }
                 })
-                .collect();
-            handles
-                .into_iter()
-                .map(|h| h.join().unwrap_or((0, 0)))
-                .collect()
-        });
-        for (w, e) in results {
-            written += w;
-            errors += e;
-        }
-    }
-    (written, errors)
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap_or((0, 0)))
+            .fold((0, 0), |(w, e), (bw, be)| (w + bw, e + be))
+    })
 }
 
 /// `run_scoring_stage`: scores the exact pinned cohort.
@@ -280,12 +272,15 @@ pub fn run(context: &Context, reads: &Reads, force: bool) -> StageResult<()> {
         ),
         false,
     )?;
-    let (written, write_errors) = if pending.is_empty() {
-        (0, 0)
-    } else {
-        context.barrier(|| write_scores(reads, &run.run_id, &pending))?
-    };
-    errors += write_errors;
+    // Each batch holds the write barrier only while it writes, so a cancel, or another write to
+    // the run database, waits for one batch rather than for every write.
+    let mut written = 0;
+    for batch in pending.chunks(10) {
+        let (batch_written, batch_errors) =
+            context.barrier(|| write_batch(reads, &run.run_id, batch))?;
+        written += batch_written;
+        errors += batch_errors;
+    }
 
     context.require_active()?;
     let label = if errors == 1 { "error" } else { "errors" };

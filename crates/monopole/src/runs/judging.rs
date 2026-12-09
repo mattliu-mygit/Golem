@@ -898,8 +898,10 @@ fn write_judge_scores(
         catalog: &catalog,
         names: reads.names,
     };
-    context.barrier(|| {
-        for (sid, scores) in &writes {
+    // Each session's write holds the write barrier only while it writes, so a cancel, or another
+    // write to the run database, waits for one session rather than for every write.
+    for (sid, scores) in &writes {
+        context.barrier(|| {
             let written = writer.write_scores(context.run_id, "trajectory", sid, scores);
             let mut state = judging.state.lock().unwrap();
             match written {
@@ -909,8 +911,9 @@ fn write_judge_scores(
                     eprintln!("Run {} judge score write failed: {error}", context.run_id);
                 }
             }
-        }
-    })
+        })?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
