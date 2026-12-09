@@ -20,6 +20,20 @@
 //! Every other notification, such as Devin's `_cognition.ai/*`, is ignored, and every other
 //! request the agent makes, such as `fs/read_text_file`, gets a JSON-RPC error: the client
 //! declares no capabilities.
+//!
+//! Cursor's `agent acp` adds, from Cursor's docs and not checked live:
+//!
+//! ```text
+//! ← session/new or session/load fails while Cursor isn't signed in; initialize's authMethods
+//!   lists cursor_login
+//! → authenticate {methodId: "cursor_login"}, then the session/new or session/load again
+//! ← cursor/ask_question (a request: a multiple-choice question for the user)
+//! ← cursor/create_plan (a request: a plan the user approves or rejects)
+//! ← cursor/update_todos, cursor/task, cursor/generate_image (notifications, ignored)
+//! ```
+//!
+//! The two requests must be answered. Their params and answers are guesses (`question`, `plan`,
+//! and `cursor_answer`), and the host logs any params field they don't read.
 
 use std::io::{BufRead, Write};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
@@ -135,14 +149,19 @@ pub struct PermissionOption {
     pub kind: String,
 }
 
-/// A `session/request_permission` request: what the agent wants to do and the answers it offers.
+/// A request the user answers in the page, with one of its options: a
+/// `session/request_permission` request (what the agent wants to do), a Cursor question, or a
+/// Cursor plan.
 #[derive(Debug, PartialEq)]
 pub struct Permission {
-    /// The tool call's title, empty when the request names none.
+    /// The tool call's title, the question, or the plan's name; empty when the request names
+    /// none.
     pub title: String,
     /// The tool call the request is about, whose earlier `tool_call` update may carry the title.
     pub tool_call_id: Option<String>,
     pub options: Vec<PermissionOption>,
+    /// A plan's text, in Markdown, or the questions after a question request's first.
+    pub text: Option<String>,
 }
 
 pub fn permission(params: &Value) -> Permission {
@@ -168,7 +187,222 @@ pub fn permission(params: &Value) -> Permission {
             .as_str()
             .map(str::to_string),
         options,
+        text: None,
     }
+}
+
+/// Cursor's login, which `authenticate` names.
+pub const CURSOR_LOGIN: &str = "cursor_login";
+pub const ASK_QUESTION: &str = "cursor/ask_question";
+pub const CREATE_PLAN: &str = "cursor/create_plan";
+
+/// The item kind of a request the user answers in the page, by the request's method.
+pub fn asked_kind(method: &str) -> Option<&'static str> {
+    match method {
+        "session/request_permission" => Some("permission"),
+        ASK_QUESTION => Some("question"),
+        CREATE_PLAN => Some("plan"),
+        _ => None,
+    }
+}
+
+/// The login method to `authenticate` with when opening a session fails for want of one: Cursor's,
+/// when initialize's result lists it.
+pub fn login_method(initialized: &Value) -> Option<&'static str> {
+    let listed = [
+        &initialized["authMethods"],
+        &initialized["agentCapabilities"]["authMethods"],
+    ];
+    listed
+        .into_iter()
+        .filter_map(Value::as_array)
+        .flatten()
+        .any(|method| method["id"] == CURSOR_LOGIN || method["methodId"] == CURSOR_LOGIN)
+        .then_some(CURSOR_LOGIN)
+}
+
+/// Whether an error opening a session says the agent wants a login, as ACP's auth_required
+/// ("Authentication required") does.
+pub fn needs_login(error: &str) -> bool {
+    let lower = error.to_lowercase();
+    ["auth", "login", "logged in", "sign in"]
+        .iter()
+        .any(|words| lower.contains(words))
+}
+
+/// The keys of `object` that aren't `known`, as `prefix.key`.
+fn unknown_keys(object: &Value, known: &[&str], prefix: &str) -> Vec<String> {
+    object
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(key, _)| key)
+        .filter(|key| !known.contains(&key.as_str()))
+        .map(|key| format!("{prefix}{key}"))
+        .collect()
+}
+
+/// The first text among `object`'s `keys`.
+fn first_text(object: &Value, keys: &[&str]) -> Option<String> {
+    keys.iter()
+        .find_map(|key| object[*key].as_str())
+        .map(str::to_string)
+}
+
+const QUESTION_KEYS: [&str; 7] = [
+    "sessionId",
+    "toolCallId",
+    "title",
+    "questions",
+    "question",
+    "prompt",
+    "options",
+];
+const QUESTION_ITEM_KEYS: [&str; 7] = [
+    "id",
+    "prompt",
+    "question",
+    "title",
+    "options",
+    "allowMultiple",
+    "allow_multiple",
+];
+
+/// A `cursor/ask_question` request, and the params fields it didn't read. Guessed shape:
+/// `{toolCallId, title, questions: [{id, prompt, options: [{id, label}], allowMultiple}]}`, or one
+/// question's fields at the top. The page answers the first question with one option; later
+/// questions show in `text`, for the user to answer in their next message.
+pub fn question(params: &Value) -> (Permission, Vec<String>) {
+    let questions: Vec<&Value> = match params["questions"].as_array() {
+        Some(list) => list.iter().collect(),
+        None => vec![params],
+    };
+    let first = questions.first().copied().unwrap_or(&Value::Null);
+    let options = first["options"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|option| {
+            let option_id = first_text(option, &["id", "optionId", "value"])?;
+            Some(PermissionOption {
+                name: first_text(option, &["label", "name", "title"])
+                    .unwrap_or_else(|| option_id.clone()),
+                option_id,
+                kind: String::new(),
+            })
+        })
+        .collect();
+    let title = first_text(first, &["prompt", "question", "title"])
+        .or_else(|| first_text(params, &["title"]))
+        .unwrap_or_default();
+    let later: Vec<String> = questions
+        .iter()
+        .skip(1)
+        .filter_map(|asked| first_text(asked, &["prompt", "question", "title"]))
+        .map(|asked| format!("- {asked}"))
+        .collect();
+    let text = (!later.is_empty()).then(|| {
+        format!(
+            "Only the first question can be answered here; answer these in your next message:\n\n{}",
+            later.join("\n")
+        )
+    });
+    let mut unknown = unknown_keys(params, &QUESTION_KEYS, "");
+    if params["questions"].is_array() {
+        unknown.extend(unknown_keys(first, &QUESTION_ITEM_KEYS, "questions[0]."));
+    }
+    let asked = Permission {
+        title,
+        tool_call_id: first_text(params, &["toolCallId"]),
+        options,
+        text,
+    };
+    (asked, unknown)
+}
+
+const PLAN_KEYS: [&str; 9] = [
+    "sessionId",
+    "toolCallId",
+    "name",
+    "title",
+    "overview",
+    "plan",
+    "content",
+    "text",
+    "todos",
+];
+
+/// A `cursor/create_plan` request, and the params fields it didn't read. Guessed shape:
+/// `{toolCallId, name, overview, plan (Markdown), todos: [{content}]}`. It offers Approve and
+/// Reject.
+pub fn plan(params: &Value) -> (Permission, Vec<String>) {
+    let mut parts: Vec<String> = ["overview", "plan", "content", "text"]
+        .iter()
+        .filter_map(|key| params[*key].as_str())
+        .filter(|part| !part.trim().is_empty())
+        .map(str::to_string)
+        .collect();
+    let todos: Vec<String> = params["todos"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|todo| {
+            todo.as_str()
+                .map(str::to_string)
+                .or_else(|| first_text(todo, &["content", "title", "text"]))
+        })
+        .map(|todo| format!("- {todo}"))
+        .collect();
+    if !todos.is_empty() {
+        parts.push(todos.join("\n"));
+    }
+    let option = |option_id: &str, name: &str, kind: &str| PermissionOption {
+        option_id: option_id.into(),
+        name: name.into(),
+        kind: kind.into(),
+    };
+    let asked = Permission {
+        title: first_text(params, &["name", "title"]).unwrap_or_default(),
+        tool_call_id: first_text(params, &["toolCallId"]),
+        options: vec![
+            option("approve", "Approve", "allow_once"),
+            option("reject", "Reject", "reject_once"),
+        ],
+        text: (!parts.is_empty()).then(|| parts.join("\n\n")),
+    };
+    (asked, unknown_keys(params, &PLAN_KEYS, ""))
+}
+
+/// The answer to a request the user answered in the page, of item kind `kind` (permission,
+/// question, or plan) with request params `params`: the option chosen, or none when the turn's
+/// cancel left it unanswered.
+pub fn answer(kind: &str, params: &Value, option_id: Option<&str>) -> Value {
+    match (kind, option_id) {
+        (_, None) => cancelled(),
+        ("permission", Some(option_id)) => selected(option_id),
+        (_, Some(option_id)) => cursor_answer(kind, params, option_id),
+    }
+}
+
+/// The answer to a Cursor question or plan the user answered. A guess, unverified against
+/// Cursor, in ACP's outcome style: a question's `{"outcome": {"outcome": "answered", "answers":
+/// [{"questionId", "selectedOptionIds": [option]}]}}`, naming the first question, and a plan's
+/// `{"outcome": {"outcome": "accepted"}}` or `{"outcome": {"outcome": "rejected"}}`. If Cursor
+/// wants another shape, this is the one place to change.
+fn cursor_answer(kind: &str, params: &Value, option_id: &str) -> Value {
+    if kind == "plan" {
+        let outcome = if option_id == "approve" {
+            "accepted"
+        } else {
+            "rejected"
+        };
+        return json!({"outcome": {"outcome": outcome}});
+    }
+    let question_id = params["questions"][0]["id"]
+        .as_str()
+        .or_else(|| params["id"].as_str());
+    json!({"outcome": {"outcome": "answered",
+                       "answers": [{"questionId": question_id, "selectedOptionIds": [option_id]}]}})
 }
 
 /// A request ID as text: a string as it is, a number in decimal.
@@ -438,6 +672,101 @@ mod tests {
         assert_eq!(request_key(&json!("r-1")), "r-1");
         assert_eq!(selected("allow")["outcome"]["optionId"], "allow");
         assert_eq!(cancelled()["outcome"]["outcome"], "cancelled");
+    }
+
+    #[test]
+    fn a_cursor_question_offers_its_first_questions_options_and_logs_what_it_doesnt_read() {
+        let params = json!({
+            "sessionId": "s", "toolCallId": "t1", "urgency": "high",
+            "questions": [
+                {"id": "q1", "prompt": "Which split?", "hint": "x",
+                 "options": [{"id": "dev", "label": "Dev"}, {"id": "test"}, {"label": "no id"}]},
+                {"id": "q2", "prompt": "How many judges?"},
+            ],
+        });
+        let (asked, unknown) = question(&params);
+        assert_eq!(asked.title, "Which split?");
+        assert_eq!(asked.tool_call_id.as_deref(), Some("t1"));
+        assert_eq!(
+            asked.options,
+            [
+                PermissionOption {
+                    option_id: "dev".into(),
+                    name: "Dev".into(),
+                    kind: String::new(),
+                },
+                PermissionOption {
+                    option_id: "test".into(),
+                    name: "test".into(),
+                    kind: String::new(),
+                },
+            ]
+        );
+        assert!(asked.text.unwrap().ends_with("- How many judges?"));
+        assert_eq!(unknown, ["urgency", "questions[0].hint"]);
+        assert_eq!(
+            answer("question", &params, Some("dev")),
+            json!({"outcome": {"outcome": "answered",
+                               "answers": [{"questionId": "q1", "selectedOptionIds": ["dev"]}]}})
+        );
+        assert_eq!(answer("question", &params, None), cancelled());
+        // One question's fields at the top read the same.
+        let (flat, unknown) =
+            question(&json!({"question": "Go on?", "options": [{"optionId": "yes"}]}));
+        assert_eq!(
+            (flat.title.as_str(), flat.options.len(), flat.text),
+            ("Go on?", 1, None)
+        );
+        assert!(unknown.is_empty());
+    }
+
+    #[test]
+    fn a_cursor_plan_offers_approve_and_reject_and_answers_accepted_or_rejected() {
+        let params = json!({"name": "Hill climb", "overview": "Two arms.",
+                            "plan": "1. Draft\n2. Judge", "todos": [{"content": "Build data"}],
+                            "extra": 1});
+        let (asked, unknown) = plan(&params);
+        assert_eq!(asked.title, "Hill climb");
+        assert_eq!(
+            asked.text.as_deref(),
+            Some("Two arms.\n\n1. Draft\n2. Judge\n\n- Build data")
+        );
+        let offered: Vec<&str> = asked
+            .options
+            .iter()
+            .map(|option| option.option_id.as_str())
+            .collect();
+        assert_eq!(offered, ["approve", "reject"]);
+        assert_eq!(unknown, ["extra"]);
+        assert_eq!(
+            answer("plan", &params, Some("approve")),
+            json!({"outcome": {"outcome": "accepted"}})
+        );
+        assert_eq!(
+            answer("plan", &params, Some("reject")),
+            json!({"outcome": {"outcome": "rejected"}})
+        );
+        assert_eq!(
+            answer("permission", &params, Some("allow")),
+            selected("allow")
+        );
+    }
+
+    #[test]
+    fn only_an_agent_listing_cursor_login_is_signed_in_when_it_asks() {
+        let cursor = json!({"authMethods": [{"id": "cursor_login", "name": "Cursor"}]});
+        assert_eq!(login_method(&cursor), Some(CURSOR_LOGIN));
+        assert_eq!(
+            login_method(&json!({"agentCapabilities": {"authMethods": [{"id": "cursor_login"}]}})),
+            Some(CURSOR_LOGIN)
+        );
+        assert_eq!(login_method(&json!({"authMethods": []})), None);
+        assert_eq!(
+            login_method(&json!({"authMethods": [{"id": "devin"}]})),
+            None
+        );
+        assert!(needs_login("session/new failed: Authentication required"));
+        assert!(!needs_login("session/new failed: no such session"));
     }
 
     /// A writer whose bytes the test reads afterwards.

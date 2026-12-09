@@ -1,13 +1,17 @@
 //! The confined local-CLI judge (`judges/process.py`, `judges/cli_backend.py`): one enum of
-//! providers (claude, codex, devin) and, for each, how one attempt runs its CLI and how its
-//! stdout carries the answer.
+//! providers (claude, codex, devin, cursor) and, for each, how one attempt runs its CLI and how
+//! its stdout carries the answer.
 //!
 //! Isolation (AGENTS.md): the child gets only platform essentials and stored credential
 //! locations, never parent secrets or token/proxy variables. Claude runs tool-disabled. Codex
 //! gets an isolated `HOME`, a `CODEX_HOME` outside its readable workspace, and a deny-by-default
 //! permission profile. Devin, which can't turn its tools off, gets an isolated `HOME` linking
 //! only its stored login, an explicit `--config` there denying every tool, an empty workspace,
-//! the prompt in a file outside it, and its session deleted when the call ends.
+//! the prompt in a file outside it, and its session deleted when the call ends. Cursor's `agent`
+//! runs in its read-only ask mode with a `HOME` and an empty workspace of the call's own: the home
+//! links only Cursor's stored login and holds a `cli-config.json` whose permissions deny every
+//! tool, and the whole folder, with whatever chat the CLI saved in it, is deleted when the call
+//! ends.
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
@@ -33,6 +37,7 @@ pub enum Provider {
     Claude,
     Codex,
     Devin,
+    Cursor,
 }
 
 impl Provider {
@@ -41,6 +46,7 @@ impl Provider {
             "claude" => Provider::Claude,
             "codex" => Provider::Codex,
             "devin" => Provider::Devin,
+            "cursor" => Provider::Cursor,
             _ => return None,
         })
     }
@@ -50,17 +56,23 @@ impl Provider {
             Provider::Claude => "claude",
             Provider::Codex => "codex",
             Provider::Devin => "devin",
+            Provider::Cursor => "cursor",
         }
     }
 
-    /// Claude answers inside a JSON envelope, with a schema-checked `structured_output`.
+    /// Claude and Cursor answer inside a JSON envelope whose `result` is the reply's text.
     fn envelope(self) -> bool {
+        matches!(self, Provider::Claude | Provider::Cursor)
+    }
+
+    /// Only Claude checks a schema itself, answering in the envelope's `structured_output`.
+    fn structured(self) -> bool {
         self == Provider::Claude
     }
 
-    /// Devin can't enforce a schema and often fences the whole JSON reply.
+    /// Devin and Cursor can't enforce a schema and often fence the whole JSON reply.
     fn fenced(self) -> bool {
-        self == Provider::Devin
+        matches!(self, Provider::Devin | Provider::Cursor)
     }
 
     /// Codex reads the output schema from a file in its workspace.
@@ -101,6 +113,32 @@ pub fn devin_judge_config() -> Value {
     })
 }
 
+/// Cursor's stored login under a home, which a judge home links. Unverified: Cursor documents
+/// no location. `agent login` is assumed to keep its token in this file on Linux and in the
+/// macOS keychain on a Mac, which a changed `HOME` doesn't hide; `CURSOR_API_KEY` or
+/// `CURSOR_AUTH_TOKEN`, when set, sign in without either.
+const CURSOR_LOGIN: &str = ".config/cursor/auth.json";
+/// Cursor's CLI settings, under a home.
+const CURSOR_CONFIG: &str = ".cursor/cli-config.json";
+/// The variables that carry a Cursor login, passed on only to Cursor.
+const CURSOR_LOGIN_ENV: [&str; 2] = ["CURSOR_API_KEY", "CURSOR_AUTH_TOKEN"];
+
+/// Cursor's judge settings: the user's `cli-config.json` (`user`, an object, or anything else
+/// for none), which may hold its sign-in details, with permissions that deny every shell
+/// command, read, and write. Ask mode already turns writes and commands off; the deny rules also
+/// keep reads, as of files outside the workspace, from running.
+pub fn cursor_judge_config(user: &Value) -> Value {
+    let mut config = match user {
+        Value::Object(fields) => fields.clone(),
+        _ => Map::from_iter([("version".to_string(), json!(1))]),
+    };
+    config.insert(
+        "permissions".into(),
+        json!({"allow": [], "deny": ["Shell(*)", "Read(**)", "Write(**)"]}),
+    );
+    Value::Object(config)
+}
+
 /// Where judging keeps its CLI state, under the user's home (`_JUDGE_*`).
 #[derive(Debug, Clone)]
 pub struct Paths {
@@ -108,6 +146,7 @@ pub struct Paths {
     pub codex_home: PathBuf,
     pub cwd: PathBuf,
     pub devin_root: PathBuf,
+    pub cursor_root: PathBuf,
 }
 
 impl Paths {
@@ -117,6 +156,7 @@ impl Paths {
             codex_home: home.join(".codex-judge"),
             cwd: home.join(".codex-judge").join("sandbox"),
             devin_root: home.join(".devin-judge"),
+            cursor_root: home.join(".cursor-judge"),
         }
     }
 
@@ -136,6 +176,20 @@ impl Paths {
             .join("devin")
             .join("config.json")
     }
+}
+
+/// Fills `home` as Cursor's isolated home: a link to the stored login under the user's home
+/// `real`, and the judge settings.
+fn cursor_home(real: &Path, home: &Path) -> std::io::Result<()> {
+    link_credential(&real.join(CURSOR_LOGIN), &home.join(CURSOR_LOGIN))?;
+    let user = std::fs::read_to_string(real.join(CURSOR_CONFIG))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or(Value::Null);
+    write_if_changed(
+        &home.join(CURSOR_CONFIG),
+        &dumps(&cursor_judge_config(&user), &PY_DUMPS),
+    )
 }
 
 /// Links a CLI's stored login into an isolated home, leaving an existing link alone.
@@ -202,6 +256,11 @@ pub fn prepare_env(
                 &dumps(&devin_judge_config(), &PY_DUMPS),
             )?;
         }
+        Provider::Cursor => {
+            // The home `providers` checks the sign-in in; each call gets one of its own (attempt).
+            child_home = paths.cursor_root.join("home");
+            cursor_home(&paths.home, &child_home)?;
+        }
         Provider::Claude => {}
     }
     let mut env: BTreeMap<String, String> = PASSTHROUGH_ENV_KEYS
@@ -227,6 +286,13 @@ pub fn prepare_env(
                 env.insert("CLAUDE_CONFIG_DIR".into(), dir.clone());
             }
         }
+        Provider::Cursor => {
+            for key in CURSOR_LOGIN_ENV {
+                if let Some(value) = source.get(key).filter(|v| !v.is_empty()) {
+                    env.insert(key.into(), value.clone());
+                }
+            }
+        }
         Provider::Devin => {}
     }
     Ok(env)
@@ -242,10 +308,11 @@ struct Call {
     schema_path: Option<PathBuf>,
 }
 
-/// Devin's first line. Its config denies every tool, and a denied tool request ends `devin -p`'s
-/// turn at once with no answer, so a model that wants to look at a file named in the prompt (the
-/// A/B task author did, in run-60bffe04) returns nothing.
-const DEVIN_NO_TOOLS: &str = "You have no tools in this call. Any tool request is denied and \
+/// Devin's and Cursor's first line. Their configs deny every tool, and a denied tool request ends
+/// `devin -p`'s turn at once with no answer, so a model that wants to look at a file named in the
+/// prompt (the A/B task author did, in run-60bffe04) returns nothing. Cursor is assumed to act
+/// the same. The line also keeps Cursor's prompt, an argument, from starting with `-`.
+const NO_TOOLS: &str = "You have no tools in this call. Any tool request is denied and \
 ends the call with no answer. Answer from the text below alone.";
 
 impl Call {
@@ -262,18 +329,22 @@ impl Call {
         match provider {
             Provider::Claude => self.user.clone(),
             Provider::Codex => self.prompt(),
-            Provider::Devin => format!("{DEVIN_NO_TOOLS}\n\n{}", self.prompt()),
+            Provider::Devin | Provider::Cursor => format!("{NO_TOOLS}\n\n{}", self.prompt()),
         }
     }
 }
 
-/// One run of a CLI: its command, stdin, and working folder, and what to clean up after it.
+/// One run of a CLI: its command, stdin, environment, and working folder, and what to clean up
+/// after it.
 struct Attempt {
     argv: Vec<String>,
     stdin: String,
     cwd: PathBuf,
+    env: BTreeMap<String, String>,
     /// Devin's prompt file and session export.
     devin: Option<(PathBuf, PathBuf)>,
+    /// Cursor's call folder, holding the call's home and workspace.
+    cursor: Option<PathBuf>,
 }
 
 fn strings(items: &[&str]) -> Vec<String> {
@@ -319,7 +390,9 @@ fn attempt(paths: &Paths, provider: Provider, call: &Call) -> std::io::Result<At
                 argv,
                 stdin: call.user.clone(),
                 cwd,
+                env: call.env.clone(),
                 devin: None,
+                cursor: None,
             }
         }
         Provider::Codex => {
@@ -345,14 +418,16 @@ fn attempt(paths: &Paths, provider: Provider, call: &Call) -> std::io::Result<At
                 argv,
                 stdin: call.prompt(),
                 cwd,
+                env: call.env.clone(),
                 devin: None,
+                cursor: None,
             }
         }
         Provider::Devin => {
             // `devin -p` ignores stdin and a prompt can pass the argv limit, so the prompt is
             // a file, outside the workspace so the workspace stays empty. Each call starts in an
             // empty folder of its own, so a call killed before it writes its export (a timeout or
-            // a cancel) still finds its session with `devin list` there (finish_attempt).
+            // a cancel) still finds its session with `devin list` there (finish_devin).
             let workspaces = paths.devin_root.join("workspace");
             let prompts = paths.devin_root.join("prompts");
             std::fs::create_dir_all(&workspaces)?;
@@ -398,19 +473,78 @@ fn attempt(paths: &Paths, provider: Provider, call: &Call) -> std::io::Result<At
                 argv,
                 stdin: String::new(),
                 cwd: workspace,
+                env: call.env.clone(),
                 devin: Some((path, export)),
+                cursor: None,
+            }
+        }
+        Provider::Cursor => {
+            // A home and an empty workspace of the call's own, under one folder that
+            // finish_attempt deletes, so the chat `agent` saves under its home goes with them,
+            // a call a timeout or cancel kills included. Ask mode is read-only, and the home's
+            // settings deny every tool. The prompt is an argument, as `agent -p` documents it;
+            // a prompt past the system's argument limit fails to start ("Argument list too
+            // long"). `--trust` trusts the empty workspace, which headless runs would otherwise
+            // ask about; the flag is assumed from Cursor's docs, unverified on this CLI version.
+            let calls = paths.cursor_root.join("calls");
+            std::fs::create_dir_all(&calls)?;
+            let folder = tempfile::Builder::new()
+                .prefix("call-")
+                .tempdir_in(&calls)?
+                .keep();
+            let (home, workspace) = (folder.join("home"), folder.join("workspace"));
+            std::fs::create_dir_all(&workspace)?;
+            cursor_home(&paths.home, &home)?;
+            let mut env = call.env.clone();
+            env.insert("HOME".into(), home.display().to_string());
+            // The installed CLI is Grok Build's `agent` (2.0.15): `--tools ""` turns every tool off,
+            // and the prompt goes in a file, so its length never meets the argument limit.
+            let prompt = folder.join("prompt.md");
+            std::fs::write(&prompt, call.sent(provider))?;
+            let argv = strings(&[
+                "agent",
+                "--single",
+                "--output-format",
+                "json",
+                "--model",
+                &call.model,
+                "--tools",
+                "",
+                "--no-memory",
+                "--no-subagents",
+                "--disable-web-search",
+                "--prompt-file",
+                &prompt.display().to_string(),
+            ]);
+            Attempt {
+                argv,
+                stdin: String::new(),
+                cwd: workspace,
+                env,
+                devin: None,
+                cursor: Some(folder),
             }
         }
     })
 }
 
+/// Cleans up after a call: Cursor's call folder (finish_devin for Devin). A failed cleanup never
+/// fails the call.
+fn finish_attempt(attempt: &Attempt) {
+    if let Some(folder) = &attempt.cursor {
+        let _ = std::fs::remove_dir_all(folder);
+    }
+    finish_devin(attempt);
+}
+
 /// Removes Devin's prompt file and its workspace, and deletes the call's session, named by its
 /// export or, for a call killed before writing one, by `devin list` in its workspace, so the judge
-/// home's session store doesn't grow. A failed cleanup never fails the call.
-fn finish_attempt(attempt: &Attempt, env: &BTreeMap<String, String>) {
+/// home's session store doesn't grow.
+fn finish_devin(attempt: &Attempt) {
     let Some((prompt, export)) = &attempt.devin else {
         return;
     };
+    let env = &attempt.env;
     let _ = std::fs::remove_file(prompt);
     let exported = std::fs::read_to_string(export)
         .ok()
@@ -850,10 +984,10 @@ fn run_process(
 
 /// The usage Claude's JSON envelope reports for the answered request: its integer token counts
 /// (`input_tokens`, `output_tokens`, and the cache counts) and its `total_cost_usd` as
-/// `cost_usd`, which Claude Code computes at API prices even under a subscription. Codex and
-/// Devin print no usage Monopole reads, so theirs is empty.
+/// `cost_usd`, which Claude Code computes at API prices even under a subscription. Codex, Devin,
+/// and Cursor print no usage Monopole reads, so theirs is empty.
 fn reported_usage(provider: Provider, stdout: &str) -> Map<String, Value> {
-    if !provider.envelope() {
+    if provider != Provider::Claude {
         return Map::new();
     }
     let Ok(Value::Object(envelope)) = serde_json::from_str::<Value>(stdout) else {
@@ -1063,12 +1197,12 @@ impl CliJudge {
             let ran = run_process(
                 &attempt.argv,
                 &attempt.stdin,
-                &call.env,
+                &attempt.env,
                 &attempt.cwd,
                 self.timeout,
                 &self.cancel,
             );
-            finish_attempt(&attempt, &call.env);
+            finish_attempt(&attempt);
             let (stdout, stderr, code) = ran?;
             let elapsed = started.elapsed();
             if code == 0 {
@@ -1175,7 +1309,7 @@ impl CliJudge {
         let mut content = stdout.to_string();
         if self.provider.envelope() {
             let envelope: Option<Value> = serde_json::from_str(stdout).ok();
-            if strict {
+            if strict && self.provider.structured() {
                 let Some(structured) = envelope
                     .as_ref()
                     .and_then(|e| e.as_object())
@@ -1235,5 +1369,37 @@ mod tests {
         assert!(reported_usage(Provider::Claude, "not json").is_empty());
         assert!(reported_usage(Provider::Codex, envelope).is_empty());
         assert!(reported_usage(Provider::Devin, envelope).is_empty());
+        assert!(reported_usage(Provider::Cursor, envelope).is_empty());
+    }
+
+    #[test]
+    fn cursors_answer_is_its_envelopes_result_text_with_any_fence_around_it_dropped() {
+        let judge = CliJudge::new(Provider::Cursor);
+        let stdout = json!({
+            "type": "result", "subtype": "success", "is_error": false, "session_id": "s-1",
+            "result": "```json\n{\"score\": 1, \"reason\": \"ok\"}\n```",
+        })
+        .to_string();
+        let (strict, content) = judge.decode_output(&stdout, true);
+        assert_eq!(Value::Object(strict), json!({"score": 1, "reason": "ok"}));
+        assert_eq!(content, "{\"score\": 1, \"reason\": \"ok\"}");
+        let (loose, _) = judge.decode_output(&stdout, false);
+        assert_eq!(loose["score"], 1);
+        // Without an envelope, the whole output is the answer.
+        let (bare, _) = judge.decode_output("{\"score\": 0}", true);
+        assert_eq!(bare["score"], 0);
+    }
+
+    #[test]
+    fn cursors_judge_settings_keep_the_users_but_deny_every_tool() {
+        let user = json!({"version": 1, "authInfo": {"email": "a@b.c"},
+                          "permissions": {"allow": ["Shell(*)"], "deny": []}});
+        let config = cursor_judge_config(&user);
+        assert_eq!(config["authInfo"], user["authInfo"]);
+        assert_eq!(
+            config["permissions"],
+            json!({"allow": [], "deny": ["Shell(*)", "Read(**)", "Write(**)"]})
+        );
+        assert_eq!(cursor_judge_config(&Value::Null)["version"], 1);
     }
 }

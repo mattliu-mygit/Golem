@@ -46,8 +46,8 @@ build the dataset, write plans, read results, and choose the next test.
   "split": "dev",
   "arms": [{"id": "base", "skill_dir": "skills/base"}, {"id": "labeled", "skill_dir": "skills/labeled"}],
   "steps": [
-    {"name": "draft", "type": "draft", "provider": "devin", "model": "<model>"},
-    {"name": "judge", "type": "judge", "provider": "devin", "model": "<model>", "judges": 2,
+    {"name": "draft", "type": "draft", "provider": "cursor", "model": "gemini-4-neon"},
+    {"name": "judge", "type": "judge", "provider": "cursor", "model": "gemini-4-neon", "judges": 2,
      "metrics": ["reasoning", "wording", "shape", "believable"]}
   ],
   "primary_metric": "reasoning",
@@ -57,8 +57,11 @@ build the dataset, write plans, read results, and choose the next test.
 
 - The first arm is the base. A plan has one `draft` step and one `judge` step after it; a
   `custom` step adds a `prompt` with `{{step.field}}` placeholders and a `schema`.
-- `provider` is `claude`, `codex`, or `devin`; `model` is that provider's model name
-  (`provider_model` in `monopole catalog`). Steps never use tools.
+- `provider` is `cursor`, `claude`, `codex`, or `devin`; `model` is that provider's model name
+  (`provider_model` in `monopole catalog`; `agent models` lists Cursor's). Steps never use tools.
+- Draft and judge with Cursor's Gemini 4 Neon, `provider: "cursor"` and
+  `model: "gemini-4-neon"`, unless the user asks for another model. If `agent models` names it
+  differently, use its name there.
 - Run Claude models through Devin: `provider: "devin"` with Devin's Claude names, such as
   `claude-opus-5-5-medium` or `claude-sonnet-5-medium`. Use `provider: "claude"` only when the user
   asks for the `claude` CLI.

@@ -3,8 +3,9 @@
 //! agent text, a tool call, and a permission request the page answers; a cancel stops a turn; and
 //! after a daemon restart the next message loads the chat's session again. A message sent during
 //! a turn waits in the queue, where it can be edited or removed, and runs once the turn ends; a
-//! steer cancels the running turn and runs its message next. Also the chat actions' refusals and
-//! the link from an experiment its agent created.
+//! steer cancels the running turn and runs its message next. A Cursor-like stand-in (`--cursor`)
+//! asks for its login, a question, and a plan's approval. Also the chat actions' refusals and the
+//! link from an experiment its agent created.
 
 mod common;
 
@@ -39,10 +40,15 @@ impl Drop for World {
 impl World {
     /// A run database and settings whose chat harness is the stand-in agent.
     fn new() -> World {
+        World::running(json!(["python3", HARNESS]))
+    }
+
+    /// A run database and settings whose chat harness is the custom `command`.
+    fn running(command: Value) -> World {
         let plugin = Plugin::new();
         plugin.write_state(
             "settings.json",
-            &json!({"chat_harness": "custom", "chat_harness_command": ["python3", HARNESS]}),
+            &json!({"chat_harness": "custom", "chat_harness_command": command}),
         );
         World {
             plugin,
@@ -327,6 +333,96 @@ fn a_chat_streams_the_agents_reply_asks_permission_in_the_page_and_survives_a_re
         "a loaded session gets no skill again"
     );
     assert_eq!(world.events(&id, "started").len(), 2);
+    stop(daemon);
+}
+
+#[test]
+fn a_cursor_like_agent_signs_in_when_asked_and_gets_its_question_and_plan_answered_in_the_page() {
+    let world = World::running(json!(["python3", HARNESS, "--cursor"]));
+    let daemon = world.daemon();
+    let id = world.new_chat();
+    world.send(&id, "Plan a hill climb");
+
+    // session/new asked for a login, so the host authenticated once and asked again.
+    let asked = world.wait_for(&id, "needs_you");
+    let auth = world.events(&id, "authenticate");
+    assert_eq!(auth.len(), 1);
+    assert_eq!(auth[0]["params"], json!({"methodId": "cursor_login"}));
+    assert_eq!(world.events(&id, "new").len(), 2);
+    // cursor/update_todos is ignored; the question is an item with its options.
+    assert_eq!(
+        items(&asked),
+        [
+            json!({"seq": 1, "kind": "user", "text": "Plan a hill climb"}),
+            json!({"seq": 2, "kind": "question", "request_id": "201", "title": "Which split?",
+                   "options": [{"option_id": "dev", "name": "Dev", "kind": ""},
+                               {"option_id": "test", "name": "Test", "kind": ""}],
+                   "status": "waiting"}),
+        ]
+    );
+    world
+        .plugin
+        .run(&[
+            "chat-approve",
+            "--item",
+            &id,
+            "--request",
+            "201",
+            "--option",
+            "dev",
+        ])
+        .json();
+
+    // The answer brings the plan, which the page approves.
+    let planned = world.wait_until(&id, "the plan", |chat| {
+        chat["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["kind"] == "plan" && item["status"] == "waiting")
+    });
+    assert_eq!(
+        items(&planned)[2],
+        json!({"seq": 3, "kind": "plan", "request_id": "202", "title": "Hill climb",
+               "text": "Two arms.\n\n1. Draft\n2. Judge",
+               "options": [{"option_id": "approve", "name": "Approve", "kind": "allow_once"},
+                           {"option_id": "reject", "name": "Reject", "kind": "reject_once"}],
+               "status": "waiting"})
+    );
+    world
+        .plugin
+        .run(&[
+            "chat-approve",
+            "--item",
+            &id,
+            "--request",
+            "202",
+            "--option",
+            "approve",
+        ])
+        .json();
+    let done = world.wait_for(&id, "idle");
+    assert_eq!(done["error"], Value::Null);
+    assert_eq!(
+        items(&done).last().unwrap(),
+        &json!({"seq": 4, "kind": "agent", "text": "Plan accepted."})
+    );
+    let answers = world.events(&id, "answer");
+    let result = |request: i64| {
+        answers
+            .iter()
+            .find(|answer| answer["id"] == request)
+            .map(|answer| answer["result"].clone())
+    };
+    assert_eq!(
+        result(201),
+        Some(json!({"outcome": {"outcome": "answered",
+                                "answers": [{"questionId": "q1", "selectedOptionIds": ["dev"]}]}}))
+    );
+    assert_eq!(
+        result(202),
+        Some(json!({"outcome": {"outcome": "accepted"}}))
+    );
     stop(daemon);
 }
 

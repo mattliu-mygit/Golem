@@ -1,7 +1,8 @@
 #!/bin/sh
-# A stand-in for the claude, codex, and devin CLIs in judge tests (scripts/golden_cli_providers.py
-# and crates/eval/tests/cli_providers.rs). Each call records, under dump/<n>/ beside this script,
-# its name, argv (NUL-separated), environment, working folder, stdin, the files its flags name,
+# A stand-in for the claude, codex, devin, and Cursor's agent CLIs in judge tests
+# (scripts/golden_cli_providers.py and crates/eval/tests/cli_providers.rs). Each call records,
+# under dump/<n>/ beside this script, its name, argv (NUL-separated), environment, working folder,
+# stdin, the files its flags name (and, for agent, its HOME's .cursor/cli-config.json as config),
 # and its HOME's tree; then it answers with answers/<k>.out, .err, and .code, k counting the calls
 # that aren't `devin rm`. A `--export` file gets a session ID, as Devin writes one.
 dir=$(cd "$(dirname "$0")" && pwd)
@@ -24,6 +25,8 @@ for arg in "$@"; do
   esac
   prev="$arg"
 done
+[ "$(basename "$0")" = agent ] && [ -f "$HOME/.cursor/cli-config.json" ] &&
+  cp "$HOME/.cursor/cli-config.json" "$out/config"
 (cd "$HOME" && find . | LC_ALL=C sort) >"$out/home"
 (cd "$HOME" && find . -type l | LC_ALL=C sort | while read -r link; do
   printf '%s -> %s\n' "$link" "$(readlink "$link")"

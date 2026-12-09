@@ -10,7 +10,8 @@
 //! `CREATE TABLE IF NOT EXISTS` would not add the column.
 //!
 //! A chat's status: idle → waiting (chat-send saved the user's text) → running (the daemon sent
-//! it to the agent) ⇄ needs_you (the agent asks a permission) → idle when the turn ends.
+//! it to the agent) ⇄ needs_you (the agent asks a permission, a question, or approval of a plan)
+//! → idle when the turn ends.
 //! chat-cancel moves a waiting chat back to idle, and a running one to cancelling until the agent
 //! stops. As for experiments, the daemon claims a waiting chat through `claim` (NULL = no host).
 //!
@@ -23,8 +24,9 @@
 //! An item's `kind` and fields: `user` or `agent` (`text`; an agent's consecutive text chunks
 //! merge into one item), `tool` (`tool_call_id`, `title`, `tool_kind`, `status`), `permission`
 //! (`request_id`, `title`, `options`, `status` waiting, answered, or cancelled, and `answer`, the
-//! option chosen), or `error` (`text`). chat-read shows each queued message after them as a
-//! `queued` item (`queue_id`, `text`, `status` queued).
+//! option chosen), `question` and `plan` (a Cursor question or plan: a permission's fields, and a
+//! plan's Markdown, or a question's later questions, as `text`), or `error` (`text`). chat-read
+//! shows each queued message after them as a `queued` item (`queue_id`, `text`, `status` queued).
 //!
 //! These tables share the run database's schema version (`runs::store::SCHEMA_VERSION`): change
 //! them only together with a bump there. A new table needs none, since `CREATE TABLE IF NOT
@@ -87,6 +89,8 @@ CREATE TABLE IF NOT EXISTS chat_queue (
 
 /// The statuses of a chat whose turn the daemon has yet to end.
 const UNFINISHED: &str = "('waiting', 'running', 'needs_you', 'cancelling')";
+/// The kinds of item the user answers with one of its options.
+const ASKED: &str = "('permission', 'question', 'plan')";
 
 /// One `chats` row.
 #[derive(Debug, Clone)]
@@ -519,12 +523,14 @@ impl ChatStore {
         Ok(changed == 1)
     }
 
-    /// Marks the permission requests still waiting for an answer cancelled.
+    /// Marks the requests still waiting for an answer cancelled.
     fn close_permissions(connection: &Connection, id: &str) -> StoreResult<()> {
         connection.execute(
-            "UPDATE chat_items SET json = json_set(json, '$.status', 'cancelled') \
-             WHERE chat_id = ? AND kind = 'permission' \
-             AND json_extract(json, '$.status') = 'waiting'",
+            &format!(
+                "UPDATE chat_items SET json = json_set(json, '$.status', 'cancelled') \
+                 WHERE chat_id = ? AND kind IN {ASKED} \
+                 AND json_extract(json, '$.status') = 'waiting'"
+            ),
             params![id],
         )?;
         Ok(())
@@ -614,23 +620,25 @@ impl ChatStore {
         Ok(())
     }
 
-    /// Saves the user's answer, one of its options, to the permission request `request_id` that
-    /// waits for one; the daemon passes it to the agent.
+    /// Saves the user's answer, one of its options, to the request `request_id` (a permission
+    /// request, question, or plan) that waits for one; the daemon passes it to the agent.
     pub fn approve(&self, id: &str, request_id: &str, option_id: &str) -> StoreResult<()> {
         let mut connection = self.lock();
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let found: Option<(i64, String)> = transaction
             .query_row(
-                "SELECT seq, json FROM chat_items WHERE chat_id = ? AND kind = 'permission' \
-                 AND json_extract(json, '$.request_id') = ? \
-                 AND json_extract(json, '$.status') = 'waiting' ORDER BY seq DESC LIMIT 1",
+                &format!(
+                    "SELECT seq, json FROM chat_items WHERE chat_id = ? AND kind IN {ASKED} \
+                     AND json_extract(json, '$.request_id') = ? \
+                     AND json_extract(json, '$.status') = 'waiting' ORDER BY seq DESC LIMIT 1"
+                ),
                 params![id, request_id],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
         let Some((seq, text)) = found else {
             return Err(StoreError::Conflict(format!(
-                "Chat {id} has no permission request {request_id} waiting for an answer."
+                "Chat {id} has no request {request_id} waiting for an answer."
             )));
         };
         let mut item: Value = serde_json::from_str(&text).unwrap_or_default();
@@ -642,7 +650,7 @@ impl ChatStore {
             .collect();
         if !offered.contains(&option_id) {
             return Err(StoreError::Invalid(format!(
-                "Permission request {request_id} has no option {option_id}; its options are {}.",
+                "Request {request_id} has no option {option_id}; its options are {}.",
                 offered.join(", ")
             )));
         }
@@ -988,6 +996,42 @@ mod tests {
         );
         assert!(matches!(
             store.approve("chat-1", "7", "allow"),
+            Err(StoreError::Conflict(_))
+        ));
+    }
+
+    #[test]
+    fn a_question_or_plan_is_answered_like_a_permission_and_an_ended_turn_closes_them() {
+        let (_folder, store) = store();
+        store.create("chat-1", &json!("cursor")).unwrap();
+        let ask = |kind: &str, request: &str, option: &str| {
+            let item = json!({"request_id": request, "title": "?", "status": "waiting",
+                              "options": [{"option_id": option, "name": option, "kind": ""}]});
+            store.add_item("chat-1", kind, &item).unwrap()
+        };
+        let question = ask("question", "q", "dev");
+        let plan = ask("plan", "p", "approve");
+        store.approve("chat-1", "q", "dev").unwrap();
+        assert_eq!(
+            store.item("chat-1", question).unwrap().unwrap()["answer"],
+            "dev"
+        );
+        store.send("chat-1", "go").unwrap();
+        store.end_turn("chat-1", None).unwrap();
+        assert_eq!(
+            store.item("chat-1", plan).unwrap().unwrap()["status"],
+            "cancelled"
+        );
+        // Any other kind of item is no request.
+        store
+            .add_item(
+                "chat-1",
+                "tool",
+                &json!({"request_id": "t", "status": "waiting"}),
+            )
+            .unwrap();
+        assert!(matches!(
+            store.approve("chat-1", "t", "x"),
             Err(StoreError::Conflict(_))
         ));
     }

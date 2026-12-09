@@ -536,8 +536,9 @@ stop runs. Each tab's header carries its actions as buttons and one ⋯ menu.
   low–high range of calls, tokens, and dollars per step, counted from the
   prompts Monopole builds from the dataset and skills, with each step's
   output per call from past experiments' recorded usage or a default, and
-  dollars at the API list prices in Monopole's catalog. Devin steps, tool-using
-  steps, and models without a price get no dollar figure and say why, and the
+  dollars at the API list prices in Monopole's catalog. Devin and Cursor steps,
+  which their own plans bill, tool-using steps, and models without a price get
+  no dollar figure and say why, and the
   estimate lists its assumptions. Start's confirmation shows the estimate and
   records it; the page then shows it beside what the finished calls spent,
   which only Claude reports. The estimate is labeled as one and never blocks a
@@ -548,9 +549,13 @@ stop runs. Each tab's header carries its actions as buttons and one ⋯ menu.
   The page's chat on the left talks to the same orchestrator agent, hosted by
   Monopole's daemon as a live ACP session in the harness the `chat_harness`
   setting names (Devin by default, Claude Code or Codex through their ACP
-  adapters at the npm versions Monopole pins, or any command that speaks ACP
-  over stdio). A chat keeps its
-  harness. The agent runs in the chat's own folder with its own tools and
+  adapters at the npm versions Monopole pins, Cursor's `agent acp`, or any
+  command that speaks ACP over stdio; `chat_harness_model` picks Devin's or
+  Cursor's model). A chat keeps its
+  harness and model. Cursor signs in through ACP's `authenticate` only when
+  opening a session says it must, and its multiple-choice questions and plans
+  to approve come into the chat as cards the user answers like a permission
+  request. The agent runs in the chat's own folder with its own tools and
   sign-in; its first prompt carries the hill-climb skill, and experiments it
   creates link to the chat. The right side shows the newest one until the user
   picks another of the chat's experiments, which stays picked while the agent
@@ -593,7 +598,8 @@ stop runs. Each tab's header carries its actions as buttons and one ⋯ menu.
   confirmation, is refused with a request to check fewer runs.
 - **Providers** shows the last sign-in check and offers Check, Sign in for the
   Claude, Codex, and Devin CLIs, Codex's device-code sign-in, and fields for the
-  W&B and OpenAI keys.
+  W&B and OpenAI keys. Cursor's CLI is checked but has no Sign in; the user runs
+  `agent login`.
 - **Tools** runs deterministic scoring, a date-range backfill, and a regression
   check that posts to the configured alert webhook, and shows analysis's
   subagent, judge-agreement, and segment insights as tables.

@@ -424,6 +424,16 @@ call's own, and each call's Devin session is deleted when the call ends, also
 when a timeout or cancel kills it before it names its session (then `devin list`
 in its folder names it).
 
+Cursor's CLI, `agent`, runs hill-climb experiment steps only; it is not in the
+run catalog. Each call runs `agent -p` in Cursor's read-only ask mode, from an
+empty workspace, with a `HOME` of the call's own that links only Cursor's stored
+login and holds the user's Cursor CLI settings with permissions that deny every
+shell command, read, and write. The prompt opens with the same no-tools line as
+Devin's. `CURSOR_API_KEY` and `CURSOR_AUTH_TOKEN` pass to Cursor alone. The
+call's folder, with any chat Cursor saved in its home, is deleted when the call
+ends, also when a timeout or cancel kills it. Where `agent login` keeps its
+token, and whether ask mode honors the deny rules, were not checked live.
+
 The short bootstrap instruction authorizes only reading the named prompt and
 returning its requested response. The prompt file contains, after Devin's
 no-tools line, the complete system instruction, response-schema instruction, and

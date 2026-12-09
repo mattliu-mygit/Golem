@@ -8,8 +8,15 @@ text chunks, a tool call and its completed update, asks for fs/read_text_file (w
 must refuse), then asks permission; the answer adds a chunk naming the option chosen and ends the
 turn with end_turn. A prompt whose text contains "slow" holds its turn until session/cancel.
 
+With --cursor it acts as Cursor's `agent acp` is documented to: initialize lists the
+cursor_login auth method, and session/new fails with "Authentication required" until the client
+calls authenticate. A prompt then sends a cursor/update_todos notification (which the client
+ignores) and asks cursor/ask_question; the answer brings cursor/create_plan, and the plan's answer
+adds a chunk naming its outcome and ends the turn.
+
 It appends what it saw to harness.jsonl in its working folder: its start (MONOPOLE_CHAT_ID, the
-folder, ACP_BACKEND), each session it opened, each prompt's blocks, and each answer it got.
+folder, ACP_BACKEND), each session it opened, each prompt's blocks, each authenticate, and each
+answer it got.
 """
 
 import json
@@ -17,6 +24,8 @@ import os
 import sys
 
 SESSION = "sess-1"
+CURSOR = "--cursor" in sys.argv[1:]
+signed_in = not CURSOR
 
 
 def send(message):
@@ -51,10 +60,20 @@ for line in sys.stdin:
     method = message.get("method")
     if method == "initialize":
         send({"method": "_cognition.ai/hello", "params": {}})
+        methods = [{"id": "cursor_login", "name": "Cursor login"}] if CURSOR else []
         send({"id": message["id"], "result": {
-            "protocolVersion": 1, "agentCapabilities": {"loadSession": True}, "authMethods": []}})
+            "protocolVersion": 1, "agentCapabilities": {"loadSession": True},
+            "authMethods": methods}})
+    elif method == "authenticate":
+        log({"event": "authenticate", "params": message["params"]})
+        signed_in = True
+        send({"id": message["id"], "result": {}})
     elif method == "session/new":
         log({"event": "new", "params": message["params"]})
+        if not signed_in:
+            send({"id": message["id"],
+                  "error": {"code": -32000, "message": "Authentication required"}})
+            continue
         send({"id": message["id"], "result": {"sessionId": SESSION, "modes": {
             "currentModeId": "smart", "availableModes": [{"id": "smart", "name": "Smart"}]}}})
     elif method == "session/load":
@@ -66,6 +85,14 @@ for line in sys.stdin:
         blocks = message["params"]["prompt"]
         log({"event": "prompt", "prompt": blocks})
         if "slow" in blocks[-1]["text"]:
+            continue
+        if CURSOR:
+            send({"method": "cursor/update_todos",
+                  "params": {"sessionId": SESSION, "todos": [{"content": "Build data"}]}})
+            send({"id": 201, "method": "cursor/ask_question", "params": {
+                "sessionId": SESSION, "toolCallId": "ask-1", "questions": [
+                    {"id": "q1", "prompt": "Which split?",
+                     "options": [{"id": "dev", "label": "Dev"}, {"id": "test", "label": "Test"}]}]}})
             continue
         chunk("Hello ")
         chunk("world.")
@@ -95,6 +122,14 @@ for line in sys.stdin:
                 send({"id": prompt_id, "result": {"stopReason": "end_turn"}})
             else:
                 send({"id": prompt_id, "result": {"stopReason": "cancelled"}})
+            prompt_id = None
+        elif message["id"] == 201 and prompt_id is not None:
+            send({"id": 202, "method": "cursor/create_plan", "params": {
+                "sessionId": SESSION, "name": "Hill climb", "overview": "Two arms.",
+                "plan": "1. Draft\n2. Judge"}})
+        elif message["id"] == 202 and prompt_id is not None:
+            chunk("Plan " + message["result"]["outcome"]["outcome"] + ".")
+            send({"id": prompt_id, "result": {"stopReason": "end_turn"}})
             prompt_id = None
     elif "id" in message:
         send({"id": message["id"], "error": {"code": -32601, "message": "unknown " + method}})

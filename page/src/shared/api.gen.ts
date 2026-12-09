@@ -21,7 +21,7 @@ export type ChallengeResult = { baseline: ArmResult | null, candidate: ArmResult
 
 export type ChatCardResponse = { chat_id: string, created_at: string, harness: string, status: "idle" | "waiting" | "running" | "needs_you" | "cancelling", title: string, experiments: Array<string>, };
 
-export type ChatItemResponse = { answer?: string, at: string, kind: "user" | "agent" | "tool" | "permission" | "error" | "queued", options?: Array<ChatPermissionOptionResponse>, queue_id?: string, request_id?: string, seq: number, status?: string, text?: string, title?: string, tool_call_id?: string, tool_kind?: string, };
+export type ChatItemResponse = { answer?: string, at: string, kind: "user" | "agent" | "tool" | "permission" | "question" | "plan" | "error" | "queued", options?: Array<ChatPermissionOptionResponse>, queue_id?: string, request_id?: string, seq: number, status?: string, text?: string, title?: string, tool_call_id?: string, tool_kind?: string, };
 
 export type ChatListResponse = { chats: Array<ChatCardResponse>, format: 1, };
 

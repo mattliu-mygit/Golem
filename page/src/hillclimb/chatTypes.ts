@@ -49,14 +49,18 @@ export interface PermissionOption {
   kind: string;
 }
 
-/** The agent asks permission; `answer` is the chosen option's id, or null until it is answered. */
+/** The agent asks permission, asks the user a multiple-choice question (Cursor's
+ * cursor/ask_question), or asks approval of a plan (Cursor's cursor/create_plan, with Approve and
+ * Reject); `answer` is the chosen option's id, or null until it is answered. `text` is a plan's
+ * Markdown, or the questions after a question's first. */
 export interface PermissionItem extends ItemBase {
-  kind: "permission";
+  kind: "permission" | "question" | "plan";
   request_id: string;
   title: string;
   options: PermissionOption[];
   status: "waiting" | "answered" | "cancelled";
   answer?: string;
+  text?: string;
 }
 
 /** Why something failed, such as the harness exiting. */
