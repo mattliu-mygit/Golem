@@ -1000,7 +1000,8 @@ impl Store {
 
     /// Runs `work` (external writes, such as Score writes to CES) inside a write transaction
     /// that first checks the run is still in `expected`, so a cancel waits for the writes to
-    /// finish instead of landing among them.
+    /// finish instead of landing among them. Every other write to the database waits too, and
+    /// fails after the 5 s busy timeout, so callers keep `work` to one batch of requests.
     pub fn with_write_barrier<T>(
         &self,
         run_id: &str,
