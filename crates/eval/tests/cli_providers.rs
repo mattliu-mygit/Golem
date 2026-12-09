@@ -325,8 +325,7 @@ fn a_cursor_call_runs_read_only_in_a_home_and_workspace_of_its_own_and_leaves_no
     );
     let (home, bin) = (tmp.join("home"), tmp.join("bin"));
     std::fs::copy(FAKE, bin.join("agent")).unwrap();
-    std::fs::create_dir_all(home.join(".grok")).unwrap();
-    std::fs::write(home.join(".grok/auth.json"), r#"{"accessToken": "cursor"}"#).unwrap();
+    std::fs::create_dir_all(home.join("Library/Keychains")).unwrap();
     std::fs::create_dir_all(home.join(".cursor")).unwrap();
     std::fs::write(
         home.join(".cursor/cli-config.json"),
@@ -376,24 +375,18 @@ fn a_cursor_call_runs_read_only_in_a_home_and_workspace_of_its_own_and_leaves_no
         .map(|arg| arg.as_str().unwrap())
         .collect();
     assert_eq!(
-        argv[..12],
+        argv,
         [
-            "--single",
+            "-p",
             "--output-format",
             "json",
             "--model",
             "gemini-4-neon",
-            "--tools",
-            "",
-            "--no-memory",
-            "--no-subagents",
-            "--disable-web-search",
-            "--prompt-file",
-            argv[11],
+            "--mode",
+            "ask",
+            "--trust"
         ]
     );
-    assert_eq!(argv.len(), 12, "{argv:?}");
-    assert!(argv[11].ends_with("prompt.md"), "{argv:?}");
     let env: Vec<&str> = call["env"]
         .as_array()
         .unwrap()
@@ -425,7 +418,7 @@ fn a_cursor_call_runs_read_only_in_a_home_and_workspace_of_its_own_and_leaves_no
     // Only the login is linked; the settings are the user's with every tool denied.
     assert_eq!(
         call["links"],
-        "./.grok/auth.json -> <TMP>/home/.grok/auth.json\n"
+        "./Library/Keychains -> <TMP>/home/Library/Keychains\n"
     );
     let config: Value = serde_json::from_str(call["config"].as_str().unwrap()).unwrap();
     assert_eq!(config["editor"], json!({"vimMode": true}));
