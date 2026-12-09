@@ -169,6 +169,13 @@ a CES or API error, and 1 on any other error.
 - `prompting-time-plugin.json` must fit Prompting Time's manifest schema, which
   rejects unknown keys. `schemas/prompting-time-*.json` are exact copies of
   Prompting Time's schemas; recopy them rather than editing them.
+- Each action declares `timeout_seconds`, how long Prompting Time lets it run
+  before it kills the action's process group: 120 for actions that only read or
+  write local state, longer for CES reads and writes and for `sign-in`. A child
+  in a process group of its own, such as `sign-in`'s login CLI, survives that
+  kill, so the action must stop it first. Only `backfill`, whose date range has
+  no bound, declares none and gets Prompting Time's 6 hours;
+  `crates/monopole/tests/manifest.rs` checks both.
 - Only one daemon may use a run database: each holds an
   exclusive lock on `<db>.daemon-lock`, and `bin/monopole-run` allows one daemon
   per state folder. Run actions hand stages to the daemon through
