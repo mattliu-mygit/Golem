@@ -591,6 +591,12 @@ impl ChatStore {
                 )?;
                 let note = json!({"text": "Cancelled before the agent read this message."});
                 Self::insert_item(&transaction, id, "error", &note)?;
+                // Messages queued behind the cancelled one wait for Resume or Send now.
+                transaction.execute(
+                    "INSERT OR IGNORE INTO chat_queue_held (chat_id) VALUES (?)",
+                    params![id],
+                )?;
+                Self::release_empty_hold(&transaction, id)?;
             }
             "running" | "needs_you" => {
                 transaction.execute(
@@ -850,6 +856,14 @@ mod tests {
         store.end_turn("chat-1", None).unwrap();
         assert_eq!(statuses(&store, "chat-1").0, "waiting");
         assert_eq!(last_user(&store), "fifth");
+        // Stop before the agent read a message holds the messages queued behind it.
+        store.send("chat-1", "sixth").unwrap();
+        store.cancel("chat-1").unwrap();
+        assert_eq!(statuses(&store, "chat-1").0, "idle");
+        assert!(store.queue_held("chat-1").unwrap());
+        assert_eq!(queued(&store, "chat-1", "text"), ["sixth"]);
+        store.resume_queue("chat-1").unwrap();
+        assert_eq!(last_user(&store), "sixth");
     }
 
     #[test]
