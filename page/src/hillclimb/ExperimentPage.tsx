@@ -5,6 +5,7 @@ import { shortTime } from "../format";
 import { PageHeader } from "../PageHeader";
 import { CallError } from "../protocol";
 import type { HillClimb, PageStore } from "../store";
+import { CostSection } from "./Cost";
 import { PlanSection } from "./Plan";
 import { ProgressSection } from "./Progress";
 import { ResultSection } from "./Result";
@@ -35,8 +36,9 @@ export function ExperimentPage(props: { store: PageStore; experimentId: string; 
 
 /**
  * Prototype F's right side from the saved experiment: why it stopped, if it did, then the plan,
- * progress, result, and suggestions, which refresh as Prompting Time reports changes. Sections
- * that are finished fold to one line once the experiment starts. The header's one action fits the
+ * its cost estimate and what it spent, progress, result, and suggestions, which refresh as
+ * Prompting Time reports changes. Sections that are finished fold to one line once the experiment
+ * starts. The header's one action fits the
  * status: Start a draft whose plan has no problems, Cancel a running one, or Resume a failed or
  * cancelled one; Prompting Time confirms Start and Resume first. Beside a chat, the header is the
  * pane's own, and its action is plain, since the chat's Send is that screen's primary action.
@@ -67,6 +69,8 @@ function ExperimentBody(props: { store: PageStore; shown: HillClimb; embedded: b
     else props.store.refresh();
   };
   const primary = (): "primary" | "plain" => (props.embedded ? "plain" : "primary");
+  // A draft's estimate follows its current plan; a started one keeps the estimate its start confirmed.
+  const costEstimate = () => (status() === "draft" ? (props.shown.plan?.cost_estimate ?? null) : detail().cost_estimate);
 
   const meta = () => (
     <>
@@ -108,6 +112,9 @@ function ExperimentBody(props: { store: PageStore; shown: HillClimb; embedded: b
         )}
       </Show>
       <PlanSection store={props.store} detail={detail()} plan={props.shown.plan} />
+      <Show when={costEstimate() || detail().cost_actual}>
+        <CostSection estimate={costEstimate()} actual={detail().cost_actual} />
+      </Show>
       <Show when={detail().progress || detail().event_count > 0}>
         <ProgressSection detail={detail()} />
       </Show>

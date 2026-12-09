@@ -23,6 +23,8 @@ use crate::runs::store::{SORTED, Store, StoreError, StoreResult, getrandom, now}
 
 /// The events an experiment keeps, newest first.
 const EVENT_LIMIT: i64 = 10_000;
+/// The newest past calls a cost estimate reads usage from.
+const PAST_CALLS_READ: i64 = 2_000;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS experiments (
@@ -346,7 +348,8 @@ impl ExperimentStore {
         Ok(())
     }
 
-    /// Appends one event with the next sequence, keeping the newest `EVENT_LIMIT`.
+    /// Appends one event with the next sequence, keeping the newest `EVENT_LIMIT` and the cost
+    /// estimate the start recorded.
     pub fn append_event(
         &self,
         id: &str,
@@ -381,8 +384,9 @@ impl ExperimentStore {
             params![id, sequence, now(), phase, message, encoded],
         )?;
         transaction.execute(
-            "DELETE FROM experiment_events WHERE experiment_id = ? AND sequence <= ?",
-            params![id, sequence - limit],
+            "DELETE FROM experiment_events WHERE experiment_id = ? AND sequence <= ? \
+             AND phase != ?",
+            params![id, sequence - limit, super::cost::ESTIMATE_EVENT],
         )?;
         transaction.commit()?;
         Ok(())
@@ -481,6 +485,72 @@ impl ExperimentStore {
             params![id],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?)
+    }
+
+    /// The details of the experiment's oldest event in `phase`, if it has one.
+    pub fn first_event_details(&self, id: &str, phase: &str) -> StoreResult<Option<Value>> {
+        let found: Option<String> = self
+            .lock()
+            .query_row(
+                "SELECT details_json FROM experiment_events WHERE experiment_id = ? \
+                 AND phase = ? ORDER BY sequence LIMIT 1",
+                params![id, phase],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(found.and_then(|text| serde_json::from_str(&text).ok()))
+    }
+
+    /// Each finished call's step and recorded result, which holds its usage when its provider
+    /// reported one.
+    pub fn call_results(&self, id: &str) -> StoreResult<Vec<(String, Value)>> {
+        let connection = self.lock();
+        let mut statement = connection.prepare(
+            "SELECT step, result_json FROM experiment_calls WHERE experiment_id = ? \
+             ORDER BY finished_at, call_id",
+        )?;
+        let rows = statement.query_map(params![id], |row| {
+            let text: String = row.get(1)?;
+            Ok((row.get(0)?, serde_json::from_str(&text).unwrap_or_default()))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Output tokens per call by step type, from the newest `PAST_CALLS_READ` succeeded calls
+    /// that recorded usage in experiments that ended. Only ended experiments count, so a running
+    /// one doesn't change a start's estimate, and its fingerprint, while the user confirms.
+    pub fn past_output_tokens(&self) -> StoreResult<super::cost::Past> {
+        let connection = self.lock();
+        let mut statement = connection.prepare(
+            "SELECT e.plan, c.step, json_extract(c.result_json, '$.usage.output_tokens') \
+             FROM experiment_calls c JOIN experiments e USING (experiment_id) \
+             WHERE e.status IN ('done', 'failed', 'cancelled') AND c.status = 'succeeded' \
+             AND json_type(c.result_json, '$.usage.output_tokens') = 'integer' \
+             ORDER BY c.finished_at DESC LIMIT ?",
+        )?;
+        let rows = statement.query_map(params![PAST_CALLS_READ], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        })?;
+        let mut past = super::cost::Past::default();
+        for row in rows {
+            let (plan, step, output) = row?;
+            let plan: Value = serde_json::from_str(&plan).unwrap_or_default();
+            let kind = plan["steps"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|found| found["name"] == step.as_str())
+                .and_then(|found| found["type"].as_str());
+            if let (Some(kind), Ok(output)) = (kind, u64::try_from(output)) {
+                let kind = if kind == "judge" { "judge" } else { "draft" };
+                past.0.entry(kind.into()).or_default().push(output);
+            }
+        }
+        Ok(past)
     }
 
     /// Hands a failed or cancelled experiment back to the daemon as a pilot: its pinned plan

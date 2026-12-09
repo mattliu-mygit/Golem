@@ -3,6 +3,8 @@ import type {
   Experiment,
   ExperimentCard,
   ExperimentComparison,
+  ExperimentCostActual,
+  ExperimentCostEstimate,
   ExperimentPlan,
   JudgingAttemptSummary,
   JudgingPlan,
@@ -710,7 +712,7 @@ export function experimentPlan(card: ExperimentCard): Record<string, unknown> {
     split: card.split,
     arms: [{ id: "base", skill_dir: `${folder}/skills/base` }, ...arms.map(([id, dir]) => ({ id, skill_dir: `${folder}/skills/${dir}` }))],
     steps: [
-      { name: "draft", type: "draft", provider: "devin", model: "claude-opus-5-5-low" },
+      { name: "draft", type: "draft", provider: "claude", model: "claude-sonnet-5" },
       { name: "judge", type: "judge", provider: "devin", model: "claude-opus-5-5-medium", judges: 2, metrics: ["reasoning", "wording"] },
     ],
     primary_metric: "reasoning",
@@ -807,12 +809,77 @@ export function experiment(card: ExperimentCard, plan = experimentPlan(card), pl
     comparison: card.status === "done" ? comparison(card) : null,
     ran_without: [],
     suggestions: [],
+    cost_estimate: card.status === "draft" ? null : costEstimate(),
+    cost_actual: costActual(card),
   };
 }
 
-/** What experiment-plan prints for the card's plan: valid, with no problems. */
+/** What experiment-plan prints for the card's plan: valid, with no problems, and its cost estimate. */
 export function experimentPlanView(card: ExperimentCard, plan = experimentPlan(card), plan_revision = 1): ExperimentPlan {
-  return { format: 1, experiment_id: card.experiment_id, status: card.status, folder: `${EXPERIMENTS}/${card.experiment_id}`, plan_revision, plan, valid: true, problems: [] };
+  return { format: 1, experiment_id: card.experiment_id, status: card.status, folder: `${EXPERIMENTS}/${card.experiment_id}`, plan_revision, plan, valid: true, problems: [], cost_estimate: costEstimate() };
+}
+
+/** The cost estimate of a three-arm plan over 8 items: the Claude draft's 24 calls priced, the
+ * Devin judges' 16 calls billed by Devin. */
+export function costEstimate(): ExperimentCostEstimate {
+  return {
+    summary: "Estimate, not a quote: 40 model calls, about 62k–310k tokens; $0.31–$1.42 at API list prices for 24 of them; 16 are billed by Devin in ACUs, not estimated.",
+    calls: 40,
+    tokens: { low: 62000, high: 310000 },
+    usd: { low: 0.31, high: 1.42 },
+    priced_calls: 24,
+    steps: [
+      {
+        step: "draft",
+        provider: "claude",
+        model: "claude-sonnet-5",
+        calls: 24,
+        input_tokens: { low: 36000, high: 45000 },
+        output_tokens: { low: 7200, high: 90000 },
+        output_basis: "300–3k per call, Monopole's default for a draft or custom answer until past calls record usage",
+        usd: { low: 0.31, high: 1.42 },
+        billing: "API list price $2 in, $10 out per million tokens (anthropic, checked 2026-12-09)",
+      },
+      {
+        step: "judge",
+        provider: "devin",
+        model: "claude-opus-5-5-medium",
+        calls: 16,
+        input_tokens: { low: 17200, high: 135000 },
+        output_tokens: { low: 1600, high: 40000 },
+        output_basis: "100–2k per call, Monopole's default for a judge answer until past calls record usage",
+        usd: null,
+        billing: "billed by Devin in ACUs, not estimated",
+      },
+    ],
+    assumptions: [
+      "Calls: every item through every arm for draft and custom steps, and every item once per judge for the judge step. The pilot's items are part of the full run, not extra.",
+      "Dollars are API list prices. Claude Code or Codex signed in with a subscription bills that plan instead, so then this is what the same calls would cost on the API.",
+    ],
+  };
+}
+
+/** What a started card's finished calls spent: the Claude drafts reported usage, the Devin judges
+ * none; a running one counts so far. */
+export function costActual(card: ExperimentCard): ExperimentCostActual | null {
+  if (card.status === "draft") return null;
+  const running = card.status === "running";
+  const drafts = running ? 10 : 24;
+  const usd = running ? 0.24 : 0.58;
+  const tokens = running ? 21000 : 50400;
+  const judges = running ? 1 : 16;
+  return {
+    summary: `${running ? "Actual so far" : "Actual"}: $${usd.toFixed(2)} (Claude Code's figure at API prices) and ${Math.round(tokens / 1000)}k tokens for the ${drafts} of ${drafts + judges} finished calls that reported usage; only Claude reports it to Monopole.`,
+    calls: drafts + judges,
+    reported: drafts,
+    input_tokens: tokens - drafts * 600,
+    output_tokens: drafts * 600,
+    usd,
+    steps: [
+      { step: "draft", calls: drafts, reported: drafts, input_tokens: tokens - drafts * 600, output_tokens: drafts * 600, usd },
+      { step: "judge", calls: judges, reported: 0, input_tokens: 0, output_tokens: 0, usd: null },
+    ],
+  };
 }
 
 /** What experiment-results prints for the finished card, with the newer fields the charts read:

@@ -68,7 +68,8 @@ build the dataset, write plans, read results, and choose the next test.
 
 1. Start: `monopole experiment-start --item <id> --revision <plan_revision> --print`, then run
    it again with `--expect <fingerprint>` from the last line. Exit 13 means the plan or data
-   changed: print again.
+   changed: print again. When you start a test, tell the user `cost_estimate.summary` from
+   `experiment-plan`; it is an estimate, never a limit.
 2. Poll `monopole experiment-status --item <id>` every minute or two for `status`, `progress`,
    and `events`. If it stays `pilot` with no events, Monopole's daemon isn't running: Prompting
    Time starts it, or run `bin/monopole-run`.

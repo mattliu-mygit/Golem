@@ -356,6 +356,38 @@ pub struct ExperimentComparisonResponse {
 
 #[derive(TS, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct ExperimentCostActualResponse {
+    pub calls: f64,
+    pub input_tokens: f64,
+    pub output_tokens: f64,
+    pub reported: f64,
+    pub steps: Vec<ExperimentStepActualResponse>,
+    pub summary: String,
+    pub usd: Option<f64>,
+}
+
+// An experiment's cost estimate (`experiments::cost`): low-high ranges of tokens and dollars.
+#[derive(TS, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExperimentCostEstimateResponse {
+    pub assumptions: Vec<String>,
+    pub calls: f64,
+    pub priced_calls: f64,
+    pub steps: Vec<ExperimentStepEstimateResponse>,
+    pub summary: String,
+    pub tokens: Option<ExperimentCostSpanResponse>,
+    pub usd: Option<ExperimentCostSpanResponse>,
+}
+
+#[derive(TS, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExperimentCostSpanResponse {
+    pub high: f64,
+    pub low: f64,
+}
+
+#[derive(TS, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ExperimentDisagreementResponse {
     pub item: String,
     pub scores: HashMap<String, Vec<f64>>,
@@ -396,6 +428,7 @@ pub struct ExperimentListResponse {
 #[derive(TS, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExperimentPlanResponse {
+    pub cost_estimate: Option<ExperimentCostEstimateResponse>,
     pub experiment_id: String,
     pub folder: String,
     #[ts(type = "1")]
@@ -430,6 +463,8 @@ pub struct ExperimentProgressResponse {
 #[serde(deny_unknown_fields)]
 pub struct ExperimentResponse {
     pub comparison: Option<ExperimentComparisonResponse>,
+    pub cost_actual: Option<ExperimentCostActualResponse>,
+    pub cost_estimate: Option<ExperimentCostEstimateResponse>,
     pub created_at: String,
     pub error: Option<String>,
     pub event_count: f64,
@@ -482,6 +517,31 @@ pub struct ExperimentResultsResponse {
 pub struct ExperimentSourceComparisonResponse {
     pub arms: Vec<ExperimentArmDiffResponse>,
     pub source: String,
+}
+
+#[derive(TS, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExperimentStepActualResponse {
+    pub calls: f64,
+    pub input_tokens: f64,
+    pub output_tokens: f64,
+    pub reported: f64,
+    pub step: String,
+    pub usd: Option<f64>,
+}
+
+#[derive(TS, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExperimentStepEstimateResponse {
+    pub billing: String,
+    pub calls: f64,
+    pub input_tokens: Option<ExperimentCostSpanResponse>,
+    pub model: String,
+    pub output_basis: String,
+    pub output_tokens: Option<ExperimentCostSpanResponse>,
+    pub provider: String,
+    pub step: String,
+    pub usd: Option<ExperimentCostSpanResponse>,
 }
 
 // A placeholder until the page's suggestions card (Phase 6) settles what a suggestion holds;
@@ -1368,6 +1428,9 @@ pub fn render() -> String {
         ExperimentCallsResponse::decl(&config),
         ExperimentCardResponse::decl(&config),
         ExperimentComparisonResponse::decl(&config),
+        ExperimentCostActualResponse::decl(&config),
+        ExperimentCostEstimateResponse::decl(&config),
+        ExperimentCostSpanResponse::decl(&config),
         ExperimentDisagreementResponse::decl(&config),
         ExperimentEventResponse::decl(&config),
         ExperimentItemScoresResponse::decl(&config),
@@ -1378,6 +1441,8 @@ pub fn render() -> String {
         ExperimentResponse::decl(&config),
         ExperimentResultsResponse::decl(&config),
         ExperimentSourceComparisonResponse::decl(&config),
+        ExperimentStepActualResponse::decl(&config),
+        ExperimentStepEstimateResponse::decl(&config),
         ExperimentSuggestionResponse::decl(&config),
         ExperimentTimelinePointResponse::decl(&config),
         GenerationAttemptResponse::decl(&config),
@@ -1533,7 +1598,7 @@ mod tests {
         let plan = json!({"question": "q", "split": "tune",
                           "safeguards": {"exceptions": [exception]}});
         let draft = store.create("exp-1", &plan).unwrap();
-        check::<ExperimentPlanResponse>(&actions::plan_view(&draft), "the plan");
+        check::<ExperimentPlanResponse>(&actions::plan_view(&store, &draft).unwrap(), "the plan");
         check::<ExperimentResponse>(&actions::detail(&store, &draft).unwrap(), "a draft");
         store.start("exp-1", 1).unwrap();
         store
