@@ -115,7 +115,8 @@ then run all gates before declaring completion.
 - `crates/monopole/` — the binary: plugin actions, terminal commands (`cli`,
   `judge`, `scoring`), the daemon and durable run lifecycle (`runs/`, with
   reflection under `runs/reflection/`), skill hill-climb experiments the daemon
-  runs from a saved plan (`experiments/`), the Hill climbs page's chat, an ACP
+  runs from a saved plan (`experiments/`, with cost estimates in `experiments/cost.rs` and
+  API list prices under `prices` in `data/catalog.json`), the Hill climbs page's chat, an ACP
   session with the agent harness the `chat_harness` setting names, which the
   daemon hosts (`chat/`), review and promotion (`review`,
   `targets`), the A/B sandbox (`challenges/`), and the page types

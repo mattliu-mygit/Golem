@@ -147,6 +147,28 @@ fn an_experiment_is_planned_through_its_problems_then_started_cancelled_and_resu
         (&fixed["plan_revision"], &fixed["valid"], &fixed["problems"]),
         (&json!(3), &json!(true), &json!([]))
     );
+    // A valid plan has its cost estimate; Devin steps have tokens but no dollars.
+    let estimate = &fixed["cost_estimate"];
+    assert_eq!(
+        (
+            &estimate["calls"],
+            &estimate["priced_calls"],
+            &estimate["usd"]
+        ),
+        (&json!(12), &json!(0), &Value::Null)
+    );
+    assert!(
+        estimate["summary"]
+            .as_str()
+            .unwrap()
+            .ends_with("; 12 are billed by Devin in ACUs, not estimated."),
+        "{estimate}"
+    );
+    assert_eq!(
+        first["cost_estimate"],
+        Value::Null,
+        "a plan with problems has none"
+    );
     let read = plugin.run(&["experiment-plan", "--item", &id]).json();
     assert_eq!(read["plan"], fixed["plan"]);
 
@@ -161,6 +183,11 @@ fn an_experiment_is_planned_through_its_problems_then_started_cancelled_and_resu
         std::fs::read_to_string(plugin.state().join("experiment-start-request.json")).unwrap();
     assert!(request.contains(&format!("\"experiment_id\": \"{id}\"")));
     assert!(request.contains("12 model calls"), "{request}");
+    // The preview shows the estimate, labeled as one, with its breakdown and assumptions.
+    let previewed: Value = serde_json::from_str(&request).unwrap();
+    assert_eq!(previewed["cost_estimate"], estimate.clone());
+    assert!(request.contains("\"summary\": \"Estimate, not a quote: 12 model calls, about "));
+    assert!(request.contains("\"assumptions\": ["));
     let status = plugin.run(&["experiment-status", "--item", &id]).json();
     assert_eq!(status["status"], "draft");
     write(
@@ -183,8 +210,12 @@ fn an_experiment_is_planned_through_its_problems_then_started_cancelled_and_resu
             &status["progress"],
             &status["event_count"]
         ),
-        (&json!("pilot"), &Value::Null, &json!(0))
+        (&json!("pilot"), &Value::Null, &json!(1))
     );
+    // The start records the estimate it confirmed, which the experiment's status shows.
+    assert_eq!(status["events"][0]["phase"], "cost_estimated");
+    assert_eq!(status["cost_estimate"], estimate.clone());
+    assert_eq!(status["cost_actual"], Value::Null);
     assert_eq!(status["question"], "Do labeled examples help?");
     // Only a draft's plan changes or starts, and there is no result yet.
     let late = plugin.run(&[
@@ -210,6 +241,14 @@ fn an_experiment_is_planned_through_its_problems_then_started_cancelled_and_resu
         plugin.run(&args)
     };
     let fingerprint = resume(&["--print"]).fingerprint();
+    let request =
+        std::fs::read_to_string(plugin.state().join("experiment-resume-request.json")).unwrap();
+    let previewed: Value = serde_json::from_str(&request).unwrap();
+    assert_eq!(
+        previewed["cost_estimate"]["calls"],
+        json!(12),
+        "no call succeeded, so a resume may spend the whole estimate"
+    );
     assert_eq!(
         resume(&["--expect", &fingerprint]).json()["status"],
         "pilot"
@@ -226,6 +265,7 @@ fn an_experiment_is_planned_through_its_problems_then_started_cancelled_and_resu
     assert_eq!(
         logged,
         [
+            (&json!("cost_estimated"), &Value::Null),
             (&json!("cancelled"), &json!("pilot")),
             (&json!("resumed"), &json!("cancelled"))
         ]

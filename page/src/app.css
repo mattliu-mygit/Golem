@@ -587,6 +587,16 @@ ol {
   gap: var(--s-space-8);
 }
 
+/* A hill climb's cost: why a step has no dollar figure, and the estimate's assumptions. */
+.m-cost-notes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-space-4);
+  margin-block: var(--s-space-8) 0;
+  padding-inline-start: var(--s-space-16);
+  color: var(--s-text-secondary);
+}
+
 .m-events li {
   display: grid;
   grid-template-columns: 100px minmax(0, 1fr);

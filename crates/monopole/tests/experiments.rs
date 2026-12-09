@@ -65,6 +65,24 @@ else
 fi
 "#;
 
+/// A stand-in for `claude -p --output-format json` that drafts like FAKE_DEVIN, the skill in its
+/// `--system-prompt` and the situation on stdin, and answers in Claude's envelope with the usage
+/// and cost Claude reports.
+const FAKE_CLAUDE: &str = r#"#!/bin/sh
+dir=$(cd "$(dirname "$0")" && pwd)
+prev=""
+system=""
+for arg in "$@"; do
+  [ "$prev" = "--system-prompt" ] && system="$arg"
+  prev="$arg"
+done
+user=$(cat)
+item=$(printf '%s' "$user" | grep -o 'SITUATION-[a-z0-9]*' | head -n 1 | cut -d- -f2)
+arm=$(printf '%s' "$system" | grep -o 'SKILL-[a-z]*' | head -n 1 | cut -d- -f2)
+echo "draft $item $arm" >>"$dir/calls.log"
+printf '{"type": "result", "structured_output": {"reply": "draft for %s %s"}, "total_cost_usd": 0.0025, "usage": {"input_tokens": 100, "cache_read_input_tokens": 20, "output_tokens": 40}}\n' "$item" "$arm"
+"#;
+
 const ID: &str = "exp-test";
 
 struct World {
@@ -120,7 +138,7 @@ impl World {
         split["sha256"] = json!(hex::encode(Sha256::digest(lists.as_bytes())));
         split["fixed_at"] = json!("2026-12-01T00:00:00Z");
         write(root.join("data/split.json"), &split);
-        let path = common::fake_bin(&root, &[("devin", FAKE_DEVIN)]);
+        let path = common::fake_bin(&root, &[("devin", FAKE_DEVIN), ("claude", FAKE_CLAUDE)]);
         World {
             plugin,
             path,
@@ -174,6 +192,11 @@ impl World {
     /// Hands the experiment to the running daemon, as `experiment-start` will: pilot,
     /// unclaimed, its plan not yet pinned.
     fn start(&self) {
+        self.start_plan(&self.plan());
+    }
+
+    /// `start` with another plan.
+    fn start_plan(&self, plan: &Value) {
         self.wait_for("the experiment tables", || {
             Connection::open(self.plugin.db()).is_ok_and(|db| {
                 db.query_row(
@@ -188,7 +211,7 @@ impl World {
             .execute(
                 "INSERT INTO experiments (experiment_id, status, created_at, plan, plan_revision) \
                  VALUES (?, 'pilot', '2026-12-04T00:00:00+00:00', ?, 1)",
-                (ID, self.plan().to_string()),
+                (ID, plan.to_string()),
             )
             .unwrap();
     }
@@ -787,4 +810,76 @@ fn a_failed_call_is_recorded_as_failed_and_fails_the_experiment_keeping_its_rows
         .filter(|call| call["status"] == "failed")
         .count();
     assert_eq!(failed_rows, 3, "{calls}");
+}
+
+#[test]
+fn claudes_reported_usage_is_recorded_shown_as_the_actual_and_informs_the_next_estimate() {
+    let world = World::new();
+    let daemon = world.daemon();
+    let mut plan = world.plan();
+    plan["steps"][0]["provider"] = json!("claude");
+    plan["steps"][0]["model"] = json!("claude-sonnet-5");
+    world.start_plan(&plan);
+    world.wait_for("the experiment to finish", || world.finished());
+    stop(daemon);
+    assert_eq!(world.status(), "done", "{}", world.column("error"));
+    let drafts: Vec<Value> = world
+        .calls()
+        .into_iter()
+        .filter(|(call, ..)| call.starts_with("draft/"))
+        .map(|(.., result)| result["usage"].clone())
+        .collect();
+    assert_eq!(drafts.len(), 6);
+    assert!(drafts.iter().all(|usage| *usage
+        == json!({"input_tokens": 100, "cache_read_input_tokens": 20, "output_tokens": 40,
+                  "cost_usd": 0.0025})));
+
+    // The status shows what the calls that reported usage spent; Devin's judges report none.
+    let status = world
+        .plugin
+        .run(&["experiment-status", "--item", ID])
+        .json();
+    let spent = &status["cost_actual"];
+    assert_eq!(
+        (&spent["calls"], &spent["reported"], &spent["usd"]),
+        (&json!(12), &json!(6), &json!(0.015))
+    );
+    assert_eq!(
+        (&spent["input_tokens"], &spent["output_tokens"]),
+        (&json!(720), &json!(240))
+    );
+    assert_eq!(
+        spent["summary"],
+        "Actual: $0.01 (Claude Code's figure at API prices) and 960 tokens for the 6 of 12 \
+         finished calls that reported usage; only Claude reports it to Monopole."
+    );
+    assert_eq!(
+        status["cost_estimate"],
+        Value::Null,
+        "this test started it without the action"
+    );
+
+    // The next plan's draft estimate takes its output per call from those six calls.
+    let created = world.plugin.run(&["experiment-new"]).json();
+    let id = created["experiment_id"].as_str().unwrap();
+    let planned = world
+        .plugin
+        .run(&[
+            "experiment-plan",
+            "--item",
+            id,
+            "--revision",
+            "1",
+            &plan.to_string(),
+        ])
+        .json();
+    let draft = &planned["cost_estimate"]["steps"][0];
+    assert_eq!(draft["output_tokens"], json!({"low": 240.0, "high": 300.0}));
+    assert!(
+        draft["output_basis"]
+            .as_str()
+            .unwrap()
+            .contains("6 past draft or custom calls"),
+        "{draft}"
+    );
 }

@@ -186,6 +186,12 @@ pub fn model_catalog(installed: impl Fn(&str) -> bool, chosen: &Value) -> Value 
     })
 }
 
+/// The API list prices experiment cost estimates read (`prices` in data/catalog.json). They stay
+/// out of the model catalog, so a price change never changes a run's pinned catalog version.
+pub fn prices() -> &'static Value {
+    &DATA["prices"]
+}
+
 pub fn rubric_catalog() -> Value {
     let data = &*DATA;
     json!({

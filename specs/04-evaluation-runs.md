@@ -532,8 +532,16 @@ stop runs. Each tab's header carries its actions as buttons and one ⋯ menu.
   with its interval, a rough look per source, and the items the judges
   disagreed on most), and the suggestions waiting on the user. A draft's plan
   can be edited there, naming the plan revision the page read, and exits 10
-  when the agent saved another first. Start and Resume confirm in Prompting
-  Time; Cancel does not. Install, for an arm the accept rule took, confirms
+  when the agent saved another first. A valid plan has a cost estimate: a
+  low–high range of calls, tokens, and dollars per step, counted from the
+  prompts Monopole builds from the dataset and skills, with each step's
+  output per call from past experiments' recorded usage or a default, and
+  dollars at the API list prices in Monopole's catalog. Devin steps, tool-using
+  steps, and models without a price get no dollar figure and say why, and the
+  estimate lists its assumptions. Start's confirmation shows the estimate and
+  records it; the page then shows it beside what the finished calls spent,
+  which only Claude reports. The estimate is labeled as one and never blocks a
+  start. Start and Resume confirm in Prompting Time; Cancel does not. Install, for an arm the accept rule took, confirms
   with the backup path, then shows where the backup went and the command that
   undoes it. Sections that are finished fold to one line once the experiment
   starts.

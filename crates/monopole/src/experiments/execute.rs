@@ -38,7 +38,7 @@ use super::dataset::{self, Item};
 use super::plan::{Plan, Problem, Step, placeholders};
 use super::store::{CallRow, ExperimentStore};
 use super::vm::{self, Sandbox, VmError};
-use super::{Checked, prompts};
+use super::{Checked, cost, prompts};
 use crate::challenges::runtime::SandboxRuntime;
 use crate::runs::store::StoreError;
 
@@ -105,6 +105,17 @@ pub(super) fn event(store: &ExperimentStore, id: &str, phase: &str, message: &st
     if let Err(error) = store.append_event(id, phase, &message, &redacted(detail)) {
         eprintln!("Experiment {id} activity could not be recorded: {error}");
     }
+}
+
+/// A model's accepted answer, what `ask`'s reader made of it, and the usage every try reported.
+type Asked<T> = (Map<String, Value>, T, Map<String, Value>);
+
+/// A call's result with the usage its provider reported, when it reported any.
+fn with_usage(mut result: Value, usage: Map<String, Value>) -> Value {
+    if !usage.is_empty() {
+        result["usage"] = Value::Object(usage);
+    }
+    result
 }
 
 /// A duration in milliseconds as seconds for a message, such as `2.5s`.
@@ -770,10 +781,10 @@ impl<'a> Work<'a> {
             schema: schema.clone(),
             examples: Vec::new(),
         };
-        let (answer, ()) = self.ask(at, &messages, &spec, |answer| {
+        let (answer, (), usage) = self.ask(at, &messages, &spec, |answer| {
             prompts::check_fields(answer, &schema)
         })?;
-        Ok(json!({"answer": answer}))
+        Ok(with_usage(json!({"answer": answer}), usage))
     }
 
     /// A tool-using call's answer: each attempt runs in a fresh Smol machine, and the call asks
@@ -868,26 +879,29 @@ impl<'a> Work<'a> {
             .unwrap_or_default();
         let messages = prompts::judge(item, &real, &answers, metrics, blind);
         let spec = prompts::judge_schema(&labels, metrics);
-        let (answer, scores) = self.ask(at, &messages, &spec, |answer| {
+        let (answer, scores, usage) = self.ask(at, &messages, &spec, |answer| {
             prompts::read_judgment(answer, &shown, metrics)
         })?;
         let shown: Map<String, Value> = shown
             .into_iter()
             .map(|(label, arm)| (label, json!(arm)))
             .collect();
-        Ok(json!({"answer": answer, "labels": shown, "scores": scores}))
+        Ok(with_usage(
+            json!({"answer": answer, "labels": shown, "scores": scores}),
+            usage,
+        ))
     }
 
     /// Asks the step's model until `read` accepts the answer, at most MAX_VALIDATION_ATTEMPTS
     /// times, recording each retry; a provider error ends the call at once (the client already
-    /// retried it).
+    /// retried it). Also returns the usage every try's answer reported, summed (`cost`).
     fn ask<T>(
         &self,
         at: &Attempt,
         messages: &[Message],
         spec: &JsonSchemaSpec,
         read: impl Fn(&Map<String, Value>) -> Result<T, String>,
-    ) -> Result<(Map<String, Value>, T), CallError> {
+    ) -> Result<Asked<T>, CallError> {
         let step = at.job.step;
         let client = Provider::parse(&step.provider).and_then(|p| self.clients.get(p.name()));
         let Some(client) = client else {
@@ -897,15 +911,19 @@ impl<'a> Work<'a> {
             )));
         };
         let mut reason = String::new();
+        let mut usage = Map::new();
         for tries in 1..=MAX_VALIDATION_ATTEMPTS {
             at.tries.set(tries);
             let answer = match client.chat_json(&step.model, messages, Some(spec), &|_: Value| {}) {
-                Ok((answer, _)) => answer,
+                Ok((answer, response)) => {
+                    cost::add_usage(&mut usage, &response.usage);
+                    answer
+                }
                 Err(CliError::Cancelled) => return Err(CallError::Cancelled),
                 Err(error) => return Err(CallError::Failed(error.to_string())),
             };
             match read(&answer) {
-                Ok(found) => return Ok((answer, found)),
+                Ok(found) => return Ok((answer, found, usage)),
                 Err(why) => {
                     self.retried(at, &why);
                     reason = why;

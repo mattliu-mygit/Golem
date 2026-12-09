@@ -2,14 +2,15 @@
 //! wrote (`dataset`), kept in the run database (`store`), which the daemon runs as item × arm
 //! model calls, a pilot first, then blind side-by-side judging (`execute`, `prompts`). A step
 //! with `"tools": true` runs each call in its own Smol machine (`vm`). Agents and the page drive
-//! experiments through plugin actions (`actions`), and install a winning arm's skill with a
-//! backup (`install`).
+//! experiments through plugin actions (`actions`), which show what an experiment may cost and
+//! what its calls spent (`cost`), and install a winning arm's skill with a backup (`install`).
 
 use std::collections::BTreeMap;
 
 use serde_json::Value;
 
 pub mod actions;
+pub mod cost;
 pub mod dataset;
 pub mod execute;
 pub mod install;

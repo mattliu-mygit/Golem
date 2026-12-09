@@ -60,3 +60,6 @@ export type ExperimentItemScores = Api.ExperimentItemScoresResponse
 export type ExperimentComparison = Api.ExperimentComparisonResponse
 export type ArmDiff = Api.ExperimentArmDiffResponse
 export type SafeguardException = Api.SafeguardExceptionResponse
+export type ExperimentCostEstimate = Api.ExperimentCostEstimateResponse
+export type ExperimentCostActual = Api.ExperimentCostActualResponse
+export type ExperimentCostSpan = Api.ExperimentCostSpanResponse

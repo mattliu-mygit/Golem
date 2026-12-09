@@ -6,12 +6,13 @@
 //! `skills/` (one folder per arm). A plan's relative `dataset` and `skill_dir` paths are saved
 //! resolved against that folder, so the daemon and the page always read absolute paths.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use super::Checked;
 use super::store::{Experiment, ExperimentStore, new_id};
+use super::{Checked, cost};
 use crate::confirm;
 use crate::failure::{Failure, Result, configuration, refused};
 use crate::runs::store::StoreError;
@@ -133,17 +134,26 @@ fn listed(problems: &[super::plan::Problem]) -> String {
         .join("; ")
 }
 
-/// `experiment-new` and `experiment-plan`'s answer: the plan and every problem `check` finds in
-/// it and the folders it names.
-pub fn plan_view(found: &Experiment) -> Value {
-    let problems: Vec<Value> = match super::check(&found.plan) {
-        Ok(_) => Vec::new(),
-        Err(problems) => problems
-            .iter()
-            .map(|p| json!({"code": p.code, "message": p.message}))
-            .collect(),
+/// What the checked plan's calls may spend (`cost::estimate`).
+fn estimate(store: &ExperimentStore, checked: &Checked) -> Result<cost::Estimate> {
+    let past = store.past_output_tokens().map_err(refusal)?;
+    Ok(cost::estimate(checked, &past, crate::catalog::prices()))
+}
+
+/// `experiment-new` and `experiment-plan`'s answer: the plan, every problem `check` finds in it
+/// and the folders it names, and, for a plan with none, its cost estimate.
+pub fn plan_view(store: &ExperimentStore, found: &Experiment) -> Result<Value> {
+    let (problems, cost_estimate): (Vec<Value>, Value) = match super::check(&found.plan) {
+        Ok(checked) => (Vec::new(), json!(estimate(store, &checked)?)),
+        Err(problems) => (
+            problems
+                .iter()
+                .map(|p| json!({"code": p.code, "message": p.message}))
+                .collect(),
+            Value::Null,
+        ),
     };
-    json!({
+    Ok(json!({
         "format": 1,
         "experiment_id": found.experiment_id,
         "status": found.status,
@@ -152,7 +162,8 @@ pub fn plan_view(found: &Experiment) -> Value {
         "plan": found.plan,
         "valid": problems.is_empty(),
         "problems": problems,
-    })
+        "cost_estimate": cost_estimate,
+    }))
 }
 
 /// `experiment-new`: a folder with empty `data/items`, `data/answers`, and `skills`, and a draft
@@ -168,7 +179,7 @@ pub fn new_experiment(path: &Path, question: Option<&str>) -> Result<Value> {
     let created = store.create(&id, &plan).map_err(refusal)?;
     link_to_chat(path, &id)?;
     let _ = crate::notify_runs_changed();
-    Ok(plan_view(&created))
+    plan_view(&store, &created)
 }
 
 /// Links the experiment to the chat whose agent runs this action: the page's chat host passes its
@@ -190,7 +201,7 @@ pub fn plan(path: &Path, id: &str, replace: Option<(&str, i64)>) -> Result<Value
     let store = open(path)?;
     let found = experiment(&store, id)?;
     let Some((text, revision)) = replace else {
-        return Ok(plan_view(&found));
+        return plan_view(&store, &found);
     };
     let plan: Value =
         serde_json::from_str(text).map_err(|e| refused(format!("The plan is not JSON: {e}")))?;
@@ -202,12 +213,12 @@ pub fn plan(path: &Path, id: &str, replace: Option<(&str, i64)>) -> Result<Value
         .save_plan(id, &plan, revision)
         .map_err(revision_conflict)?;
     let _ = crate::notify_runs_changed();
-    Ok(plan_view(&saved))
+    plan_view(&store, &saved)
 }
 
-/// The start request the user confirms: what runs and what it spends, plus the plan and the
+/// The start request the user confirms: what runs and what it may spend, plus the plan and the
 /// dataset's digest, so a change to either changes the fingerprint.
-fn start_request(found: &Experiment, checked: &Checked) -> Value {
+fn start_request(found: &Experiment, checked: &Checked, estimate: &cost::Estimate) -> Value {
     let plan = &checked.plan;
     let items = checked.dataset.items.len();
     let calls: usize = plan
@@ -238,6 +249,7 @@ fn start_request(found: &Experiment, checked: &Checked) -> Value {
              run: {calls} model calls in all, each spending on its step's provider.",
             plan.pilot_items.min(items)
         ),
+        "cost_estimate": estimate,
         "dataset_sha256": checked.dataset.sha256,
         "plan": found.plan,
     })
@@ -272,11 +284,24 @@ pub fn start(
             listed(&problems)
         ))
     })?;
-    let text = confirm::request_text("experiment-start", vec![start_request(&found, &checked)]);
+    let estimate = estimate(&store, &checked)?;
+    let request = start_request(&found, &checked, &estimate);
+    let text = confirm::request_text("experiment-start", vec![request]);
     if !confirm::confirmed("experiment-start", &text, flags, &format!("start {id}"))? {
         return Ok(None);
     }
     let started = store.start(id, revision).map_err(revision_conflict)?;
+    // The estimate the user confirmed, which the page shows beside what the calls spend. It
+    // holds only the plan's names and Monopole's numbers and words, so unlike the daemon's events
+    // it isn't redacted, which would read "Input tokens: counted ..." as a secret.
+    if let Err(error) = store.append_event(
+        id,
+        cost::ESTIMATE_EVENT,
+        &estimate.summary,
+        &json!(estimate),
+    ) {
+        eprintln!("Experiment {id} cost estimate could not be recorded: {error}");
+    }
     let _ = crate::notify_runs_changed();
     Ok(Some(json!({
         "format": 1,
@@ -304,6 +329,23 @@ pub fn detail(store: &ExperimentStore, found: &Experiment) -> Result<Value> {
         }
         None => Value::Null,
     };
+    let cost_estimate = store
+        .first_event_details(id, cost::ESTIMATE_EVENT)
+        .map_err(refusal)?
+        .unwrap_or(Value::Null);
+    let calls = store.call_results(id).map_err(refusal)?;
+    let cost_actual = if calls.is_empty() {
+        Value::Null
+    } else {
+        let steps: Vec<String> = found.plan["steps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|step| step["name"].as_str().map(str::to_string))
+            .collect();
+        let running = matches!(found.status.as_str(), "pilot" | "running");
+        json!(cost::actual(&steps, &calls, running))
+    };
     let comparison = found
         .result
         .as_ref()
@@ -323,6 +365,8 @@ pub fn detail(store: &ExperimentStore, found: &Experiment) -> Result<Value> {
         "comparison": comparison,
         "ran_without": exceptions(&found.plan),
         "suggestions": [],
+        "cost_estimate": cost_estimate,
+        "cost_actual": cost_actual,
     }))
 }
 
@@ -523,6 +567,25 @@ pub fn resume(path: &Path, id: &str, flags: &confirm::Flags) -> Result<Option<Va
         )));
     }
     let (succeeded, failed) = store.call_counts(id).map_err(refusal)?;
+    // What the calls left may spend: the start's estimate, less each step's succeeded calls.
+    let cost_estimate = match store
+        .first_event_details(id, cost::ESTIMATE_EVENT)
+        .map_err(refusal)?
+        .and_then(|found| serde_json::from_value::<cost::Estimate>(found).ok())
+    {
+        Some(started) => {
+            let mut done: BTreeMap<String, u64> = BTreeMap::new();
+            for call in store.calls_detail(id).map_err(refusal)? {
+                if let (Some(step), Some("succeeded")) =
+                    (call["step"].as_str(), call["status"].as_str())
+                {
+                    *done.entry(step.to_string()).or_default() += 1;
+                }
+            }
+            json!(cost::remaining(&started, &done))
+        }
+        None => Value::Null,
+    };
     let request = json!({
         "action": "experiment-resume",
         "experiment_id": id,
@@ -536,6 +599,7 @@ pub fn resume(path: &Path, id: &str, flags: &confirm::Flags) -> Result<Option<Va
             "The pilot, then the full run, again: the {succeeded} succeeded calls are kept and \
              every other call runs, each spending on its step's provider."
         ),
+        "cost_estimate": cost_estimate,
     });
     let text = confirm::request_text("experiment-resume", vec![request]);
     if !confirm::confirmed("experiment-resume", &text, flags, &format!("resume {id}"))? {
