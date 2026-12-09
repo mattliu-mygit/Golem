@@ -181,7 +181,11 @@ a CES or API error, and 1 on any other error.
 - An action marked `confirm: true` must accept `--print`, which only saves and
   fingerprints its request, and `--expect <sha256>`, which runs only when the
   request rebuilt now, never the saved file, still has that fingerprint. Mark
-  paid, CES-writing, and destructive actions confirm.
+  paid, CES-writing, and destructive actions confirm. Chats are the exception:
+  `chat-send` and `chat-steer` start a paid agent turn, and `chat-approve` lets
+  one go on, without confirmation, because confirming every message would make
+  the chat unusable; the agent asks in the chat before anything its mode
+  doesn't allow.
 - A refused action prints its reason to stderr and exits 1, or 13 when a
   confirmed request changed, so Prompting Time previews it again and asks.
 - Review actions name the review revision the page read (`--revision`, and

@@ -540,7 +540,8 @@ stop runs. Each tab's header carries its actions as buttons and one ⋯ menu.
   The page's chat on the left talks to the same orchestrator agent, hosted by
   Monopole's daemon as a live ACP session in the harness the `chat_harness`
   setting names (Devin by default, Claude Code or Codex through their ACP
-  adapters, or any command that speaks ACP over stdio). A chat keeps its
+  adapters at the npm versions Monopole pins, or any command that speaks ACP
+  over stdio). A chat keeps its
   harness. The agent runs in the chat's own folder with its own tools and
   sign-in; its first prompt carries the hill-climb skill, and experiments it
   creates link to the chat. The right side shows the newest one until the user
@@ -614,10 +615,12 @@ catalogs and runs the stages on its executor.
   Prompting Time then shows the new request and asks again. A request that
   can no longer be made, such as deleting a run that started meanwhile,
   refuses with its reason. Reads and the free provider check need
-  no confirmation and spend nothing. A chat message needs none either, though
-  the agent's turn spends on its harness's account: the message is the user's
-  request, and what the agent wants to do that its mode doesn't allow comes
-  back as a permission request in the chat.
+  no confirmation and spend nothing. Chats are the one exception for paid
+  work: sending a message, Send now, and answering a permission request need
+  no confirmation, though the agent's turn spends on its harness's account,
+  because confirming every message would make the chat unusable. The message
+  is the user's request, and what the agent wants to do that its mode doesn't
+  allow comes back as a permission request in the chat.
 - After an action, the page keeps its action buttons disabled briefly, so a
   second click cannot act on an item Prompting Time has moved on to. A sign-in
   or a tool, which can run for minutes, disables only its own button while it
