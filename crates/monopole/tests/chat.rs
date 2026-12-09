@@ -617,3 +617,31 @@ fn stop_holds_the_queue_until_resume() {
     assert_eq!(resumed["status"], "waiting");
     stop(daemon);
 }
+
+#[test]
+fn stop_while_the_agent_asks_permission_declines_the_request_and_ends_the_turn() {
+    let world = World::new();
+    let daemon = world.daemon();
+    let id = world.new_chat();
+    world.send(&id, "Check the dates");
+    world.wait_for(&id, "needs_you");
+    let stopping = world.plugin.run(&["chat-cancel", "--item", &id]).json();
+    assert_eq!(stopping["status"], "cancelling");
+    let stopped = world.wait_for(&id, "idle");
+    let permissions: Vec<Value> = items(&stopped)
+        .into_iter()
+        .filter(|item| item["kind"] == "permission")
+        .map(|item| item["status"].clone())
+        .collect();
+    assert_eq!(permissions, [json!("cancelled")]);
+    assert!(
+        world
+            .events(&id, "answer")
+            .iter()
+            .any(|answer| answer["id"] == 101
+                && answer["result"] == json!({"outcome": {"outcome": "cancelled"}})),
+        "{:?}",
+        world.events(&id, "answer")
+    );
+    stop(daemon);
+}

@@ -58,7 +58,7 @@ export function ChatPage(props: { store: PageStore; chatId: string }) {
  * messages, each tool call as a step with its status in words, each permission request as a card
  * whose options answer it, and failures. Under it, a line says what the agent is doing while it
  * isn't the user's turn, and the composer sends a message, the screen's one primary action, or
- * stops the agent's turn while it waits or works.
+ * stops the agent's turn while it waits, works, or asks permission.
  */
 function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
   const chat = () => props.chat;
@@ -106,7 +106,8 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
     divider.addEventListener("pointermove", move);
     divider.addEventListener("pointerup", stop);
   };
-  const running = () => chat().status === "running" || chat().status === "waiting";
+  // Stop shows while the agent has a turn to stop, a permission request it waits on included.
+  const stoppable = () => ["waiting", "running", "needs_you"].includes(chat().status);
 
   const [draft, setDraft] = createSignal("");
   const [sending, setSending] = createSignal(false);
@@ -237,7 +238,7 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
             placeholder={chat().items.length ? "Reply, or change the plan…" : "For example: make agents reply in Slack and on GitHub the way I would"}
             submitDisabled={sending() || !draft().trim()}
             busy={sending()}
-            onStop={running() ? () => void stop() : undefined}
+            onStop={stoppable() ? () => void stop() : undefined}
             stopDisabled={stopping()}
             notice={notice() ? <ErrorNotice title={notice()!.title}>{notice()!.why}</ErrorNotice> : undefined}
           />
