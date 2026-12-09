@@ -325,12 +325,8 @@ fn a_cursor_call_runs_read_only_in_a_home_and_workspace_of_its_own_and_leaves_no
     );
     let (home, bin) = (tmp.join("home"), tmp.join("bin"));
     std::fs::copy(FAKE, bin.join("agent")).unwrap();
-    std::fs::create_dir_all(home.join(".config/cursor")).unwrap();
-    std::fs::write(
-        home.join(".config/cursor/auth.json"),
-        r#"{"accessToken": "cursor"}"#,
-    )
-    .unwrap();
+    std::fs::create_dir_all(home.join(".grok")).unwrap();
+    std::fs::write(home.join(".grok/auth.json"), r#"{"accessToken": "cursor"}"#).unwrap();
     std::fs::create_dir_all(home.join(".cursor")).unwrap();
     std::fs::write(
         home.join(".cursor/cli-config.json"),
@@ -429,7 +425,7 @@ fn a_cursor_call_runs_read_only_in_a_home_and_workspace_of_its_own_and_leaves_no
     // Only the login is linked; the settings are the user's with every tool denied.
     assert_eq!(
         call["links"],
-        "./.config/cursor/auth.json -> <TMP>/home/.config/cursor/auth.json\n"
+        "./.grok/auth.json -> <TMP>/home/.grok/auth.json\n"
     );
     let config: Value = serde_json::from_str(call["config"].as_str().unwrap()).unwrap();
     assert_eq!(config["editor"], json!({"vimMode": true}));
