@@ -848,6 +848,34 @@ fn run_process(
     Ok((stdout, stderr, code))
 }
 
+/// The usage Claude's JSON envelope reports for the answered request: its integer token counts
+/// (`input_tokens`, `output_tokens`, and the cache counts) and its `total_cost_usd` as
+/// `cost_usd`, which Claude Code computes at API prices even under a subscription. Codex and
+/// Devin print no usage Monopole reads, so theirs is empty.
+fn reported_usage(provider: Provider, stdout: &str) -> Map<String, Value> {
+    if !provider.envelope() {
+        return Map::new();
+    }
+    let Ok(Value::Object(envelope)) = serde_json::from_str::<Value>(stdout) else {
+        return Map::new();
+    };
+    let mut usage: Map<String, Value> = envelope
+        .get("usage")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter(|(key, count)| key.ends_with("_tokens") && count.is_u64())
+        .map(|(key, count)| (key.clone(), count.clone()))
+        .collect();
+    if let Some(cost) = envelope
+        .get("total_cost_usd")
+        .filter(|cost| cost.as_f64().is_some_and(|usd| usd >= 0.0))
+    {
+        usage.insert("cost_usd".into(), cost.clone());
+    }
+    usage
+}
+
 /// A judge client over one confined local CLI (`CliJudgeClient`).
 pub struct CliJudge {
     pub provider: Provider,
@@ -957,7 +985,7 @@ impl CliJudge {
                 schema_fallback_reason: reason,
                 transport_request_count: count,
                 raw_output_digest: raw_output_digest(&raw),
-                usage: Map::new(),
+                usage: reported_usage(self.provider, &raw),
                 response_diagnostics: Vec::new(),
             },
         ))
@@ -1184,5 +1212,28 @@ impl CliJudge {
             return (parse_exact_json_object(&content), content);
         }
         (extract_json(&content), content)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn claudes_envelope_reports_its_token_counts_and_cost_and_the_other_clis_none() {
+        let envelope = r#"{"type": "result", "structured_output": {"score": 1},
+            "total_cost_usd": 0.0123,
+            "usage": {"input_tokens": 12, "cache_creation_input_tokens": 300,
+                      "cache_read_input_tokens": 40, "output_tokens": 56,
+                      "server_tool_use": {"web_search_requests": 0}, "service_tier": "standard"}}"#;
+        assert_eq!(
+            Value::Object(reported_usage(Provider::Claude, envelope)),
+            json!({"input_tokens": 12, "cache_creation_input_tokens": 300,
+                   "cache_read_input_tokens": 40, "output_tokens": 56, "cost_usd": 0.0123})
+        );
+        assert!(reported_usage(Provider::Claude, r#"{"structured_output": {}}"#).is_empty());
+        assert!(reported_usage(Provider::Claude, "not json").is_empty());
+        assert!(reported_usage(Provider::Codex, envelope).is_empty());
+        assert!(reported_usage(Provider::Devin, envelope).is_empty());
     }
 }
