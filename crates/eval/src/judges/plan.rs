@@ -212,18 +212,3 @@ pub fn judging_plan_totals(plan: &Value) -> Value {
         "maximum_merge_calls": attempts,
     })
 }
-
-/// The pinned plan of one session and reviewer, as `SessionPlan.reviewer` finds it.
-pub fn reviewer_window_plan<'a>(
-    plan: &'a Value,
-    conversation_id: &str,
-    position: i64,
-) -> Option<&'a Value> {
-    plan["sessions"]
-        .as_array()?
-        .iter()
-        .find(|s| s["conversation_id"] == conversation_id)?["reviewers"]
-        .as_array()?
-        .iter()
-        .find(|r| r["position"] == position)
-}
