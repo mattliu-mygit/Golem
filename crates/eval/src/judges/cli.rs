@@ -117,7 +117,8 @@ pub fn devin_judge_config() -> Value {
 /// no location. `agent login` is assumed to keep its token in this file on Linux and in the
 /// macOS keychain on a Mac, which a changed `HOME` doesn't hide; `CURSOR_API_KEY` or
 /// `CURSOR_AUTH_TOKEN`, when set, sign in without either.
-const CURSOR_LOGIN: &str = ".grok/auth.json";
+/// macOS keeps the legacy Cursor CLI's login in the user's keychain, which the CLI finds under HOME.
+const CURSOR_LOGIN: &str = "Library/Keychains";
 /// Cursor's CLI settings, under a home.
 const CURSOR_CONFIG: &str = ".cursor/cli-config.json";
 /// The variables that carry a Cursor login, passed on only to Cursor.
@@ -497,28 +498,23 @@ fn attempt(paths: &Paths, provider: Provider, call: &Call) -> std::io::Result<At
             cursor_home(&paths.home, &home)?;
             let mut env = call.env.clone();
             env.insert("HOME".into(), home.display().to_string());
-            // The installed CLI is Grok Build's `agent` (2.0.15): `--tools ""` turns every tool off,
-            // and the prompt goes in a file, so its length never meets the argument limit.
-            let prompt = folder.join("prompt.md");
-            std::fs::write(&prompt, call.sent(provider))?;
+            // The legacy Cursor CLI (`cursor-agent update --channel cursor`): Grok Build's CLI refuses
+            // accounts whose Cursor team isn't unified with Grok Build. Ask mode is read-only, and
+            // the prompt goes on stdin, so its length never meets the argument limit.
             let argv = strings(&[
                 "agent",
-                "--single",
+                "-p",
                 "--output-format",
                 "json",
                 "--model",
                 &call.model,
-                "--tools",
-                "",
-                "--no-memory",
-                "--no-subagents",
-                "--disable-web-search",
-                "--prompt-file",
-                &prompt.display().to_string(),
+                "--mode",
+                "ask",
+                "--trust",
             ]);
             Attempt {
                 argv,
-                stdin: String::new(),
+                stdin: call.sent(provider),
                 cwd: workspace,
                 env,
                 devin: None,
