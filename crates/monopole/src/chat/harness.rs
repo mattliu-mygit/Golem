@@ -8,7 +8,16 @@
 //!
 //! A chat row keeps the harness as a preset's name or `{"command", "env"}` (`setting`).
 //!
-//! Only `devin acp` was checked live (2026-12-08); the claude and codex adapters are unverified.
+//! Only `devin acp` was checked live (2026-12-08). The claude and codex adapters answered ACP's
+//! `initialize` with a signed-out home (2026-12-09) but have not run a chat.
+//!
+//! The claude and codex presets run their npm packages at a fixed version, so a chat never starts
+//! a release nobody chose. To bump one, pick a release that is not a preview and was published at
+//! least 7 days ago (`npm view <package> time`), change its version below and in the tests and
+//! `schemas/plugin-settings.json`, and start a chat with it. Pinning the package does not pin its
+//! dependencies, which npm resolves when it installs. Both packages replace Zed's
+//! `@zed-industries/claude-code-acp` and `codex-acp`, which npm marks deprecated.
+//!
 //! A chat keeps the harness it was created with, since an ACP session loads only in the agent
 //! that created it.
 
@@ -21,8 +30,14 @@ pub const DEFAULT: &str = "devin";
 
 const PRESETS: [(&str, &[&str]); 3] = [
     ("devin", &["devin", "acp"]),
-    ("claude", &["npx", "-y", "@zed-industries/claude-code-acp"]),
-    ("codex", &["npx", "-y", "@zed-industries/codex-acp"]),
+    (
+        "claude",
+        &["npx", "-y", "@agentclientprotocol/claude-agent-acp@0.114.0"],
+    ),
+    (
+        "codex",
+        &["npx", "-y", "@agentclientprotocol/codex-acp@2.12.1"],
+    ),
 ];
 
 const SHAPE: &str = "devin, claude, codex, or custom";
@@ -137,11 +152,14 @@ mod tests {
         let claude = Harness::from_setting(&json!(" claude ")).unwrap();
         assert_eq!(
             claude.command.join(" "),
-            "npx -y @zed-industries/claude-code-acp"
+            "npx -y @agentclientprotocol/claude-agent-acp@0.114.0"
         );
         assert_eq!(claude.setting(), json!("claude"));
         let codex = Harness::from_settings(&json!({"chat_harness": "codex"})).unwrap();
-        assert_eq!(codex.command.join(" "), "npx -y @zed-industries/codex-acp");
+        assert_eq!(
+            codex.command.join(" "),
+            "npx -y @agentclientprotocol/codex-acp@2.12.1"
+        );
     }
 
     #[test]

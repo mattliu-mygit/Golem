@@ -86,7 +86,7 @@
     },
     "chat_harness": {
       "title": "Chat agent",
-      "description": "The agent the Hill climbs chat runs, over ACP: devin (devin acp), claude (npx -y @zed-industries/claude-code-acp), codex (npx -y @zed-industries/codex-acp), or custom, which runs Chat agent command. New chats use it; existing chats keep the agent they started with.",
+      "description": "The agent the Hill climbs chat runs, over ACP: devin (devin acp), claude (npx -y @agentclientprotocol/claude-agent-acp@0.114.0), codex (npx -y @agentclientprotocol/codex-acp@2.12.1), or custom, which runs Chat agent command. New chats use it; existing chats keep the agent they started with.",
       "type": "string",
       "enum": [
         "devin",
