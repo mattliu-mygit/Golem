@@ -59,6 +59,9 @@ build the dataset, write plans, read results, and choose the next test.
   `custom` step adds a `prompt` with `{{step.field}}` placeholders and a `schema`.
 - `provider` is `claude`, `codex`, or `devin`; `model` is that provider's model name
   (`provider_model` in `monopole catalog`). Steps never use tools.
+- Run Claude models through Devin: `provider: "devin"` with Devin's Claude names, such as
+  `claude-opus-5-5-medium` or `claude-sonnet-5-medium`. Use `provider: "claude"` only when the user
+  asks for the `claude` CLI.
 - Safeguards are on: hidden answers, fixed split, item times, blind judging. Turn one off only
   for a test about that safeguard, with a written reason:
   `"safeguards": {"exceptions": [{"safeguard": "hidden_answers", "reason": "oracle test"}]}`.
