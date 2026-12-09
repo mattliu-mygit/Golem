@@ -126,7 +126,8 @@ describe("a chat", () => {
     const card = await screen.findByRole("article", { name: ASKED });
     expect(within(card).getByRole("button", { name: "Always allow" })).toBeInTheDocument();
     expect(within(card).getByRole("button", { name: "Reject" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
+    // Stop shows while the agent waits on the request too.
+    expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
 
     fireEvent.click(within(card).getByRole("button", { name: "Allow once" }));
     await waitFor(() => expect(host.calls()).toContainEqual(["chat-approve", "--item", "chat-000ask1", "--request", "req-7", "--option", "allow-once"]));
@@ -151,6 +152,29 @@ describe("a chat", () => {
     dom.keyDown(box, { key: "Escape" });
     await waitFor(() => expect(host.calls()).toContainEqual(["chat-cancel", "--item", "chat-000ask1"]));
     expect(box).toHaveValue("Wait, use March");
+  });
+
+  it("stops the agent's turn with Stop or Esc while it waits on a permission request", async () => {
+    const host = renderWithFakeHost({ openOnReady: "/hillclimbs/chat/chat-000ask1" });
+    await screen.findByRole("article", { name: ASKED });
+    expect(screen.getByRole("button", { name: "1 request waiting" })).toBeInTheDocument();
+    const box = screen.getByRole("textbox", { name: "Message" });
+    dom.input(box, { target: { value: "Never mind" } });
+    flush();
+    expect(screen.getByText("Enter steers · ⌘↵ queues · Esc stops")).toBeInTheDocument();
+    dom.keyDown(box, { key: "Escape" });
+    await waitFor(() => expect(host.calls()).toContainEqual(["chat-cancel", "--item", "chat-000ask1"]));
+    expect(box).toHaveValue("Never mind");
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument());
+  });
+
+  it("stops the agent's turn with the Stop button while it waits on a permission request", async () => {
+    const host = renderWithFakeHost({ openOnReady: "/hillclimbs/chat/chat-000ask1" });
+    await screen.findByRole("article", { name: ASKED });
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(host.calls()).toContainEqual(["chat-cancel", "--item", "chat-000ask1"]));
+    // The request the turn ended without an answer offers nothing more.
+    expect(await within(screen.getByRole("article", { name: ASKED })).findByText("Not answered: the agent's turn ended first.")).toBeInTheDocument();
   });
 
   it("sends what the user writes with chat-send and shows it while the agent picks it up", async () => {
@@ -185,8 +209,7 @@ describe("a chat", () => {
     const box = await screen.findByRole("textbox", { name: "Message" });
     dom.input(box, { target: { value: "Use only the last 30 days" } });
     flush();
-    // The chat waits on a permission request, so Stop doesn't show and the hint doesn't name Esc.
-    expect(screen.getByText("Enter steers · ⌘↵ queues")).toBeInTheDocument();
+    expect(screen.getByText("Enter steers · ⌘↵ queues · Esc stops")).toBeInTheDocument();
     dom.keyDown(box, { key: "Enter", metaKey: true });
     await waitFor(() => expect(host.calls()).toContainEqual(["chat-send", "--item", "chat-000ask1", "Use only the last 30 days"]));
     await waitFor(() => expect(box).toHaveValue(""));
