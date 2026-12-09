@@ -115,6 +115,27 @@ impl From<rusqlite::Error> for StoreError {
 
 pub type StoreResult<T> = Result<T, StoreError>;
 
+/// How long a write waits for another connection's write transaction.
+const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
+
+/// Switches the database to WAL. SQLite answers a switch that races another connection's lock
+/// with "database is locked" at once, without waiting the busy timeout, so this retries until
+/// the timeout; a database already in WAL needs no lock.
+fn use_wal(connection: &Connection) -> StoreResult<()> {
+    let started = std::time::Instant::now();
+    loop {
+        match connection.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(())) {
+            Err(rusqlite::Error::SqliteFailure(error, _))
+                if error.code == rusqlite::ErrorCode::DatabaseBusy
+                    && started.elapsed() < BUSY_TIMEOUT =>
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            other => return Ok(other?),
+        }
+    }
+}
+
 fn conflict<T>(text: impl Into<String>) -> StoreResult<T> {
     Err(StoreError::Conflict(text.into()))
 }
@@ -444,32 +465,41 @@ fn stored_time(text: &str) -> String {
 impl Store {
     /// Opens the run database, creating its tables when it is new; refuses one another schema
     /// wrote, since the run database is disposable pre-release state that is never migrated.
+    ///
+    /// Opening a database already at this schema takes no write lock, so an action can open it
+    /// while a stage holds the write barrier. Creating one checks and writes the schema in one
+    /// write transaction, so a daemon and actions opening a new database at once all succeed.
     pub fn open(path: &Path) -> StoreResult<Store> {
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let connection = Connection::open(path)?;
-        connection.busy_timeout(Duration::from_millis(5000))?;
+        let mut connection = Connection::open(path)?;
+        connection.busy_timeout(BUSY_TIMEOUT)?;
+        use_wal(&connection)?;
         let version: i64 = connection.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        let has_runs: Option<i64> = connection
-            .query_row(
-                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'runs'",
-                [],
-                |r| r.get(0),
-            )
-            .optional()?;
-        let fresh = version == 0 && has_runs.is_none();
-        if !fresh && version != SCHEMA_VERSION {
-            return Err(StoreError::Database(format!(
-                "unsupported run database schema: {version}; delete {} to start with an empty \
-                 run database",
-                path.display()
-            )));
+        if version != SCHEMA_VERSION {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let version: i64 = transaction.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+            let has_runs: Option<i64> = transaction
+                .query_row(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'runs'",
+                    [],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let fresh = version == 0 && has_runs.is_none();
+            if !fresh && version != SCHEMA_VERSION {
+                return Err(StoreError::Database(format!(
+                    "unsupported run database schema: {version}; delete {} to start with an \
+                     empty run database",
+                    path.display()
+                )));
+            }
+            transaction
+                .execute_batch(&format!("{SCHEMA} PRAGMA user_version = {SCHEMA_VERSION};"))?;
+            transaction.commit()?;
         }
-        connection.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(()))?;
-        connection.execute_batch(&format!(
-            "BEGIN IMMEDIATE; {SCHEMA} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
-        ))?;
         Ok(Store {
             connection: Mutex::new(connection),
         })
@@ -1295,6 +1325,46 @@ mod tests {
             panic!("a v11 database must be refused");
         };
         assert!(message.starts_with("unsupported run database schema: 11; delete"));
+    }
+
+    #[test]
+    fn a_daemon_and_actions_opening_a_new_database_at_once_all_succeed() {
+        for _ in 0..50 {
+            let folder = tempfile::tempdir().unwrap();
+            let path = folder.path().join("runs.db");
+            std::thread::scope(|scope| {
+                let opened = [
+                    scope.spawn(|| Store::open(&path).err()),
+                    scope.spawn(|| crate::chat::ChatStore::open(&path).err()),
+                    scope.spawn(|| crate::experiments::store::ExperimentStore::open(&path).err()),
+                ];
+                for found in opened {
+                    assert_eq!(found.join().unwrap(), None);
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn opening_a_current_database_waits_for_no_write_barrier() {
+        let (folder, store) = store();
+        let run = started(&store);
+        let path = folder.path().join("runs.db");
+        drop(crate::chat::ChatStore::open(&path).unwrap());
+        store
+            .with_write_barrier(&run.run_id, "scoring", || {
+                std::thread::scope(|scope| {
+                    let opened = scope.spawn(|| {
+                        let started = std::time::Instant::now();
+                        let opened = crate::chat::ChatStore::open(&path).map(|_| ());
+                        (opened, started.elapsed())
+                    });
+                    let (opened, waited) = opened.join().unwrap();
+                    assert_eq!(opened, Ok(()));
+                    assert!(waited < Duration::from_secs(1), "waited {waited:?}");
+                })
+            })
+            .unwrap();
     }
 
     #[test]
