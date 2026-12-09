@@ -3,12 +3,14 @@
 //!
 //! ```text
 //! start: the harness in <state>/chats/<id>/ with MONOPOLE_CHAT_ID set; initialize; session/load
-//!        of the chat's ACP session when the agent can load one, else session/new
+//!        of the chat's ACP session when the agent can load one, else session/new, after
+//!        authenticate when the agent asks for Cursor's login
 //! turn:  waiting → running; session/prompt (a new session's first prompt carries the hill-climb
-//!        skill before the user's text); updates become items; a permission request becomes a
-//!        waiting permission item and the chat needs_you, until chat-approve saves the answer and
-//!        the thread passes it on; cancelling (chat-cancel or chat-steer) sends session/cancel
-//!        and answers waiting permission requests cancelled; the prompt's answer: idle, or
+//!        skill before the user's text); updates become items; a permission request, or Cursor's
+//!        cursor/ask_question or cursor/create_plan, becomes a waiting permission, question, or
+//!        plan item and the chat needs_you, until chat-approve saves the answer and the thread
+//!        passes it on; cancelling (chat-cancel or chat-steer) sends session/cancel and answers
+//!        waiting requests cancelled; the prompt's answer: idle, or
 //!        waiting again with the front queued message as the next turn, which runs at once
 //! ```
 //!
@@ -214,10 +216,11 @@ fn start(store: &ChatStore, chat: &Chat) -> Result<Agent, String> {
         .call("initialize", hello, SETUP_TIMEOUT)
         .map_err(|error| agent.failure(&error))?;
     let loads = initialized["agentCapabilities"]["loadSession"] == json!(true);
+    let login = acp::login_method(&initialized);
     if let Some(session) = &chat.acp_session_id {
         if loads {
             let request = json!({"sessionId": session, "cwd": cwd, "mcpServers": []});
-            match agent.client.call("session/load", request, SETUP_TIMEOUT) {
+            match open(&mut agent, login, "session/load", request) {
                 Ok(_) => {
                     agent.session_id = session.clone();
                     return Ok(agent);
@@ -240,14 +243,13 @@ fn start(store: &ChatStore, chat: &Chat) -> Result<Agent, String> {
             );
         }
     }
-    let created = agent
-        .client
-        .call(
-            "session/new",
-            json!({"cwd": cwd, "mcpServers": []}),
-            SETUP_TIMEOUT,
-        )
-        .map_err(|error| agent.failure(&error))?;
+    let created = open(
+        &mut agent,
+        login,
+        "session/new",
+        json!({"cwd": cwd, "mcpServers": []}),
+    )
+    .map_err(|error| agent.failure(&error))?;
     let Some(session) = created["sessionId"].as_str() else {
         return Err(agent.failure("session/new answered without a sessionId"));
     };
@@ -257,6 +259,30 @@ fn start(store: &ChatStore, chat: &Chat) -> Result<Agent, String> {
     agent.session_id = session.to_string();
     agent.fresh = true;
     Ok(agent)
+}
+
+/// Opens a session with session/new or session/load. When that fails because the agent wants a
+/// login and it offers `login` (Cursor's), signs in with `authenticate` and asks once more; an
+/// agent already signed in never gets `authenticate`.
+fn open(
+    agent: &mut Agent,
+    login: Option<&str>,
+    method: &str,
+    params: Value,
+) -> Result<Value, String> {
+    match (
+        agent.client.call(method, params.clone(), SETUP_TIMEOUT),
+        login,
+    ) {
+        (Err(error), Some(login)) if acp::needs_login(&error) => {
+            agent
+                .client
+                .call("authenticate", json!({"methodId": login}), SETUP_TIMEOUT)
+                .map_err(|failed| format!("{error}; authenticate with {login}: {failed}"))?;
+            agent.client.call(method, params, SETUP_TIMEOUT)
+        }
+        (other, _) => other,
+    }
 }
 
 /// The prompt's content blocks: a new session's first prompt opens with the skill.
@@ -340,6 +366,73 @@ impl Relay<'_> {
     }
 }
 
+/// A request waiting for the user's answer: its item's seq, the request's ID, its item's kind
+/// (permission, question, or plan), and its params, which a Cursor question's answer names.
+struct Pending {
+    seq: i64,
+    request: Value,
+    kind: &'static str,
+    params: Value,
+}
+
+/// The item for a request of item kind `kind` the user answers in the page: its title, the
+/// options it offers, and a plan's text. None for a Cursor question without options Monopole
+/// could read, which nobody could answer. Logs the params fields a Cursor request carries that
+/// Monopole doesn't read, since their shapes are guesses (`acp`).
+fn asked_item(
+    store: &ChatStore,
+    id: &str,
+    kind: &str,
+    method: &str,
+    request: &Value,
+    params: &Value,
+) -> Option<Value> {
+    let (asked, unknown) = match kind {
+        "question" => acp::question(params),
+        "plan" => acp::plan(params),
+        _ => (acp::permission(params), Vec::new()),
+    };
+    if !unknown.is_empty() {
+        eprintln!(
+            "monopole daemon: chat {id}: {method} sent fields Monopole doesn't read: {}",
+            unknown.join(", ")
+        );
+    }
+    if kind == "question" && asked.options.is_empty() {
+        return None;
+    }
+    let fallback = match kind {
+        "question" => "The agent asks you a question",
+        "plan" => "The agent proposes a plan",
+        _ => "The agent asks for permission",
+    };
+    // Devin's request may name only the tool call; its title came with the call.
+    let title = Some(asked.title.clone())
+        .filter(|title| !title.is_empty())
+        .or_else(|| {
+            let call = asked.tool_call_id.as_deref()?;
+            store.items(id).ok()?.iter().rev().find_map(|item| {
+                (item["kind"] == "tool" && item["tool_call_id"] == call)
+                    .then(|| item["title"].as_str().map(str::to_string))
+                    .flatten()
+            })
+        })
+        .unwrap_or_else(|| fallback.into());
+    let options: Vec<Value> = asked
+        .options
+        .iter()
+        .map(|option| {
+            json!({"option_id": option.option_id, "name": option.name, "kind": option.kind})
+        })
+        .collect();
+    let mut item = json!({"request_id": acp::request_key(request), "title": title,
+                          "options": options, "status": "waiting"});
+    if let Some(text) = asked.text {
+        item["text"] = json!(text);
+    }
+    Some(item)
+}
+
 /// Runs the chat's waiting turn to its end, its newest user item the message; a Halt when the
 /// harness must stop.
 fn turn(store: &ChatStore, id: &str, agent: &mut Agent, stop: &AtomicBool) -> Result<(), Halt> {
@@ -363,8 +456,8 @@ fn turn(store: &ChatStore, id: &str, agent: &mut Agent, stop: &AtomicBool) -> Re
         text: None,
         tools: HashMap::new(),
     };
-    // The permission requests waiting for an answer: each item's seq and the request's ID.
-    let mut pending: Vec<(i64, Value)> = Vec::new();
+    // The requests waiting for the user's answer.
+    let mut pending: Vec<Pending> = Vec::new();
     let mut cancelled: Option<Instant> = None;
     let mut polled = Instant::now();
     loop {
@@ -378,46 +471,40 @@ fn turn(store: &ChatStore, id: &str, agent: &mut Agent, stop: &AtomicBool) -> Re
                 id: request,
                 method,
                 params,
-            }) if method == "session/request_permission" => {
-                if cancelled.is_some() {
-                    let _ = agent.client.respond(&request, acp::cancelled());
-                } else {
-                    relay.text = None;
-                    let asked = acp::permission(&params);
-                    let options: Vec<Value> = asked
-                        .options
-                        .iter()
-                        .map(|option| {
-                            json!({"option_id": option.option_id, "name": option.name,
-                                   "kind": option.kind})
-                        })
-                        .collect();
-                    // Devin's request may name only the tool call; its title came with the call.
-                    let title = Some(asked.title.clone())
-                        .filter(|title| !title.is_empty())
-                        .or_else(|| {
-                            let call = asked.tool_call_id.as_deref()?;
-                            store.items(id).ok()?.iter().rev().find_map(|item| {
-                                (item["kind"] == "tool" && item["tool_call_id"] == call)
-                                    .then(|| item["title"].as_str().map(str::to_string))
-                                    .flatten()
-                            })
-                        })
-                        .unwrap_or_else(|| "The agent asks for permission".into());
-                    let item = json!({"request_id": acp::request_key(&request),
-                                      "title": title, "options": options,
-                                      "status": "waiting"});
-                    pending.push((store.add_item(id, "permission", &item)?, request));
-                    store.move_status(id, "running", "needs_you")?;
+            }) => match acp::asked_kind(&method) {
+                None => {
+                    let _ = agent.client.refuse(&request, &method);
                 }
-            }
-            Recv::Message(Incoming::Request {
-                id: request,
-                method,
-                ..
-            }) => {
-                let _ = agent.client.refuse(&request, &method);
-            }
+                Some(kind) if cancelled.is_some() => {
+                    let _ = agent
+                        .client
+                        .respond(&request, acp::answer(kind, &params, None));
+                }
+                Some(kind) => {
+                    relay.text = None;
+                    match asked_item(store, id, kind, &method, &request, &params) {
+                        Some(item) => {
+                            let seq = store.add_item(id, kind, &item)?;
+                            pending.push(Pending {
+                                seq,
+                                request,
+                                kind,
+                                params,
+                            });
+                            store.move_status(id, "running", "needs_you")?;
+                        }
+                        None => {
+                            let _ = agent.client.refuse(&request, &method);
+                            note(
+                                store,
+                                id,
+                                "The agent asked a question whose options Monopole couldn't \
+                                 read, so Monopole declined it.",
+                            );
+                        }
+                    }
+                }
+            },
             Recv::Message(Incoming::Response {
                 id: answered,
                 outcome,
@@ -442,8 +529,8 @@ fn turn(store: &ChatStore, id: &str, agent: &mut Agent, stop: &AtomicBool) -> Re
             ));
         }
         let mut answered = Vec::new();
-        for (index, (seq, _)) in pending.iter().enumerate() {
-            if let Some(item) = store.item(id, *seq)?
+        for (index, asked) in pending.iter().enumerate() {
+            if let Some(item) = store.item(id, asked.seq)?
                 && item["status"] == "answered"
             {
                 answered.push((
@@ -453,8 +540,9 @@ fn turn(store: &ChatStore, id: &str, agent: &mut Agent, stop: &AtomicBool) -> Re
             }
         }
         for (index, option) in answered.into_iter().rev() {
-            let (_, request) = pending.remove(index);
-            let _ = agent.client.respond(&request, acp::selected(&option));
+            let asked = pending.remove(index);
+            let reply = acp::answer(asked.kind, &asked.params, Some(&option));
+            let _ = agent.client.respond(&asked.request, reply);
         }
         let status = store.get(id)?.map(|chat| chat.status).unwrap_or_default();
         if status == "needs_you" && pending.is_empty() {
@@ -464,8 +552,9 @@ fn turn(store: &ChatStore, id: &str, agent: &mut Agent, stop: &AtomicBool) -> Re
             let _ = agent
                 .client
                 .notify("session/cancel", json!({"sessionId": agent.session_id}));
-            for (_, request) in pending.drain(..) {
-                let _ = agent.client.respond(&request, acp::cancelled());
+            for asked in pending.drain(..) {
+                let reply = acp::answer(asked.kind, &asked.params, None);
+                let _ = agent.client.respond(&asked.request, reply);
             }
             store.cancel_permissions(id)?;
             cancelled = Some(Instant::now());

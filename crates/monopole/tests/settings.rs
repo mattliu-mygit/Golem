@@ -131,6 +131,20 @@ fn save_settings_keeps_a_chat_harness_preset_or_custom_command() {
     let saved = plugin.run(&["save-settings", &custom]).json();
     assert_eq!(saved["chat_harness"], "custom");
     assert_eq!(saved["chat_harness_command"], json!(["my-agent", "--acp"]));
+    let cursor =
+        json!({"chat_harness": "cursor", "chat_harness_model": " gemini-4-neon "}).to_string();
+    let saved = plugin.run(&["save-settings", &cursor]).json();
+    assert_eq!(
+        (&saved["chat_harness"], &saved["chat_harness_model"]),
+        (&json!("cursor"), &json!("gemini-4-neon"))
+    );
+    let refused = plugin.run(&["save-settings", r#"{"chat_harness_model": 4}"#]);
+    assert_eq!(refused.code, 2);
+    assert!(
+        refused.err.contains("chat_harness_model must be text"),
+        "{}",
+        refused.err
+    );
 }
 
 #[test]

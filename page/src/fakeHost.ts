@@ -492,8 +492,9 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         const request = flag(args, "--request");
         const option = flag(args, "--option");
         const items = itemsOf(card);
-        const asked = items.find((entry) => entry.kind === "permission" && entry.request_id === request);
-        if (!asked || asked.kind !== "permission" || asked.status !== "waiting" || card.status !== "needs_you")
+        // Permission requests, questions, and plans are all answered with one of their options.
+        const asked = items.find((entry) => (entry.kind === "permission" || entry.kind === "question" || entry.kind === "plan") && entry.request_id === request);
+        if (!asked || !(asked.kind === "permission" || asked.kind === "question" || asked.kind === "plan") || asked.status !== "waiting" || card.status !== "needs_you")
           throw new CallError(`Chat ${card.chat_id} has no unanswered request ${request}.`, { stage: "run", exit_code: 1, stderr: `Chat ${card.chat_id} has no unanswered request ${request}.\n` });
         if (!asked.options.some((offered) => offered.option_id === option))
           throw new CallError(`Request ${request} offers no option ${option}.`, { stage: "run", exit_code: 1, stderr: `Request ${request} offers no option ${option}.\n` });

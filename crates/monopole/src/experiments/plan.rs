@@ -333,7 +333,7 @@ impl Plan {
             problems.push(problem(
                 "unknown_provider",
                 format!(
-                    "step {name} provider {:?} must be claude, codex, or devin",
+                    "step {name} provider {:?} must be claude, codex, devin, or cursor",
                     step.provider
                 ),
             ));
@@ -595,6 +595,21 @@ mod tests {
     #[test]
     fn a_valid_plan_has_no_problems() {
         assert_eq!(codes(&valid()), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn cursor_drafts_and_judges_but_not_with_tools() {
+        let cursor = with(&[
+            ("/steps/0/provider", json!("cursor")),
+            ("/steps/0/model", json!("gemini-4-neon")),
+            ("/steps/1/provider", json!("cursor")),
+        ]);
+        assert_eq!(codes(&cursor), Vec::<&str>::new());
+        let tools = with(&[
+            ("/steps/0/provider", json!("cursor")),
+            ("/steps/0/tools", json!(true)),
+        ]);
+        assert_eq!(codes(&tools), ["tools_provider_unsupported"]);
     }
 
     #[test]

@@ -3,13 +3,17 @@
 //!
 //! ```json
 //! {"chat_harness": "devin"}
+//! {"chat_harness": "cursor", "chat_harness_model": "gemini-4-neon"}
 //! {"chat_harness": "custom", "chat_harness_command": ["my-agent", "--acp"]}
 //! ```
 //!
-//! A chat row keeps the harness as a preset's name or `{"command", "env"}` (`setting`).
+//! `chat_harness_model` picks the devin or cursor preset's model, as `--model <model>` before
+//! `acp`; the other presets ignore it. A chat row keeps the harness as a preset's name,
+//! `{"preset", "model"}` for a preset with a model, or `{"command", "env"}` (`setting`).
 //!
 //! Only `devin acp` was checked live (2026-12-08). The claude and codex adapters answered ACP's
-//! `initialize` with a signed-out home (2026-12-09) but have not run a chat.
+//! `initialize` with a signed-out home (2026-12-09) but have not run a chat. The cursor preset,
+//! Cursor's CLI `agent acp`, is written from Cursor's ACP docs and has not run a chat either.
 //!
 //! The claude and codex presets run their npm packages at a fixed version, so a chat never starts
 //! a release nobody chose. To bump one, pick a release that is not a preview and was published at
@@ -28,7 +32,7 @@ use serde_json::{Value, json};
 /// The harness when the setting is missing.
 pub const DEFAULT: &str = "devin";
 
-const PRESETS: [(&str, &[&str]); 3] = [
+const PRESETS: [(&str, &[&str]); 4] = [
     ("devin", &["devin", "acp"]),
     (
         "claude",
@@ -38,9 +42,13 @@ const PRESETS: [(&str, &[&str]); 3] = [
         "codex",
         &["npx", "-y", "@agentclientprotocol/codex-acp@2.12.1"],
     ),
+    ("cursor", &["agent", "acp"]),
 ];
 
-const SHAPE: &str = "devin, claude, codex, or custom";
+/// The presets whose program takes `--model <model>` before `acp`.
+const MODEL_PRESETS: [&str; 2] = ["devin", "cursor"];
+
+const SHAPE: &str = "devin, claude, codex, cursor, or custom";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Harness {
@@ -50,23 +58,53 @@ pub struct Harness {
     pub command: Vec<String>,
     /// Variables added to the daemon's environment.
     pub env: BTreeMap<String, String>,
+    /// The model a devin or cursor preset runs, when the settings chose one.
+    pub model: Option<String>,
 }
 
 impl Harness {
+    /// The preset `name`, running `model` when it is a preset that takes one.
+    fn preset(name: &str, model: Option<&str>) -> Result<Harness, String> {
+        let name = name.trim();
+        let (preset, words) = PRESETS
+            .iter()
+            .find(|(preset, _)| *preset == name)
+            .ok_or_else(|| format!("chat_harness must be {SHAPE}; {name} is none"))?;
+        let model = model
+            .map(str::trim)
+            .filter(|model| !model.is_empty() && MODEL_PRESETS.contains(preset));
+        let mut command: Vec<String> = words.iter().map(|word| word.to_string()).collect();
+        if let Some(model) = model {
+            command.splice(1..1, ["--model".to_string(), model.to_string()]);
+        }
+        Ok(Harness {
+            name: preset.to_string(),
+            command,
+            env: BTreeMap::new(),
+            model: model.map(str::to_string),
+        })
+    }
+
     /// The harness a `chat_harness` value names; the error starts with the setting's name.
     pub fn from_setting(value: &Value) -> Result<Harness, String> {
         match value {
-            Value::String(name) => {
-                let name = name.trim();
-                let (preset, command) = PRESETS
-                    .iter()
-                    .find(|(preset, _)| *preset == name)
-                    .ok_or_else(|| format!("chat_harness must be {SHAPE}; {name} is none"))?;
-                Ok(Harness {
-                    name: preset.to_string(),
-                    command: command.iter().map(|word| word.to_string()).collect(),
-                    env: BTreeMap::new(),
-                })
+            Value::String(name) => Harness::preset(name, None),
+            Value::Object(fields) if fields.contains_key("preset") => {
+                if let Some(key) = fields
+                    .keys()
+                    .find(|key| *key != "preset" && *key != "model")
+                {
+                    return Err(format!("chat_harness.{key} is not one of preset and model"));
+                }
+                let name = fields["preset"]
+                    .as_str()
+                    .ok_or("chat_harness.preset must be a preset's name")?;
+                let model = match fields.get("model") {
+                    None | Some(Value::Null) => None,
+                    Some(Value::String(model)) => Some(model.as_str()),
+                    Some(_) => return Err("chat_harness.model must be text".into()),
+                };
+                Harness::preset(name, model)
             }
             Value::Object(fields) => {
                 if let Some(key) = fields.keys().find(|key| *key != "command" && *key != "env") {
@@ -100,21 +138,24 @@ impl Harness {
                     name: "custom".into(),
                     command,
                     env,
+                    model: None,
                 })
             }
             _ => Err(format!("chat_harness must be {SHAPE}")),
         }
     }
 
-    /// The harness the settings choose: the `chat_harness` preset, else devin; `custom` runs
+    /// The harness the settings choose: the `chat_harness` preset, else devin, with the
+    /// `chat_harness_model` model when the preset takes one; `custom` runs
     /// `chat_harness_command`.
     pub fn from_settings(settings: &Value) -> Result<Harness, String> {
+        let model = settings.get("chat_harness_model").and_then(Value::as_str);
         match settings
             .get("chat_harness")
             .and_then(Value::as_str)
             .map(str::trim)
         {
-            None | Some("") => Harness::from_setting(&json!(DEFAULT)),
+            None | Some("") => Harness::preset(DEFAULT, model),
             Some("custom") => {
                 let command = settings
                     .get("chat_harness_command")
@@ -123,17 +164,17 @@ impl Harness {
                 Harness::from_setting(&json!({"command": command}))
                     .map_err(|_| "chat_harness_command must be the custom agent's program and its arguments, one per line".to_string())
             }
-            Some(name) => Harness::from_setting(&json!(name)),
+            Some(name) => Harness::preset(name, model),
         }
     }
 
-    /// The setting as settings.json and a chat keep it: the preset's name, or the command and
-    /// its environment.
+    /// The setting as settings.json and a chat keep it: the preset's name, the preset and its
+    /// model, or the command and its environment.
     pub fn setting(&self) -> Value {
-        if self.name == "custom" {
-            json!({"command": self.command, "env": self.env})
-        } else {
-            json!(self.name)
+        match &self.model {
+            _ if self.name == "custom" => json!({"command": self.command, "env": self.env}),
+            Some(model) => json!({"preset": self.name, "model": model}),
+            None => json!(self.name),
         }
     }
 }
@@ -160,6 +201,53 @@ mod tests {
             codex.command.join(" "),
             "npx -y @agentclientprotocol/codex-acp@2.12.1"
         );
+    }
+
+    #[test]
+    fn the_model_setting_goes_before_acp_for_devin_and_cursor_and_a_chat_keeps_it() {
+        let cursor = Harness::from_settings(
+            &json!({"chat_harness": "cursor", "chat_harness_model": " gemini-4-neon "}),
+        )
+        .unwrap();
+        assert_eq!(cursor.command, ["agent", "--model", "gemini-4-neon", "acp"]);
+        assert_eq!(
+            cursor.setting(),
+            json!({"preset": "cursor", "model": "gemini-4-neon"})
+        );
+        assert_eq!(Harness::from_setting(&cursor.setting()).unwrap(), cursor);
+        let devin =
+            Harness::from_settings(&json!({"chat_harness_model": "claude-opus-5-5-medium"}))
+                .unwrap();
+        assert_eq!(
+            devin.command.join(" "),
+            "devin --model claude-opus-5-5-medium acp"
+        );
+        // Without a model, or for a preset that takes none, the command and setting stay plain.
+        let plain =
+            Harness::from_settings(&json!({"chat_harness": "cursor", "chat_harness_model": " "}))
+                .unwrap();
+        assert_eq!(
+            (plain.command.join(" "), plain.setting()),
+            ("agent acp".into(), json!("cursor"))
+        );
+        let codex =
+            Harness::from_settings(&json!({"chat_harness": "codex", "chat_harness_model": "m"}))
+                .unwrap();
+        assert_eq!(codex.setting(), json!("codex"));
+        for (value, message) in [
+            (
+                json!({"preset": "cursor", "model": 3}),
+                "chat_harness.model must be text",
+            ),
+            (
+                json!({"preset": "cursor", "env": {}}),
+                "chat_harness.env is not one of preset",
+            ),
+            (json!({"preset": "gpt"}), "chat_harness must be"),
+        ] {
+            let error = Harness::from_setting(&value).unwrap_err();
+            assert!(error.starts_with(message), "{value}: {error}");
+        }
     }
 
     #[test]

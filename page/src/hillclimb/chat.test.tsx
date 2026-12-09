@@ -140,6 +140,43 @@ describe("a chat", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument());
   });
 
+  it("answers a Cursor question with one of its options and shows a plan's text with Approve and Reject", async () => {
+    const asked = { at: "2026-12-04T18:31:10+00:00", status: "waiting" as const };
+    const host = renderWithFakeHost({
+      openOnReady: "/hillclimbs/chat/chat-000ask1",
+      chatItems: {
+        "chat-000ask1": (items) => [
+          items[0],
+          { ...asked, seq: 2, kind: "question", request_id: "q-1", title: "Which split?", options: [{ option_id: "dev", name: "Dev", kind: "" }, { option_id: "test", name: "Test", kind: "" }] },
+          {
+            ...asked,
+            seq: 3,
+            kind: "plan",
+            request_id: "p-1",
+            title: "Hill climb",
+            text: "Draft every reply, then judge them blind.",
+            options: [
+              { option_id: "approve", name: "Approve", kind: "allow_once" },
+              { option_id: "reject", name: "Reject", kind: "reject_once" },
+            ],
+          },
+        ],
+      },
+    });
+    const question = await screen.findByRole("article", { name: "Which split?" });
+    expect(question).toHaveTextContent("Devin asks you");
+    const plan = within(screen.getByRole("log", { name: "Conversation" })).getByRole("article", { name: "Hill climb" });
+    expect(plan).toHaveTextContent("Devin proposes a plan");
+    expect(plan).toHaveTextContent("Draft every reply, then judge them blind.");
+    expect(within(plan).getByRole("button", { name: "Approve" })).toBeInTheDocument();
+    expect(within(plan).getByRole("button", { name: "Reject" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "2 requests waiting" })).toBeInTheDocument();
+
+    fireEvent.click(within(question).getByRole("button", { name: "Dev" }));
+    await waitFor(() => expect(host.calls()).toContainEqual(["chat-approve", "--item", "chat-000ask1", "--request", "q-1", "--option", "dev"]));
+    expect(await within(screen.getByRole("article", { name: "Which split?" })).findByText("Answered: Dev")).toBeInTheDocument();
+  });
+
   it("stops the agent's turn with Esc in the box, keeping what the box holds", async () => {
     const host = renderWithFakeHost({ openOnReady: "/hillclimbs/chat/chat-000ask1" });
     const card = await screen.findByRole("article", { name: ASKED });

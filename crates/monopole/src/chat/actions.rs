@@ -192,8 +192,8 @@ pub fn steer(path: &Path, id: &str, queue_id: Option<&str>, text: Option<&str>) 
     read_again(&store, id)
 }
 
-/// `chat-approve`: saves the answer to the agent's waiting permission request; the daemon passes
-/// it on.
+/// `chat-approve`: saves the answer to the agent's waiting permission request, question, or plan;
+/// the daemon passes it on.
 pub fn approve(path: &Path, id: &str, request: &str, option: &str) -> Result<Value> {
     let store = open(path)?;
     store.approve(id, request, option).map_err(refusal)?;

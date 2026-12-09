@@ -106,10 +106,16 @@ fn merge(mut settings: Value, changes: &Value, source: &str) -> Result<Value> {
             // Not among the defaults: a missing setting means devin (`chat::harness`).
             let Some(name) = value.as_str().map(str::trim) else {
                 return Err(configuration(
-                    "chat_harness must be devin, claude, codex, or custom",
+                    "chat_harness must be devin, claude, codex, cursor, or custom",
                 ));
             };
             merged.insert(key.clone(), json!(name));
+        } else if key == "chat_harness_model" {
+            // Blank runs the agent's own default model.
+            let Some(model) = value.as_str().map(str::trim) else {
+                return Err(configuration("chat_harness_model must be text"));
+            };
+            merged.insert(key.clone(), json!(model));
         } else if key == "chat_harness_command" {
             let words = value
                 .as_array()

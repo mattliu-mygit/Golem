@@ -27,6 +27,14 @@ const stored = <T,>(use: () => T): T | undefined => {
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 const TOOL_TONES: Record<ToolStatus, StepTone> = { pending: "neutral", in_progress: "running", completed: "done", failed: "failed" };
+/** Whether the user answers the item with one of its options. */
+const isAsked = (item: ChatItem): item is PermissionItem => item.kind === "permission" || item.kind === "question" || item.kind === "plan";
+/** How each kind of request says who asks, after the agent's name, and its title when it has none. */
+const ASKS: Record<PermissionItem["kind"], { source: string; title: string }> = {
+  permission: { source: "asks", title: "Permission" },
+  question: { source: "asks you", title: "Question" },
+  plan: { source: "proposes a plan", title: "Plan" },
+};
 
 /** One chat with the orchestrator agent, once chat-read for it is read. */
 export function ChatPage(props: { store: PageStore; chatId: string }) {
@@ -138,7 +146,7 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
       setSending(false);
     }
   };
-  const waiting = () => chat().items.filter((item) => item.kind === "permission" && item.status === "waiting").length;
+  const waiting = () => chat().items.filter((item) => isAsked(item) && item.status === "waiting").length;
   // The first unanswered request may have scrolled away: bring it into view and focus its first option.
   const showWaiting = () => {
     const card = document.querySelector<HTMLElement>("article.m-permission[data-waiting]");
@@ -345,6 +353,8 @@ function ChatEntry(props: { store: PageStore; chatId: string; agent: string; ite
           </Steps>
         );
       case "permission":
+      case "question":
+      case "plan":
         return <Permission store={props.store} chatId={props.chatId} agent={props.agent} item={item} asking={props.asking} />;
       case "error":
         return <ErrorNotice title="Failed:">{item.text}</ErrorNotice>;
@@ -353,9 +363,10 @@ function ChatEntry(props: { store: PageStore; chatId: string; agent: string; ite
 }
 
 /**
- * The agent asks permission: a card with each option the agent offers as a button, which answers
- * the request with chat-approve while the chat waits on the user, then says which option was
- * chosen. A request the agent's turn ended without an answer says so and offers nothing.
+ * The agent asks permission, asks a question, or proposes a plan: a card with each option the
+ * agent offers as a button (a plan's are Approve and Reject, under its text), which answers the
+ * request with chat-approve while the chat waits on the user, then says which option was chosen.
+ * A request the agent's turn ended without an answer says so and offers nothing.
  */
 function Permission(props: { store: PageStore; chatId: string; agent: string; item: PermissionItem; asking: boolean }) {
   const [choosing, setChoosing] = createSignal<PermissionOption | null>(null);
@@ -395,12 +406,13 @@ function Permission(props: { store: PageStore; chatId: string; agent: string; it
       );
     return open() ? undefined : "Not answered: the agent's turn ended first.";
   };
+  const asks = ASKS[props.item.kind];
   return (
     <ApprovalCard
       class="m-permission"
       data-waiting={props.item.status === "waiting" ? "" : undefined}
-      title={props.item.title || "Permission"}
-      source={`${props.agent} asks`}
+      title={props.item.title || asks.title}
+      source={`${props.agent} ${asks.source}`}
       actions={
         open() ? (
           <For each={props.item.options}>
@@ -413,6 +425,8 @@ function Permission(props: { store: PageStore; chatId: string; agent: string; it
         ) : undefined
       }
       status={status()}
-    />
+    >
+      <Show when={props.item.text}>{(text) => <Markdown content={text()} />}</Show>
+    </ApprovalCard>
   );
 }

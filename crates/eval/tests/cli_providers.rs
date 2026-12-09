@@ -3,7 +3,7 @@
 //! judge must give the same stand-in CLI (fixtures/fake-judge-cli) the same argv, environment,
 //! working folder, stdin, prompt/schema/config files, and HOME, from a parent environment holding
 //! secrets and proxies, and leave the same files behind. Devin's prompts since gained a no-tools
-//! first line (`DEVIN_NO_TOOLS`), and Devin's calls a workspace folder of their own
+//! first line (`NO_TOOLS`), and Devin's calls a workspace folder of their own
 //! (`workspace/call-X`), both edited into the record by hand.
 
 use std::collections::BTreeMap;
@@ -310,6 +310,140 @@ fn cancelling_stops_the_cli_and_its_children_at_once() {
         .unwrap()
         .success();
     assert!(!alive, "the CLI's background child was stopped with it");
+}
+
+/// Not in the Python record, which predates Cursor: the same stand-in CLI, installed as `agent`.
+#[test]
+fn a_cursor_call_runs_read_only_in_a_home_and_workspace_of_its_own_and_leaves_nothing() {
+    let folder = tempfile::tempdir().unwrap();
+    let tmp = folder.path();
+    let answer = json!({"type": "result", "subtype": "success", "is_error": false,
+                        "session_id": "chat-1", "result": "```json\n{\"score\": 0.5}\n```"});
+    setup(
+        tmp,
+        &[json!({"out": answer.to_string(), "err": "", "code": 0})],
+    );
+    let (home, bin) = (tmp.join("home"), tmp.join("bin"));
+    std::fs::copy(FAKE, bin.join("agent")).unwrap();
+    std::fs::create_dir_all(home.join(".config/cursor")).unwrap();
+    std::fs::write(
+        home.join(".config/cursor/auth.json"),
+        r#"{"accessToken": "cursor"}"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(home.join(".cursor")).unwrap();
+    std::fs::write(
+        home.join(".cursor/cli-config.json"),
+        r#"{"version": 1, "editor": {"vimMode": true}, "permissions": {"allow": ["Shell(*)"], "deny": []}}"#,
+    )
+    .unwrap();
+    let mut judge = CliJudge::new(Provider::Cursor);
+    judge.paths = Paths::under(&home);
+    judge.timeout = 30.0;
+    judge.retry_base_delay = Duration::ZERO;
+    let mut env = source_env(
+        &tmp.display().to_string(),
+        &home.display().to_string(),
+        &bin.display().to_string(),
+    );
+    env.insert("CURSOR_API_KEY".into(), "cursor-key".into());
+    judge.source_env = env;
+    let spec = JsonSchemaSpec {
+        name: "judge".into(),
+        schema: json!({"type": "object", "properties": {"score": {"type": "number"}},
+                       "required": ["score"]}),
+        examples: Vec::new(),
+    };
+
+    let (parsed, response) = judge
+        .chat_json(
+            "gemini-4-neon",
+            &[
+                Message::new("system", "Be fair."),
+                Message::new("user", "Score this."),
+            ],
+            Some(&spec),
+            &|_| {},
+        )
+        .unwrap();
+
+    assert_eq!(Value::Object(parsed), json!({"score": 0.5}));
+    assert_eq!(response.output_mode, "json_schema");
+    let calls = dumps(&bin, tmp);
+    assert_eq!(calls.len(), 1);
+    let call = &calls[0];
+    assert_eq!(call["name"], "agent\n");
+    let argv: Vec<&str> = call["argv"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|arg| arg.as_str().unwrap())
+        .collect();
+    assert_eq!(
+        argv[..12],
+        [
+            "--single",
+            "--output-format",
+            "json",
+            "--model",
+            "gemini-4-neon",
+            "--tools",
+            "",
+            "--no-memory",
+            "--no-subagents",
+            "--disable-web-search",
+            "--prompt-file",
+            argv[11],
+        ]
+    );
+    assert_eq!(argv.len(), 12, "{argv:?}");
+    assert!(argv[11].ends_with("prompt.md"), "{argv:?}");
+    let env: Vec<&str> = call["env"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|line| line.as_str().unwrap())
+        .collect();
+    assert!(env.contains(&"CURSOR_API_KEY=cursor-key"), "{env:?}");
+    assert!(
+        env.contains(&"HOME=<TMP>/home/.cursor-judge/calls/call-X/home"),
+        "{env:?}"
+    );
+    for secret in [
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "WANDB_API_KEY",
+        "HTTPS_PROXY",
+        "CLAUDE_CONFIG_DIR",
+    ] {
+        assert!(
+            !env.iter()
+                .any(|line| line.starts_with(&format!("{secret}="))),
+            "{secret}: {env:?}"
+        );
+    }
+    assert_eq!(
+        call["cwd"],
+        "<TMP>/home/.cursor-judge/calls/call-X/workspace\n"
+    );
+    // Only the login is linked; the settings are the user's with every tool denied.
+    assert_eq!(
+        call["links"],
+        "./.config/cursor/auth.json -> <TMP>/home/.config/cursor/auth.json\n"
+    );
+    let config: Value = serde_json::from_str(call["config"].as_str().unwrap()).unwrap();
+    assert_eq!(config["editor"], json!({"vimMode": true}));
+    assert_eq!(
+        config["permissions"],
+        json!({"allow": [], "deny": ["Shell(*)", "Read(**)", "Write(**)"]})
+    );
+    // The call's home and workspace, and whatever the CLI saved there, are gone.
+    assert_eq!(
+        std::fs::read_dir(home.join(".cursor-judge/calls"))
+            .unwrap()
+            .count(),
+        0
+    );
 }
 
 #[test]

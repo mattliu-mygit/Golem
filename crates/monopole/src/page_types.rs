@@ -154,7 +154,9 @@ pub struct ChatItemResponse {
     #[serde(default)]
     pub answer: Option<String>,
     pub at: String,
-    #[ts(type = r#""user" | "agent" | "tool" | "permission" | "error" | "queued""#)]
+    #[ts(
+        type = r#""user" | "agent" | "tool" | "permission" | "question" | "plan" | "error" | "queued""#
+    )]
     pub kind: String,
     #[ts(optional)]
     #[serde(default)]
@@ -1703,6 +1705,18 @@ mod tests {
                                                "kind": "allow_once"}]}),
             ),
             (
+                "question",
+                json!({"request_id": "8", "title": "Which split?", "status": "waiting",
+                       "options": [{"option_id": "dev", "name": "Dev", "kind": ""}]}),
+            ),
+            (
+                "plan",
+                json!({"request_id": "9", "title": "Hill climb", "status": "cancelled",
+                       "text": "1. Draft\n2. Judge",
+                       "options": [{"option_id": "approve", "name": "Approve",
+                                    "kind": "allow_once"}]}),
+            ),
+            (
                 "error",
                 json!({"text": "The harness exited during the turn"}),
             ),
@@ -1715,14 +1729,14 @@ mod tests {
         store.send("chat-1", "And shorter titles").unwrap();
         let found = store.get("chat-1").unwrap().unwrap();
         let view = actions::view(&store, &found).unwrap();
-        assert_eq!(view["items"].as_array().map(Vec::len), Some(6));
+        assert_eq!(view["items"].as_array().map(Vec::len), Some(8));
         assert_eq!(
             (
-                &view["items"][5]["kind"],
-                &view["items"][5]["seq"],
+                &view["items"][7]["kind"],
+                &view["items"][7]["seq"],
                 &view["queue"]
             ),
-            (&json!("queued"), &json!(6), &json!(1))
+            (&json!("queued"), &json!(8), &json!(1))
         );
         check::<ChatResponse>(&view, "a chat");
         let list = json!({"format": 1, "chats": [actions::card(&store, &found).unwrap()]});

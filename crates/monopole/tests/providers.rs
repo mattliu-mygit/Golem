@@ -16,6 +16,8 @@ const CLAUDE_IN: &str =
 const CODEX_IN: &str = "#!/bin/sh\necho 'Logged in using ChatGPT'\n";
 const DEVIN_OUT: &str =
     "#!/bin/sh\necho 'Error: Not logged in. Run devin auth login' >&2\nexit 1\n";
+/// `agent status` signed out, exiting 0 as Cursor's CLI may.
+const CURSOR_OUT: &str = "#!/bin/sh\n[ \"$1\" = status ] || exit 2\necho 'Not logged in'\n";
 
 fn by_id(result: &Value) -> serde_json::Map<String, Value> {
     result["providers"]
@@ -48,6 +50,7 @@ fn each_provider_is_checked_the_way_its_research_found_reliable() {
             ("claude", CLAUDE_IN),
             ("codex", CODEX_IN),
             ("devin", DEVIN_OUT),
+            ("agent", CURSOR_OUT),
         ],
     );
     let stub = HttpStub::start(&[("/wandb", 200), ("/openai", 401)]);
@@ -64,7 +67,7 @@ fn each_provider_is_checked_the_way_its_research_found_reliable() {
         .json();
     assert_eq!(
         states(&result),
-        json!({"claude": "signed_in", "codex": "signed_in", "devin": "signed_out", "wandb": "signed_in", "openai": "signed_out"})
+        json!({"claude": "signed_in", "codex": "signed_in", "devin": "signed_out", "cursor": "signed_out", "wandb": "signed_in", "openai": "signed_out"})
     );
     let found = by_id(&result);
     assert_eq!(
@@ -75,6 +78,8 @@ fn each_provider_is_checked_the_way_its_research_found_reliable() {
         found["devin"]["detail"],
         "Error: Not logged in. Run devin auth login"
     );
+    assert_eq!(found["cursor"]["detail"], "Not logged in");
+    assert_eq!(found["cursor"]["title"], "Cursor");
     assert_eq!(found["openai"]["detail"], "The key was refused (HTTP 401)");
     assert_eq!(found["wandb"]["title"], "W&B Inference");
     let requests = stub.requests();
@@ -93,13 +98,21 @@ fn each_provider_is_checked_the_way_its_research_found_reliable() {
     let mut shown = plugin.run(&["providers"]).json();
     shown.as_object_mut().unwrap().remove("sign_in");
     assert_eq!(shown, result);
-    // Each CLI ran in judging's isolated environment: Codex and Devin got their judge homes.
+    // Each CLI ran in judging's isolated environment: Codex, Devin, and Cursor got their judge
+    // homes.
     assert!(
         plugin
             .folder
             .path()
             .join("home/.codex-judge/sandbox/home")
             .is_dir()
+    );
+    assert!(
+        plugin
+            .folder
+            .path()
+            .join("home/.cursor-judge/home/.cursor/cli-config.json")
+            .is_file()
     );
     assert!(
         plugin
@@ -130,7 +143,7 @@ fn missing_programs_keys_and_unexpected_answers() {
         .json();
     assert_eq!(
         states(&result),
-        json!({"claude": "signed_in", "codex": "signed_out", "devin": "not_installed", "wandb": "no_key", "openai": "no_key"})
+        json!({"claude": "signed_in", "codex": "signed_out", "devin": "not_installed", "cursor": "not_installed", "wandb": "no_key", "openai": "no_key"})
     );
     let found = by_id(&result);
     assert_eq!(found["codex"]["detail"], "Not logged in");
@@ -241,7 +254,7 @@ fn a_wandb_key_that_works_replaces_only_the_api_wandb_ai_entry() {
         saved["saved"],
         "Saved in the api.wandb.ai entry of ~/.netrc."
     );
-    assert_eq!(saved["providers"]["providers"].as_array().unwrap().len(), 5);
+    assert_eq!(saved["providers"]["providers"].as_array().unwrap().len(), 6);
     assert!(!plugin.state().join("staged-wandb-key").exists());
     assert_eq!(
         std::fs::read_to_string(netrc(&plugin)).unwrap(),
@@ -620,7 +633,7 @@ fn claude_sign_in_shows_the_link_takes_a_pasted_code_and_rechecks_providers() {
             .unwrap()
             .ends_with("Login successful.")
     );
-    assert_eq!(done["providers"]["providers"].as_array().unwrap().len(), 5);
+    assert_eq!(done["providers"]["providers"].as_array().unwrap().len(), 6);
     assert_eq!(sign_in_state(&plugin)["state"], "signed_in");
 }
 

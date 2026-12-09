@@ -12,7 +12,8 @@
 //!                  JUDGE_OUTPUT
 //! high           × RETRY_ALLOWANCE, for calls that ask again when an answer doesn't fit
 //! dollars        = input × input price + output × output price, from `prices` in
-//!                  data/catalog.json; Devin, tool-using steps, and unpriced models get none
+//!                  data/catalog.json; Devin, Cursor, tool-using steps, and unpriced models
+//!                  get none
 //! ```
 //!
 //! It is a rough guide, never a limit: nothing refuses or stops a run over it. Only Claude
@@ -384,8 +385,8 @@ pub fn estimate(checked: &Checked, past: &Past, prices: &Value) -> Estimate {
         let output = with_retries(per_call.scaled(count as f64));
         estimate.input_tokens = Some(input.rounded(0));
         estimate.output_tokens = Some(output.rounded(0));
-        if step.provider == "devin" {
-            estimate.billing = "billed by Devin in ACUs, not estimated".into();
+        if let Some(who) = billed_by(&step.provider) {
+            estimate.billing = format!("billed by {who}, not estimated");
         } else if let Some((input_price, output_price, words)) = price(prices, step) {
             let usd = |input: f64, output: f64| (input * input_price + output * output_price) / 1e6;
             estimate.usd = Some(
@@ -429,7 +430,24 @@ pub fn estimate(checked: &Checked, past: &Past, prices: &Value) -> Estimate {
     if plan.steps.iter().any(|step| step.provider == "devin") {
         assumptions.push("Devin bills in ACUs, which Monopole doesn't estimate.".into());
     }
+    if plan.steps.iter().any(|step| step.provider == "cursor") {
+        assumptions.push(
+            "Cursor bills its calls to your Cursor plan, which Monopole doesn't estimate.".into(),
+        );
+    }
     finish(steps, assumptions)
+}
+
+/// The CLI providers that bill outside API prices, and who bills them.
+const BILLED_OUTSIDE: [(&str, &str); 2] =
+    [("devin", "Devin in ACUs"), ("cursor", "your Cursor plan")];
+
+/// Who bills `provider`'s calls when it isn't billed at API prices.
+fn billed_by(provider: &str) -> Option<&'static str> {
+    BILLED_OUTSIDE
+        .iter()
+        .find(|(name, _)| *name == provider)
+        .map(|(_, who)| *who)
 }
 
 /// The estimate's totals and summary over its steps.
@@ -451,12 +469,19 @@ fn finish(steps: Vec<StepEstimate>, assumptions: Vec<String>) -> Estimate {
         .filter(|step| step.usd.is_some())
         .map(|step| step.calls)
         .sum();
-    let devin_calls: u64 = steps
+    let billed_outside: Vec<(&str, u64)> = BILLED_OUTSIDE
         .iter()
-        .filter(|step| step.provider == "devin")
-        .map(|step| step.calls)
-        .sum();
-    let unpriced = calls - priced_calls - devin_calls;
+        .map(|(provider, who)| {
+            let count: u64 = steps
+                .iter()
+                .filter(|step| step.provider == *provider)
+                .map(|step| step.calls)
+                .sum();
+            (*who, count)
+        })
+        .collect();
+    let unpriced =
+        calls - priced_calls - billed_outside.iter().map(|(_, count)| count).sum::<u64>();
     let mut summary = format!(
         "Estimate, not a quote: {}",
         counted(calls, "model call", "model calls")
@@ -475,11 +500,13 @@ fn finish(steps: Vec<StepEstimate>, assumptions: Vec<String>) -> Estimate {
         )),
         None => {}
     }
-    if devin_calls > 0 {
-        after.push(format!(
-            "{} billed by Devin in ACUs, not estimated",
-            counted(devin_calls, "is", "are")
-        ));
+    for (who, count) in billed_outside {
+        if count > 0 {
+            after.push(format!(
+                "{} billed by {who}, not estimated",
+                counted(count, "is", "are")
+            ));
+        }
     }
     if unpriced > 0 {
         after.push(format!(
@@ -800,6 +827,38 @@ mod tests {
             found
                 .summary
                 .contains("4 have no price in Monopole's catalog")
+        );
+    }
+
+    #[test]
+    fn cursor_steps_are_billed_by_the_cursor_plan_not_counted_as_unpriced() {
+        let mut cursor = plan("claude-sonnet-5");
+        cursor["steps"][0]["provider"] = json!("cursor");
+        cursor["steps"][0]["model"] = json!("gemini-4-neon");
+        let found = estimate(
+            &check_plan(&cursor),
+            &Past::default(),
+            crate::catalog::prices(),
+        );
+        let draft = step(&found, "draft");
+        assert_eq!(
+            (draft.usd, draft.billing.as_str()),
+            (None, "billed by your Cursor plan, not estimated")
+        );
+        assert!(draft.input_tokens.is_some());
+        assert!(
+            found.summary.ends_with(
+                " at API list prices for 4 of them; 4 are billed by Devin in ACUs, not \
+                 estimated; 4 are billed by your Cursor plan, not estimated."
+            ),
+            "{}",
+            found.summary
+        );
+        assert!(
+            found
+                .assumptions
+                .iter()
+                .any(|line| line.contains("your Cursor plan"))
         );
     }
 

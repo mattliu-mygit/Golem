@@ -69,7 +69,7 @@ const SETUP_TIMEOUT_SECONDS: u64 = 60;
 fn hosts(provider: Provider) -> Option<&'static [&'static str]> {
     match provider {
         Provider::Devin => Some(DEVIN_HOSTS.as_slice()),
-        Provider::Claude | Provider::Codex => None,
+        Provider::Claude | Provider::Codex | Provider::Cursor => None,
     }
 }
 

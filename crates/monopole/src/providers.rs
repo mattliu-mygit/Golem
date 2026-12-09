@@ -5,7 +5,8 @@
 //! Each local CLI runs its own status command in the environment judging gives it, so the check
 //! sees the same stored login a judge call would. `claude auth status` and `devin models` ask the
 //! provider; `codex login status` only reads Codex's saved file, so an expired Codex login still
-//! reads as signed in. W&B and OpenAI keys are checked with `GET /models`, which spends nothing.
+//! reads as signed in. Cursor's `agent status` is assumed to ask Cursor; it was not checked live.
+//! W&B and OpenAI keys are checked with `GET /models`, which spends nothing.
 //! The result goes to `<state folder>/providers.json`.
 
 use std::collections::BTreeMap;
@@ -37,6 +38,7 @@ pub fn title(provider: &str) -> &'static str {
         "claude" => "Claude",
         "codex" => "Codex",
         "devin" => "Devin",
+        "cursor" => "Cursor",
         "wandb" => "W&B Inference",
         "openai" => "OpenAI",
         _ => "",
@@ -172,6 +174,20 @@ fn check_cli(provider: Provider, argv: &[&str]) -> Value {
     };
     let signed_in = match claude.as_ref().and_then(|status| status.get("loggedIn")) {
         Some(logged_in) => logged_in == &json!(true),
+        // Unverified: `agent status` may exit 0 while it says it is signed out, so its words
+        // decide too.
+        None if provider == Provider::Cursor => {
+            let said = format!("{stdout}\n{stderr}").to_lowercase();
+            code == Some(0)
+                && ![
+                    "not logged in",
+                    "not authenticated",
+                    "unauthenticated",
+                    "logged out",
+                ]
+                .iter()
+                .any(|words| said.contains(words))
+        }
         None => code == Some(0),
     };
     if signed_in {
@@ -270,6 +286,7 @@ pub fn check_providers() -> Outcome<Value> {
             scope.spawn(|| check_cli(Provider::Codex, &["codex", "login", "status"])),
             // `devin auth status` only looks for the credentials file and exits 0 either way.
             scope.spawn(|| check_cli(Provider::Devin, &["devin", "models"])),
+            scope.spawn(|| check_cli(Provider::Cursor, &["agent", "status"])),
             scope.spawn(check_wandb),
             scope.spawn(check_openai),
         ];
