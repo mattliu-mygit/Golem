@@ -139,6 +139,20 @@ describe("a chat", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument());
   });
 
+  it("stops the agent's turn with Esc in the box, keeping what the box holds", async () => {
+    const host = renderWithFakeHost({ openOnReady: "/hillclimbs/chat/chat-000ask1" });
+    const card = await screen.findByRole("article", { name: ASKED });
+    fireEvent.click(within(card).getByRole("button", { name: "Allow once" }));
+    expect(await screen.findByText("Devin is working…")).toBeInTheDocument();
+    const box = screen.getByRole("textbox", { name: "Message" });
+    dom.input(box, { target: { value: "Wait, use March" } });
+    flush();
+    expect(screen.getByText("Enter steers · ⌘↵ queues · Esc stops")).toBeInTheDocument();
+    dom.keyDown(box, { key: "Escape" });
+    await waitFor(() => expect(host.calls()).toContainEqual(["chat-cancel", "--item", "chat-000ask1"]));
+    expect(box).toHaveValue("Wait, use March");
+  });
+
   it("sends what the user writes with chat-send and shows it while the agent picks it up", async () => {
     const host = renderWithFakeHost({ openOnReady: "/hillclimbs/chat/chat-0000new" });
     const log = await screen.findByRole("log", { name: "Conversation" });
@@ -166,13 +180,14 @@ describe("a chat", () => {
     await waitFor(() => expect(host.calls()).toContainEqual(["chat-steer", "--item", "chat-000ask1", "--queue", "q-1"]));
   });
 
-  it("steers with Enter and queues with Tab while the agent works", async () => {
+  it("steers with Enter and queues with ⌘Enter while the agent works", async () => {
     const host = renderWithFakeHost({ openOnReady: "/hillclimbs/chat/chat-000ask1" });
     const box = await screen.findByRole("textbox", { name: "Message" });
     dom.input(box, { target: { value: "Use only the last 30 days" } });
     flush();
-    expect(screen.getByText(/Enter steers · Tab queues/)).toBeInTheDocument();
-    dom.keyDown(box, { key: "Tab" });
+    // The chat waits on a permission request, so Stop doesn't show and the hint doesn't name Esc.
+    expect(screen.getByText("Enter steers · ⌘↵ queues")).toBeInTheDocument();
+    dom.keyDown(box, { key: "Enter", metaKey: true });
     await waitFor(() => expect(host.calls()).toContainEqual(["chat-send", "--item", "chat-000ask1", "Use only the last 30 days"]));
     await waitFor(() => expect(box).toHaveValue(""));
     expect(await screen.findByRole("region", { name: "Queued messages" })).toHaveTextContent("Use only the last 30 days");

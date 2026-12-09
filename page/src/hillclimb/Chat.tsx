@@ -118,7 +118,8 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
   let sendingNow = false;
   let stoppingNow = false;
 
-  // Enter steers (stops the agent's turn and sends this next) and Tab queues while the agent works.
+  // While the agent works, Enter steers (stops the agent's turn and sends this next), ⌘/Ctrl+Enter
+  // queues, and Esc in the box stops the turn, as Stop does.
   const agentBusy = () => ["waiting", "running", "needs_you", "cancelling"].includes(chat().status);
   const send = async (action: "chat-send" | "chat-steer") => {
     const text = draft().trim();
