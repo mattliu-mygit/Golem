@@ -32,7 +32,9 @@ use crate::state::{state_dir, write_atomic};
 use crate::text::{one_line, py_isspace, py_splitlines, py_strip};
 
 pub const PROVIDERS: [&str; 3] = ["claude", "codex", "devin"];
-/// Codex's device code lasts 15 minutes; a browser sign-in normally takes under one.
+/// Codex's device code lasts 15 minutes; a browser sign-in normally takes under one. The
+/// manifest's sign-in timeout_seconds, 720, must outlast it, the stop, and the provider check
+/// after: the login CLI leads its own process group, which Prompting Time's kill misses.
 const SIGN_IN_TIMEOUT_SECONDS: f64 = 600.0;
 const POLL: Duration = Duration::from_millis(250);
 const STOP_GRACE: Duration = Duration::from_secs(5);
@@ -338,4 +340,29 @@ pub fn cancel(provider: &str) -> Result<Value> {
     }
     write_atomic(&state_dir().join(CANCEL_FILE), "cancel\n")?;
     Ok(json!({"format": 1, "cancelling": true}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prompting_times_limit_on_sign_in_outlasts_the_sign_in_and_the_check_after() {
+        let manifest: serde_json::Value =
+            serde_json::from_str(include_str!("../../../prompting-time-plugin.json")).unwrap();
+        let limit = manifest["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["name"] == "sign-in")
+            .and_then(|a| a["timeout_seconds"].as_f64())
+            .unwrap();
+        let needed = SIGN_IN_TIMEOUT_SECONDS
+            + STOP_GRACE.as_secs_f64()
+            + crate::providers::CHECK_TIMEOUT.as_secs_f64();
+        assert!(
+            limit >= needed + 60.0,
+            "{limit} s for a sign-in that may take {needed} s"
+        );
+    }
 }
