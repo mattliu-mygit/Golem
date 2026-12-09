@@ -405,14 +405,28 @@ impl ChatStore {
 
     /// Drops a message that still waits in the queue.
     pub fn queue_remove(&self, id: &str, queue_id: &str) -> StoreResult<()> {
-        let connection = self.lock();
-        let changed = connection.execute(
+        let mut connection = self.lock();
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let changed = transaction.execute(
             "DELETE FROM chat_queue WHERE chat_id = ? AND queue_id = ?",
             params![id, queue_id],
         )?;
         if changed != 1 {
-            return Err(Self::not_queued(&connection, id, queue_id));
+            return Err(Self::not_queued(&transaction, id, queue_id));
         }
+        Self::release_empty_hold(&transaction, id)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Drops Stop's hold once the queue it holds is empty, so it never holds messages queued
+    /// during a later turn the user didn't stop.
+    fn release_empty_hold(connection: &Connection, id: &str) -> StoreResult<()> {
+        connection.execute(
+            "DELETE FROM chat_queue_held WHERE chat_id = ?1 \
+             AND NOT EXISTS (SELECT 1 FROM chat_queue WHERE chat_id = ?1)",
+            params![id],
+        )?;
         Ok(())
     }
 
@@ -544,6 +558,7 @@ impl ChatStore {
             |row| row.get(0),
         )?;
         let next = error.is_none() && queued && !held;
+        Self::release_empty_hold(&transaction, id)?;
         let status = if next { "waiting" } else { "idle" };
         let changed = transaction.execute(
             &format!(
@@ -806,6 +821,35 @@ mod tests {
             ("idle".into(), Some("boom".into()))
         );
         assert_eq!(queued(&store, "chat-1", "text"), ["b"]);
+    }
+
+    #[test]
+    fn stop_holds_only_the_queue_it_stopped() {
+        let (_folder, store) = store();
+        store.create("chat-1", &json!("devin")).unwrap();
+        store.send("chat-1", "first").unwrap();
+        assert!(store.move_status("chat-1", "waiting", "running").unwrap());
+        // Stop with nothing queued: there is nothing to hold once the turn ends.
+        store.cancel("chat-1").unwrap();
+        store.end_turn("chat-1", None).unwrap();
+        assert!(!store.queue_held("chat-1").unwrap());
+        // A later turn the user didn't stop sends the message queued during it.
+        store.send("chat-1", "second").unwrap();
+        assert!(store.move_status("chat-1", "waiting", "running").unwrap());
+        store.send("chat-1", "third").unwrap();
+        store.cancel("chat-1").unwrap();
+        store.end_turn("chat-1", None).unwrap();
+        assert!(store.queue_held("chat-1").unwrap());
+        // Removing the last held message drops the hold too.
+        let ids = queued(&store, "chat-1", "queue_id");
+        store.queue_remove("chat-1", &ids[0]).unwrap();
+        assert!(!store.queue_held("chat-1").unwrap());
+        store.send("chat-1", "fourth").unwrap();
+        assert!(store.move_status("chat-1", "waiting", "running").unwrap());
+        store.send("chat-1", "fifth").unwrap();
+        store.end_turn("chat-1", None).unwrap();
+        assert_eq!(statuses(&store, "chat-1").0, "waiting");
+        assert_eq!(last_user(&store), "fifth");
     }
 
     #[test]
