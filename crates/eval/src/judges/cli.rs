@@ -117,7 +117,7 @@ pub fn devin_judge_config() -> Value {
 /// no location. `agent login` is assumed to keep its token in this file on Linux and in the
 /// macOS keychain on a Mac, which a changed `HOME` doesn't hide; `CURSOR_API_KEY` or
 /// `CURSOR_AUTH_TOKEN`, when set, sign in without either.
-const CURSOR_LOGIN: &str = ".config/cursor/auth.json";
+const CURSOR_LOGIN: &str = ".grok/auth.json";
 /// Cursor's CLI settings, under a home.
 const CURSOR_CONFIG: &str = ".cursor/cli-config.json";
 /// The variables that carry a Cursor login, passed on only to Cursor.
