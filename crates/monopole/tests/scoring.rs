@@ -26,6 +26,34 @@ fn env(url: &str) -> Vec<(&str, &str)> {
     ]
 }
 
+/// The Dataset moved forward by whole days, so its newest turn (2026-11-26) started yesterday:
+/// `score` reads at most the last 168 hours before now, which the fixed dates have left behind.
+fn recent_dataset() -> Value {
+    fn shift(value: &mut Value, days: i32) {
+        match value {
+            Value::String(text) => {
+                if let Ok(at) = text.parse::<jiff::Timestamp>() {
+                    let moved = at + jiff::SignedDuration::from_hours(24 * i64::from(days));
+                    *text = moved.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+                } else if let Ok(day) = text.parse::<jiff::civil::Date>() {
+                    *text = (day + jiff::Span::new().days(days)).to_string();
+                }
+            }
+            Value::Array(items) => items.iter_mut().for_each(|item| shift(item, days)),
+            Value::Object(fields) => fields.values_mut().for_each(|field| shift(field, days)),
+            _ => {}
+        }
+    }
+    let today: jiff::civil::Date = jiff::Timestamp::now().to_string()[..10].parse().unwrap();
+    let days = jiff::civil::date(2026, 11, 27)
+        .until(today)
+        .unwrap()
+        .get_days();
+    let mut dataset = dataset();
+    shift(&mut dataset, days);
+    dataset
+}
+
 /// `--print`, then `--expect` with its fingerprint, as Prompting Time runs a confirmed action.
 fn confirmed(plugin: &Plugin, url: &str, args: &[&str]) -> Ran {
     let fingerprint = plugin
@@ -43,7 +71,7 @@ fn score_writes(fake: &Fake) -> Vec<Value> {
 
 #[test]
 fn score_confirms_then_writes_scores_under_one_pass_and_records_it() {
-    let (plugin, fake) = (Plugin::new(), Fake::start(dataset()));
+    let (plugin, fake) = (Plugin::new(), Fake::start(recent_dataset()));
 
     let preview = plugin.run_with(&["score", "--hours", "168", "--print"], &env(fake.url()));
     preview.fingerprint();
