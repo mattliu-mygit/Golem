@@ -6,15 +6,17 @@ draws what you give it. Text is shown as plain text: no HTML, Markdown, URLs, or
 
 ````
 ```ditto-view
-{ "ditto_view": 1, "kind": "ranking", "title": "...", "summary": "...", "metric": { ... }, "data": { ... } }
+{ "ditto_view": 2, "kind": "ranking", "title": "...", "summary": "...", "metric": { ... }, "data": { ... } }
 ```
 ````
 
 Every view has:
 
-- `"ditto_view": 1` and a `kind` (below).
+- `"ditto_view": 2` and a `kind` (below). (Views with 1 still draw.)
 - `title` (up to 200 characters) and `summary`: the finding in one sentence, shown above the chart.
-- `metric` (optional): `{ "label", "unit", "better": "higher" | "lower", "min", "max", "decimals" }`.
+- `metric` (optional): `{ "label", "unit", "better": "higher" | "lower" | "target", "target", "min", "max", "decimals", "scale": "log", "interval": { "level": 0.95, "method": "resampling the 5 items" } }`. `better: "target"` needs `target` (the best value, such as 0 for a bias).
+- `metrics` (optional, on ranking, intervals, ladder, experiment) instead of `metric`: a list of metrics, each with an `id` and the fields of `metric` (and an optional `summary` for when it is picked), plus `metric_default`. The reader picks the metric and the order (best first or worst first). Each row then gives `by_metric`: `{ "<metric id>": number | null | { "value", "lo", "hi", "n", "count": "41/45", "rank_range": [1, 4], "tone", "words" } }`, not `value`. Compute rank ranges and tones yourself, per metric. A ladder may have both: `metric` is its rung axis, `metrics` sort its members.
+- `highlight` (optional): ids drawn highlighted at first.
 - `note` (optional): method and caveats, shown under the chart.
 - `data`: the kind's data, below. Unknown fields are errors. Numbers must be finite. Ids must be unique.
 
@@ -26,46 +28,78 @@ word shown beside the mark, such as "beats base"). You never pick colors.
 **ranking**: a leaderboard, sorted best first by `metric.better`. Optional `lo`/`hi` range, `n`, `group`, `extra` (up to 3 secondary values).
 
 ```json
-{ "ditto_view": 1, "kind": "ranking", "title": "Judges by rung pairs ordered right", "summary": "swe-2-medium orders the most pairs right.", "metric": { "label": "pairs in order", "better": "higher", "min": 0, "max": 1 }, "data": { "rows": [ { "id": "swe2", "label": "swe-2-medium", "value": 0.91, "n": 45 }, { "id": "opus48", "label": "claude-opus-4-8-medium", "value": 0.8, "n": 45, "tone": "warn", "words": "7 ties" } ] } }
+{ "ditto_view": 2, "kind": "ranking", "title": "Judges by rung pairs ordered right", "summary": "swe-2-medium orders the most pairs right.", "metric": { "label": "pairs in order", "better": "higher", "min": 0, "max": 1 }, "data": { "rows": [ { "id": "swe2", "label": "swe-2-medium", "value": 0.91, "n": 45 }, { "id": "opus48", "label": "claude-opus-4-8-medium", "value": 0.8, "n": 45, "tone": "warn", "words": "7 ties" } ] } }
 ```
+
+With several metrics:
+
+```json
+{ "ditto_view": 2, "kind": "ranking", "title": "Judges by a metric you pick", "summary": "swe-2-medium orders the most pairs right; opus-4-8-medium separates the rungs most.", "metrics": [ { "id": "pairs", "label": "Rung pairs ordered right", "better": "higher", "min": 0, "max": 1, "interval": { "level": 0.95, "method": "resampling the 5 items" } }, { "id": "gap", "label": "How clearly it separates rungs", "unit": "points", "better": "higher" } ], "metric_default": "pairs", "data": { "rows": [ { "id": "j_swe2", "label": "swe-2-medium", "by_metric": { "pairs": { "value": 0.91, "lo": 0.84, "hi": 0.96, "count": "41/45", "rank_range": [1, 2] }, "gap": { "value": 0.4, "tone": "warn", "words": "squeezes the middle rungs" } } }, { "id": "j_opus48", "label": "claude-opus-4-8-medium", "by_metric": { "pairs": 0.8, "gap": 2.2 } } ] } }
+```
+
+Rows of ranking, intervals, scatter points, and dist rows may have a `facet` (and `data.facet_label`): they draw as small multiples, one panel per facet on a shared axis. Ids must be unique within a facet; the same id in two facets is the same member, highlighted in both.
 
 **intervals**: each row's value with its 95% range, in your order, against a reference line.
 
 ```json
-{ "ditto_view": 1, "kind": "intervals", "title": "Each rung vs plausible", "summary": "Every rung above plausible clears it.", "metric": { "label": "closeness difference", "unit": "points" }, "data": { "reference": { "value": 0, "label": "same as plausible" }, "rows": [ { "id": "verbatim", "label": "verbatim", "value": 2.8, "lo": 2.33, "hi": 3.27, "tone": "good", "words": "beats plausible" } ] } }
+{ "ditto_view": 2, "kind": "intervals", "title": "Each rung vs plausible", "summary": "Every rung above plausible clears it.", "metric": { "label": "closeness difference", "unit": "points" }, "data": { "reference": { "value": 0, "label": "same as plausible" }, "rows": [ { "id": "verbatim", "label": "verbatim", "value": 2.8, "lo": 2.33, "hi": 3.27, "tone": "good", "words": "beats plausible" } ] } }
 ```
 
 **ladder**: a known order (best first; a nested array is a tie) and each member's value per rung, one line per member. Rungs out of order are flagged. Optional per member: `value`, `items` (per-item values per rung).
 
 ```json
-{ "ditto_view": 1, "kind": "ladder", "title": "Mean closeness per rung", "summary": "opus-4-8 spreads the middle rungs; swe-2 squeezes them.", "metric": { "label": "closeness", "min": 1, "max": 5 }, "data": { "order": [["verbatim", "paraphrase"], "partial", "plausible", "offtopic"], "members": [ { "id": "opus48", "label": "claude-opus-4-8-medium", "values": { "verbatim": 5, "paraphrase": 5, "partial": 3.8, "plausible": 1.6, "offtopic": 1.4 } } ] } }
+{ "ditto_view": 2, "kind": "ladder", "title": "Mean closeness per rung", "summary": "opus-4-8 spreads the middle rungs; swe-2 squeezes them.", "metric": { "label": "closeness", "min": 1, "max": 5 }, "data": { "order": [["verbatim", "paraphrase"], "partial", "plausible", "offtopic"], "members": [ { "id": "opus48", "label": "claude-opus-4-8-medium", "values": { "verbatim": 5, "paraphrase": 5, "partial": 3.8, "plausible": 1.6, "offtopic": 1.4 } } ] } }
 ```
 
 **heatmap**: rows × columns, one array of cells per row; `null` is not measured. A cell may be `{ "value", "tone", "words" }`.
 
 ```json
-{ "ditto_view": 1, "kind": "heatmap", "title": "Closeness per judge and rung", "summary": "All judges agree at the ends.", "data": { "row_label": "Judge", "column_label": "Rung", "rows": ["opus-4-8", "swe-2"], "columns": ["partial", "plausible"], "cells": [[3.8, 1.6], [2.6, null]] } }
+{ "ditto_view": 2, "kind": "heatmap", "title": "Closeness per judge and rung", "summary": "All judges agree at the ends.", "data": { "row_label": "Judge", "column_label": "Rung", "rows": ["opus-4-8", "swe-2"], "columns": ["partial", "plausible"], "cells": [[3.8, 1.6], [2.6, null]] } }
+```
+
+`"mode": "matrix"` draws a symmetric matrix, such as agreement between judges: rows and columns the same list, cells symmetric, the lower triangle only, colors from `metric.min` to `metric.max` (both required). A cell object may add `n` and `extra` (up to 3 values, such as exact agreement).
+
+```json
+{ "ditto_view": 2, "kind": "heatmap", "title": "Agreement between judges", "summary": "The Claude judges agree most.", "metric": { "label": "weighted kappa", "min": 0, "max": 1 }, "data": { "mode": "matrix", "rows": ["opus-4-8", "sonnet-5-5", "swe-2"], "columns": ["opus-4-8", "sonnet-5-5", "swe-2"], "cells": [[null, 0.71, 0.58], [0.71, null, { "value": 0.63, "n": 25, "extra": { "exact agreement": 0.72 } }], [0.58, { "value": 0.63, "n": 25, "extra": { "exact agreement": 0.72 } }, null]] } }
 ```
 
 **series**: lines of points `[x, y]` or `[x, y, lo, hi]`; `x.kind` is `index`, `number`, or `time` (ISO strings). `"derive": "best_so_far"` adds a dashed best-so-far line.
 
 ```json
-{ "ditto_view": 1, "kind": "series", "title": "Top judge per hill climb", "summary": "The best gap rose to 2.2 on the second climb.", "metric": { "label": "gap", "better": "higher" }, "data": { "x": { "label": "hill climb", "kind": "index" }, "derive": "best_so_far", "lines": [ { "id": "top", "label": "top judge's gap", "points": [[1, 1.1], [2, 2.2], [3, 1.6]] } ] } }
+{ "ditto_view": 2, "kind": "series", "title": "Top judge per hill climb", "summary": "The best gap rose to 2.2 on the second climb.", "metric": { "label": "gap", "better": "higher" }, "data": { "x": { "label": "hill climb", "kind": "index" }, "derive": "best_so_far", "lines": [ { "id": "top", "label": "top judge's gap", "points": [[1, 1.1], [2, 2.2], [3, 1.6]] } ] } }
 ```
 
 **scatter**: points `{ "id", "x", "y", "label", "group", "count" }`; `"diagonal": true` draws the line where x = y (agreement). Identical points merge and add their counts.
 
 ```json
-{ "ditto_view": 1, "kind": "scatter", "title": "Judge 1 vs judge 2", "summary": "They agree on most answers.", "data": { "x": { "label": "judge 1", "min": 1, "max": 5 }, "y": { "label": "judge 2", "min": 1, "max": 5 }, "diagonal": true, "points": [ { "id": "a1", "x": 4, "y": 4 }, { "id": "a2", "x": 2, "y": 3 } ] } }
+{ "ditto_view": 2, "kind": "scatter", "title": "Judge 1 vs judge 2", "summary": "They agree on most answers.", "data": { "x": { "label": "judge 1", "min": 1, "max": 5 }, "y": { "label": "judge 2", "min": 1, "max": 5 }, "diagonal": true, "points": [ { "id": "a1", "x": 4, "y": 4 }, { "id": "a2", "x": 2, "y": 3 } ] } }
+```
+
+Axes may have `"unit"`, `"scale": "log"` (values above 0), and `"better": "higher" | "lower"`. `"frontier": true` (needs `better` on both axes) draws the Pareto frontier, the points no other point beats on both. `"labels"`: `auto`, `all`, `frontier`, `none`. `"connect": "group"` joins each group's points in the order you give them, such as one model's thinking levels low to high. Points may have `x_lo`, `x_hi`, `y_lo`, `y_hi`.
+
+```json
+{ "ditto_view": 2, "kind": "scatter", "title": "Cost against quality", "summary": "swe-2 medium is on the frontier; more thinking doesn't help opus.", "data": { "x": { "label": "cost per item", "unit": "USD", "scale": "log", "better": "lower" }, "y": { "label": "rung pairs in order", "better": "higher" }, "frontier": true, "labels": "frontier", "connect": "group", "points": [ { "id": "opus-low", "label": "opus low", "group": "opus", "x": 0.021, "y": 0.76, "y_lo": 0.7, "y_hi": 0.82 }, { "id": "opus-high", "label": "opus high", "group": "opus", "x": 0.052, "y": 0.82 }, { "id": "swe2-med", "label": "swe-2 medium", "group": "swe-2", "x": 0.004, "y": 0.91 } ] } }
+```
+
+**dist**: each row's raw values (`values`, null for not measured), one row per member. `mode`: `auto` (default: counts for discrete scores, points under 20 values a row, raincloud up to 200, box above), `points`, `counts`, `box`, `raincloud`. `levels` lists discrete scores, such as 1 to 5.
+
+```json
+{ "ditto_view": 2, "kind": "dist", "title": "Scores per rung", "summary": "swe-2 gives partial and plausible drafts the same scores.", "metric": { "label": "closeness", "min": 1, "max": 5 }, "data": { "mode": "points", "facet_label": "judge", "rows": [ { "id": "partial", "label": "partial", "facet": "swe-2-medium", "values": [3, 3, 2, 3, 2] }, { "id": "plausible", "label": "plausible", "facet": "swe-2-medium", "values": [2, 2, 3, 2, 2] } ] } }
+```
+
+**bump**: each row's rank across ordered `columns` (metrics, hill climbs), one value per column; two columns make a slope chart. `better`: one direction per column (default higher). `"show": "value"` plots the values instead of ranks.
+
+```json
+{ "ditto_view": 2, "kind": "bump", "title": "Ranks under the two metrics", "summary": "The two metrics reverse the order.", "data": { "columns": ["pairs in order", "partial − plausible gap"], "better": ["higher", "higher"], "rows": [ { "id": "j_swe2", "label": "swe-2-medium", "values": [0.91, 0.4] }, { "id": "j_opus48", "label": "claude-opus-4-8-medium", "values": [0.8, 2.2] } ] } }
 ```
 
 **table**: columns `{ "label", "unit", "decimals" }` and rows of cells (string, number, null, or `{ "value", "tone", "words" }`).
 
 ```json
-{ "ditto_view": 1, "kind": "table", "title": "Cost per judge", "summary": "swe-2 is the cheapest.", "data": { "columns": [{ "label": "Judge" }, { "label": "Cost", "unit": "USD", "decimals": 2 }], "rows": [["swe-2-medium", 0.42], ["claude-opus-4-8-medium", 1.9]] } }
+{ "ditto_view": 2, "kind": "table", "title": "Cost per judge", "summary": "swe-2 is the cheapest.", "data": { "columns": [{ "label": "Judge" }, { "label": "Cost", "unit": "USD", "decimals": 2 }], "rows": [["swe-2-medium", 0.42], ["claude-opus-4-8-medium", 1.9]] } }
 ```
 
-**experiment**: `data` holds `question`, `compared` (what is compared, by which metric), `verdict` (the answer in a sentence), an optional `leaderboard` (a ranking view), and `views` (other views, without `ditto_view`).
+**experiment**: `data` holds `question`, `compared` (what is compared, by which metric), `verdict` (the answer in a sentence), an optional `leaderboard` (a ranking view), and `views` (other views, without `ditto_view`). With `metrics` on the experiment, its children may list metric ids (`"metrics": ["pairs", "gap"]`); one picker drives them all, and a highlight in one child highlights the same id in the others.
 
 ## Limits
 
