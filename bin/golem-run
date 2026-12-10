@@ -14,7 +14,7 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 native="$root/libexec/golem"
 if [[ ! -x "$native" ]]; then
-  echo "golem-run: $native is missing; build it with \`cargo build --release && install -m 755 target/release/golem libexec/golem\`" >&2
+  echo "golem-run: $native is missing; build it with \`cargo build --release && mkdir -p libexec && install -m 755 target/release/golem libexec/golem\`" >&2
   exit 1
 fi
 exec -a "$root/bin/golem-run" "$native" daemon
