@@ -1262,3 +1262,15 @@ ol {
 .m-chart-down {
   background: var(--s-error);
 }
+
+/* Until the page moves to solid-ditto, whose Markdown has this: table cells wrap at spaces only, so a
+   narrow column doesn't break "verbatim" letter by letter; a wide table scrolls sideways. */
+.pt-markdown :is(th, td) {
+  overflow-wrap: normal;
+  word-break: normal;
+  min-inline-size: 3ch;
+}
+
+.pt-markdown th {
+  white-space: nowrap;
+}
