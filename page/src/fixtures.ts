@@ -6,6 +6,7 @@ import type {
   ExperimentCostActual,
   ExperimentCostEstimate,
   ExperimentPlan,
+  ExperimentView,
   JudgingAttemptSummary,
   JudgingPlan,
   JudgingProgress,
@@ -911,6 +912,101 @@ export function experimentResults(card: ExperimentCard): VizResults {
     calls_detail: climb.calls_detail,
     timeline: climb.timeline,
     item_scores: climb.items,
+  };
+}
+
+/** A finished judge study: the plan ranks three judge steps by how many rung pairs of a known
+ * order they score in order, so the arms are fixtures and nothing installs. */
+export function judgeStudyCard(): ExperimentCard {
+  return { experiment_id: "exp-judges01", status: "done", created_at: "2026-12-04T20:00:00+00:00", question: "Which judge orders the rungs best?", split: "tune", verdict: VERDICT };
+}
+
+/** A view an agent attached with experiment-view-add. */
+export const AGENT_TABLE_VIEW: ExperimentView = {
+  id: "view-1a2b3c4d",
+  source: "agent",
+  view: {
+    ditto_view: 1,
+    kind: "table",
+    title: "Ties per judge",
+    summary: "Only the panel ties every rung.",
+    data: { columns: [{ label: "Judge" }, { label: "Ties" }], rows: [["m (j_a)", 1], ["m (j_b)", 0], ["panel", 10]] },
+  },
+};
+
+/** What experiment-results prints for judgeStudyCard: the views Golem builds for this leaderboard
+ * (crates/golem/src/experiments/views.rs, as its pairwise-order test ranks them), and the
+ * agent's table. */
+export function judgeStudyResults(card: ExperimentCard): VizResults {
+  const note = "95% ranges come from resampling items (4,000 resamples); agreement's from the Wilson interval.";
+  const metric = { label: "rung pairs ordered right", unit: "share", better: "higher" as const };
+  const order = [["best", "same"], ["mid"], ["worst"]];
+  return {
+    ...experimentResults(card),
+    accepted: [],
+    compare: { subject: "steps", subjects: ["judge", "j_a", "j_b"], against: { kind: "known_order", order }, metric: "pairwise_order", score_field: "closeness" },
+    leaderboard: {
+      subject: "steps",
+      metric: { id: "pairwise_order", ...metric },
+      reference: { kind: "known_order", label: "the known order", value: null },
+      rows: [
+        { id: "j_a", label: "m (j_a)", provider: "devin", model: "m", value: 0.93, interval: [0.8, 1], n: 2, verdict: "good", words: "best", detail: { right: 9, ties: 1, wrong: 0 } },
+        { id: "j_b", label: "m (j_b)", provider: "devin", model: "m", value: 0.9, interval: [0.8, 1], n: 2, verdict: "good", words: "within noise of the best", detail: { right: 9, ties: 0, wrong: 1 } },
+        { id: "judge", label: "panel", provider: "devin", model: "panel", value: 0, interval: [0, 0], n: 2, verdict: "bad", words: "behind the best", detail: { right: 0, ties: 10, wrong: 0 } },
+      ],
+    },
+    ladder: {
+      field: "closeness",
+      arms: ["best", "same", "mid", "worst"],
+      order,
+      rows: [
+        { id: "j_a", label: "m (j_a)", values: { best: 4.5, same: 5, mid: 3.5, worst: 1 } },
+        { id: "j_b", label: "m (j_b)", values: { best: 5, same: 4.5, mid: 2, worst: 1.5 } },
+        { id: "judge", label: "panel", values: { best: 3, same: 3, mid: 3, worst: 3 } },
+      ],
+    },
+    views: [
+      {
+        id: "golem-ranking",
+        source: "golem",
+        view: {
+          ditto_view: 1,
+          kind: "ranking",
+          title: "Steps by rung pairs ordered right",
+          summary: "m (j_a) ranks first at 0.93 and panel last at 0.00. 2 of 3 steps are within noise of the best, over 2 items.",
+          metric,
+          note,
+          data: {
+            rows: [
+              { id: "j_a", label: "m (j_a)", value: 0.93, n: 2, tone: "good", words: "best", lo: 0.8, hi: 1 },
+              { id: "j_b", label: "m (j_b)", value: 0.9, n: 2, tone: "good", words: "within noise of the best", lo: 0.8, hi: 1 },
+              { id: "judge", label: "panel", value: 0, n: 2, tone: "bad", words: "behind the best", lo: 0, hi: 0 },
+            ],
+          },
+        },
+      },
+      {
+        id: "golem-ladder",
+        source: "golem",
+        view: {
+          ditto_view: 1,
+          kind: "ladder",
+          title: "Each step's mean closeness per rung of the known order",
+          summary: "Mean closeness per arm, best rung first; a lower rung scored above a higher one is out of order. m (j_a) leads by rung pairs ordered right.",
+          metric: { label: "closeness", better: "higher" },
+          data: {
+            order,
+            members: [
+              { id: "j_a", values: { best: 4.5, same: 5, mid: 3.5, worst: 1 }, label: "m (j_a)" },
+              { id: "j_b", values: { best: 5, same: 4.5, mid: 2, worst: 1.5 }, label: "m (j_b)" },
+              { id: "judge", values: { best: 3, same: 3, mid: 3, worst: 3 }, label: "panel" },
+            ],
+          },
+        },
+      },
+      AGENT_TABLE_VIEW,
+    ],
+    install_relevant: false,
   };
 }
 

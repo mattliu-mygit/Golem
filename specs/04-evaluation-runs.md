@@ -544,7 +544,9 @@ stop runs. Each tab's header carries its actions as buttons and one ⋯ menu.
   views in Ditto's view format: Golem builds them from the leaderboard, and
   the agent may attach more (`experiment-view-add`), which Golem checks for a
   known kind, known fields, and size and keeps in the experiment's folder, so
-  the page labels them as the agent's. A draft's plan
+  the page labels them as the agent's. The page draws Golem's views first, as
+  the answer: for ranked steps they replace the arms' difference from the base,
+  and Install is hidden. A draft's plan
   can be edited there, naming the plan revision the page read, and exits 10
   when the agent saved another first. A valid plan has a cost estimate: a
   low–high range of calls, tokens, and dollars per step, counted from the
@@ -570,8 +572,10 @@ stop runs. Each tab's header carries its actions as buttons and one ⋯ menu.
   opening a session says it must, and its multiple-choice questions and plans
   to approve come into the chat as cards the user answers like a permission
   request. The agent runs in the chat's own folder with its own tools and
-  sign-in; its first prompt carries the hill-climb skill, and experiments it
-  creates link to the chat. The right side shows the newest one until the user
+  sign-in; its first prompt carries the hill-climb skill and Ditto's guide to
+  writing charts (`ditto-view` blocks, which the chat draws), and experiments it
+  creates link to the chat. Open larger on a chart in the chat or the shown
+  result draws it full size in place of the right side until Back to experiment. The right side shows the newest one until the user
   picks another of the chat's experiments, which stays picked while the agent
   works. Sending a
   message only saves it; the daemon relays the agent's reply, tool calls, and

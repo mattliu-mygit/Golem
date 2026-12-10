@@ -1,4 +1,4 @@
-//! An experiment's chart views, in the JSON format Ditto's viz components draw (`sc_view` 1, one
+//! An experiment's chart views, in the JSON format Ditto's viz components draw (`ditto_view` 1, one
 //! of seven kinds, a title, a one-sentence summary, the metric, and the kind's data). Golem
 //! builds some from the result's leaderboard: `intervals` for arms against the base, `ranking`
 //! for ranked steps, and `ladder` when steps are ranked against a known order. An agent attaches
@@ -25,7 +25,13 @@ pub const KINDS: [&str; 7] = [
     "table",
 ];
 const FIELDS: [&str; 7] = [
-    "sc_view", "kind", "title", "summary", "metric", "data", "note",
+    "ditto_view",
+    "kind",
+    "title",
+    "summary",
+    "metric",
+    "data",
+    "note",
 ];
 /// The largest view an agent may attach, as JSON text.
 const MAX_BYTES: usize = 1024 * 1024;
@@ -104,7 +110,7 @@ pub fn built(ranked: &Ranked) -> Vec<Value> {
         views.push(entry(
             "golem-intervals",
             json!({
-                "sc_view": 1, "kind": "intervals",
+                "ditto_view": 1, "kind": "intervals",
                 "title": clip(&format!("Each arm against {reference}"), 120),
                 "summary": clip(&summary, SUMMARY_CHARS), "metric": view_metric, "note": note,
                 "data": {"reference": {"value": 0, "label": clip(&format!("same as {reference}"), LABEL_CHARS)},
@@ -129,7 +135,7 @@ pub fn built(ranked: &Ranked) -> Vec<Value> {
     views.push(entry(
         "golem-ranking",
         json!({
-            "sc_view": 1, "kind": "ranking",
+            "ditto_view": 1, "kind": "ranking",
             "title": clip(&format!("Steps by {}", metric["label"].as_str().unwrap_or_default()), 120),
             "summary": clip(&summary, SUMMARY_CHARS), "metric": view_metric, "note": note,
             "data": {"rows": view_rows},
@@ -152,7 +158,7 @@ pub fn built(ranked: &Ranked) -> Vec<Value> {
         views.push(entry(
             "golem-ladder",
             json!({
-                "sc_view": 1, "kind": "ladder",
+                "ditto_view": 1, "kind": "ladder",
                 "title": clip(&format!("Each step's mean {field} per rung of the known order"), 120),
                 "summary": clip(&format!(
                     "Mean {field} per arm, best rung first; a lower rung scored above a higher one \
@@ -205,8 +211,11 @@ pub fn check(text: &str) -> std::result::Result<Value, Vec<Problem>> {
             ),
         ));
     }
-    if view["sc_view"] != json!(1) {
-        problems.push(problem("unknown_version", "the view needs \"sc_view\": 1"));
+    if view["ditto_view"] != json!(1) {
+        problems.push(problem(
+            "unknown_version",
+            "the view needs \"ditto_view\": 1",
+        ));
     }
     let kind = view["kind"].as_str().unwrap_or_default();
     if !KINDS.contains(&kind) {
@@ -336,10 +345,10 @@ mod tests {
 
     #[test]
     fn a_view_needs_a_known_kind_and_no_unknown_field() {
-        let good = json!({"sc_view": 1, "kind": "table", "title": "t", "summary": "s",
+        let good = json!({"ditto_view": 1, "kind": "table", "title": "t", "summary": "s",
                           "data": {"columns": [], "rows": []}});
         assert_eq!(codes(&good.to_string()), Vec::<&str>::new());
-        let bad = json!({"sc_view": 2, "kind": "pie", "title": " ", "data": [], "href": "x",
+        let bad = json!({"ditto_view": 2, "kind": "pie", "title": " ", "data": [], "href": "x",
                          "metric": 3});
         assert_eq!(
             codes(&bad.to_string()),

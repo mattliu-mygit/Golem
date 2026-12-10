@@ -1,9 +1,10 @@
 import { createSignal, For, Show } from "solid-js";
 import { Button, CopyButton, Select, TextField } from "solid-ditto";
+import { ViewBlock, type View } from "solid-ditto/viz";
 import { createFeedback, FeedbackLine } from "../feedback";
 import { signed } from "../format";
 import { plural } from "../run/words";
-import type { ArmDiff, Experiment, ExperimentComparison, ExperimentResults } from "../shared/types";
+import type { ArmDiff, Experiment, ExperimentComparison, ExperimentResults, ExperimentView } from "../shared/types";
 import type { PageStore } from "../store";
 import { Fold } from "./Fold";
 import { ResultCharts } from "./ResultCharts";
@@ -149,48 +150,87 @@ function Install(props: { store: PageStore; detail: Experiment; results: Experim
 }
 
 /**
- * The result: the verdict in words first, what it was measured on, then each arm's difference from
- * the base, a rough look per source, and the charts in the prototype's chosen layout, the items the
- * judges disagreed on most in a fold, and, for a finished experiment, Install for an arm the accept
- * rule took.
+ * Chart views in Ditto's format, each checked as it is drawn: one an agent attached that Ditto
+ * can't draw shows its problems instead. `onOpenLarger` shows a view in the page's own larger
+ * place; without it, Open larger opens Ditto's dialog.
  */
-export function ResultSection(props: { store: PageStore; detail: Experiment; results: ExperimentResults }) {
+function Views(props: { views: ExperimentView[]; onOpenLarger?: (view: View) => void }) {
+  return (
+    <For each={props.views} keyed={(entry) => entry.id}>
+      {(entry) => <ViewBlock source={JSON.stringify(entry().view)} onOpenLarger={props.onOpenLarger} />}
+    </For>
+  );
+}
+
+/**
+ * The result. When the plan ranks steps, the answer is the views Golem built from the
+ * leaderboard (the ranking, and the ladder against a known order), in place of the arms'
+ * difference from the base, whose arms are then fixtures. When it compares arms, the verdict in
+ * words comes first, what it was measured on, then each arm's difference from the base (Golem's
+ * intervals view when the result has it), a rough look per source, and the charts in the
+ * prototype's chosen layout. Then the views the agent attached, the items the judges disagreed
+ * on most in a fold, and, for a finished experiment whose arms could be installed, Install for an
+ * arm the accept rule took.
+ */
+export function ResultSection(props: { store: PageStore; detail: Experiment; results: ExperimentResults; onOpenLarger?: (view: View) => void }) {
   const results = () => props.results;
+  const views = (source: ExperimentView["source"]) => (results().views ?? []).filter((entry) => entry.source === source);
   const bySource = () =>
     (results().comparison?.by_source ?? [])
       .map((source) => `${source.source}: ${source.arms.map((arm) => `${arm.arm} ${signed(arm.delta)} (n=${arm.n})`).join(", ")}`)
       .join(" · ");
+  const measured = () => (
+    <>
+      <p class="m-quiet">
+        On {results().primary_metric} · {results().split} split · {results().calls.succeeded} of {plural(results().calls.total, "call")} succeeded
+        <Show when={results().status === "failed"}> · partial: the experiment stopped before every call finished</Show>
+      </p>
+      <Show when={results().ran_without.length > 0}>
+        <p>
+          Ran without{" "}
+          {results()
+            .ran_without.map((exception) => `${safeguardWords(exception.safeguard)} (${exception.reason})`)
+            .join("; ")}
+        </p>
+      </Show>
+    </>
+  );
+  const arms = () => (
+    <Show when={results().comparison} fallback={<p>No comparison: {results().error ?? "the judges scored no item for both an arm and the base"}.</p>}>
+      {(comparison) => (
+        <>
+          <p class="m-hc-verdict">{comparison().verdict}</p>
+          {measured()}
+          <ResultCharts
+            results={results() as VizResults}
+            comparison={comparison()}
+            summary={() => (
+              <>
+                <Show when={views("golem").length > 0} fallback={<DiffChart comparison={comparison()} />}>
+                  <Views views={views("golem")} onOpenLarger={props.onOpenLarger} />
+                </Show>
+                <Show when={bySource()}>{(text) => <p class="m-quiet">By source, a rough look: {text()}</p>}</Show>
+              </>
+            )}
+          />
+        </>
+      )}
+    </Show>
+  );
   return (
     <section class="m-panel" aria-label="Result">
       <h3>Result</h3>
-      <Show when={results().comparison} fallback={<p>No comparison: {results().error ?? "the judges scored no item for both an arm and the base"}.</p>}>
-        {(comparison) => (
-          <>
-            <p class="m-hc-verdict">{comparison().verdict}</p>
-            <p class="m-quiet">
-              On {results().primary_metric} · {results().split} split · {results().calls.succeeded} of {plural(results().calls.total, "call")} succeeded
-              <Show when={results().status === "failed"}> · partial: the experiment stopped before every call finished</Show>
-            </p>
-            <Show when={results().ran_without.length > 0}>
-              <p>
-                Ran without{" "}
-                {results()
-                  .ran_without.map((exception) => `${safeguardWords(exception.safeguard)} (${exception.reason})`)
-                  .join("; ")}
-              </p>
-            </Show>
-            <ResultCharts
-              results={results() as VizResults}
-              comparison={comparison()}
-              summary={() => (
-                <>
-                  <DiffChart comparison={comparison()} />
-                  <Show when={bySource()}>{(text) => <p class="m-quiet">By source, a rough look: {text()}</p>}</Show>
-                </>
-              )}
-            />
-          </>
-        )}
+      <Show when={results().compare?.subject === "steps"} fallback={arms()}>
+        <Show when={views("golem").length > 0} fallback={<p>No ranking: {results().error ?? `no step has a score on ${results().primary_metric} yet`}.</p>}>
+          <Views views={views("golem")} onOpenLarger={props.onOpenLarger} />
+        </Show>
+        {measured()}
+      </Show>
+      <Show when={views("agent").length > 0}>
+        <section class="m-sub" aria-label="Added by the agent">
+          <h4>Added by the agent</h4>
+          <Views views={views("agent")} onOpenLarger={props.onOpenLarger} />
+        </section>
       </Show>
       <VizSwitcher />
       <Show when={results().disagreements.length > 0}>
@@ -215,7 +255,8 @@ export function ResultSection(props: { store: PageStore; detail: Experiment; res
           </ul>
         </Fold>
       </Show>
-      <Show when={results().status === "done"}>
+      {/* A result from before install_relevant existed compared arms, so Install applies. */}
+      <Show when={results().status === "done" && results().install_relevant !== false}>
         <Show
           when={results().accepted.length > 0}
           fallback={<p class="m-quiet">No arm cleared the accept rule on {results().primary_metric}, so there is nothing to install.</p>}

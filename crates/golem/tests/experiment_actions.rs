@@ -415,7 +415,7 @@ fn skill_install_backs_up_the_skill_then_writes_the_tested_skill_and_can_be_undo
 fn an_agent_attaches_a_checked_view_to_a_result_and_removes_it() {
     let plugin = Plugin::bare();
     finished(&plugin);
-    let view = json!({"sc_view": 1, "kind": "table", "title": "Chair vs members",
+    let view = json!({"ditto_view": 1, "kind": "table", "title": "Chair vs members",
                       "summary": "The chair scores above its best member on 7 of 9 panels.",
                       "data": {"columns": [{"key": "panel", "label": "Panel"}], "rows": []}});
     let added = plugin
@@ -439,7 +439,7 @@ fn an_agent_attaches_a_checked_view_to_a_result_and_removes_it() {
             .exists()
     );
 
-    let bad = json!({"sc_view": 1, "kind": "pie", "title": "t", "summary": "s", "data": {},
+    let bad = json!({"ditto_view": 1, "kind": "pie", "title": "t", "summary": "s", "data": {},
                      "script": "alert(1)"});
     let refused = plugin.run(&[
         "experiment-view-add",
