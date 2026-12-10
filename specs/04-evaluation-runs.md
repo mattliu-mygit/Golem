@@ -390,7 +390,7 @@ required.
 
 ## Transported types
 
-The Rust page types (`crates/monopole/src/page_types.rs`) are the authority for
+The Rust page types (`crates/golem/src/page_types.rs`) are the authority for
 transported run, review, catalog, and analysis data. ts-rs renders them into the
 page's `page/src/shared/api.gen.ts`, which is never edited by hand; a freshness
 test fails when the two differ, and tests deserialize real `run` and `catalog`
@@ -415,8 +415,8 @@ the file to delete; it is never migrated, reset, or adapted.
 
 ## One daemon per run database
 
-Stages run in Monopole's daemon (`monopole daemon`, which Prompting Time starts
-through `bin/monopole-run`). Plugin actions start, continue, and cancel runs by
+Stages run in Golem's daemon (`golem daemon`, which Prompting Time starts
+through `bin/golem-run`). Plugin actions start, continue, and cancel runs by
 writing the run database and exit; they never run paid stage work. A run whose
 active stage waits has no stage claim; the daemon notices database commits,
 claims waiting runs (at most three at a time), and runs their stages. A claim
@@ -431,19 +431,19 @@ waits on its user.
 
 ## Prompting Time plugin
 
-Monopole can run as a [Prompting Time](https://github.com/mattliu-mygit/prompting-time)
+Golem can run as a [Prompting Time](https://github.com/mattliu-mygit/prompting-time)
 plugin, so its runs appear beside the user's other agent work. Prompting Time
-starts Monopole's daemon, at most one copy at a time. The page is Monopole's
+starts Golem's daemon, at most one copy at a time. The page is Golem's
 only interface besides the CLI, including proposal review and promotion.
 
 ### What Prompting Time shows
 
-Prompting Time reads Monopole's status to draw an agent row, saying whether runs
+Prompting Time reads Golem's status to draw an agent row, saying whether runs
 are running, and to list work:
 
 - Runs that failed, runs whose proposal waits for review, and runs that wait
   for Continue between stages are Needs you items. Running and finished runs are
-  reachable from Monopole's page and Prompting Time's work search. Status covers the newest 50 runs that are not
+  reachable from Golem's page and Prompting Time's work search. Status covers the newest 50 runs that are not
   drafts.
 - A provider that the last check, within a day, found signed out, or a missing
   W&B key, which every run needs for CES, is a blocker. Blockers list first in
@@ -452,16 +452,16 @@ are running, and to list work:
 - A run's item offers Continue when the run waits between stages, Cancel when
   it runs or waits, Rerun, and Delete when the run may be deleted.
 
-Opening an item or blocker shows Monopole's page in Prompting Time's main view,
+Opening an item or blocker shows Golem's page in Prompting Time's main view,
 at that run or at Providers. Prompting Time and the page read again soon after
 the run database or the plugin's own state changes.
 
 ### What the page offers
 
 Prompting Time folds its own sidebar while a plugin page is open, so the page
-draws Monopole's own tab sidebar (Runs, Hill climbs, Trends, New run,
+draws Golem's own tab sidebar (Runs, Hill climbs, Trends, New run,
 Providers, Tools, Settings) with
-Monopole's status line, how many runs wait on the user, and how many providers
+Golem's status line, how many runs wait on the user, and how many providers
 stop runs. Each tab's header carries its actions as buttons and one ⋯ menu.
 
 - **Runs** lists the runs of a span the user picks (today until they pick the
@@ -503,7 +503,7 @@ stop runs. Each tab's header carries its actions as buttons and one ⋯ menu.
   offers Cancel, which cancels it in the run database; the daemon then stops
   its stage.
   Prompting Time passes a page at most 8 MiB of an action's output, and none of
-  it when the output is larger. Monopole keeps a run's view near 1 MB so the
+  it when the output is larger. Golem keeps a run's view near 1 MB so the
   page parses it quickly, so a larger run, usually from up to 1,000 judging
   events or long A/B transcripts, arrives with its longest texts and lists cut,
   newest events kept, and the page says so; such a run's proposal can't be
@@ -534,9 +534,9 @@ stop runs. Each tab's header carries its actions as buttons and one ⋯ menu.
   can be edited there, naming the plan revision the page read, and exits 10
   when the agent saved another first. A valid plan has a cost estimate: a
   low–high range of calls, tokens, and dollars per step, counted from the
-  prompts Monopole builds from the dataset and skills, with each step's
+  prompts Golem builds from the dataset and skills, with each step's
   output per call from past experiments' recorded usage or a default, and
-  dollars at the API list prices in Monopole's catalog. Devin and Cursor steps,
+  dollars at the API list prices in Golem's catalog. Devin and Cursor steps,
   which their own plans bill, tool-using steps, and models without a price get
   no dollar figure and say why, and the
   estimate lists its assumptions. Start's confirmation shows the estimate and
@@ -547,9 +547,9 @@ stop runs. Each tab's header carries its actions as buttons and one ⋯ menu.
   undoes it. Sections that are finished fold to one line once the experiment
   starts.
   The page's chat on the left talks to the same orchestrator agent, hosted by
-  Monopole's daemon as a live ACP session in the harness the `chat_harness`
+  Golem's daemon as a live ACP session in the harness the `chat_harness`
   setting names (Devin by default, Claude Code or Codex through their ACP
-  adapters at the npm versions Monopole pins, Cursor's `agent acp`, or any
+  adapters at the npm versions Golem pins, Cursor's `agent acp`, or any
   command that speaks ACP over stdio; `chat_harness_model` picks Devin's or
   Cursor's model). A chat keeps its
   harness and model. Cursor signs in through ACP's `authenticate` only when
@@ -569,7 +569,7 @@ stop runs. Each tab's header carries its actions as buttons and one ⋯ menu.
   edited or removed, and goes as the next turn once this one ends; Send now
   steers instead: the daemon stops the turn (ACP 1 has no way to add to a
   running turn) and sends that message next.
-- **Trends** shows Monopole's analysis, from the server's analysis route:
+- **Trends** shows Golem's analysis, from the server's analysis route:
   recent score changes, every scorer's summary, scores by instruction
   configuration, and coaching. It reads CES, which can take minutes, so it reads
   when Trends first opens and on Read again rather than on every change.
@@ -604,23 +604,23 @@ stop runs. Each tab's header carries its actions as buttons and one ⋯ menu.
   check that posts to the configured alert webhook, and shows analysis's
   subagent, judge-agreement, and segment insights as tables.
 - **Settings** edits the same settings as Prompting Time's own Settings tab for
-  Monopole: the same schema, drawn with the settings-form logic
+  Golem: the same schema, drawn with the settings-form logic
   `@prompting-time/ui` exports for that tab, read with `get-settings` and saved
   with `save-settings`, which checks them; a refusal shows under the field it
   names.
   The server reads every setting but the alert webhook and the models when it
-  starts, so after changing one the page says to restart Monopole. Monopole's prerequisites
+  starts, so after changing one the page says to restart Golem. Golem's prerequisites
   don't depend on settings, so a save here can't change what Prompting Time
   checks.
 
 Rerun, Continue, and New run, the session and catalog lists New run needs, and
-Trends go through Monopole's running server, so it validates them against its
+Trends go through Golem's running server, so it validates them against its
 catalogs and runs the stages on its executor.
 
 ### Trust boundaries
 
 - The page runs in a scripts-only sandbox with no network and no access to
-  Monopole's server. It can only ask Prompting Time to run actions the plugin's
+  Golem's server. It can only ask Prompting Time to run actions the plugin's
   manifest declares, which run as local commands.
 - Paid, CES-writing, file-writing, and destructive actions (Rerun, Continue,
   New run, Delete, Promote, Sign in, and the scoring, backfill, and regression tools) run only after the
@@ -640,7 +640,7 @@ catalogs and runs the stages on its executor.
   or a tool, which can run for minutes, disables only its own button while it
   runs.
 - Sign in runs the provider's own CLI login command and waits, for at most ten
-  minutes, for the user to finish in the browser; Monopole never handles the
+  minutes, for the user to finish in the browser; Golem never handles the
   user's password. A code the browser shows is relayed to the waiting login.
   Starting Codex's login removes the current Codex login, even if cancelled.
 - A key is checked with the provider's free model list before it is saved,

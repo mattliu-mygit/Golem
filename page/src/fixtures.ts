@@ -18,7 +18,7 @@ import { CLEAR_WIN, disagreementsOf, NOISE, WORSE, type ClimbData } from "./hill
 import type { VizResults } from "./hillclimb/vizTypes";
 import type { Analysis, Card, Catalog, ModelDescriptor, ProviderCheck, RunDetail, SessionEstimates, SessionList } from "./protocol";
 
-// Invented runs in the shapes `bin/monopole runs` and `run` print, for development and tests.
+// Invented runs in the shapes `bin/golem runs` and `run` print, for development and tests.
 
 const judges = [
   { id: "wandb:DeepSeek-V4.1-Flash", label: "DeepSeek V4.1 Flash", provider: "wandb" },
@@ -465,7 +465,7 @@ function reflection(): { reflecting_progress: ReflectingProgress; reflecting_res
           environment: [],
           harness: "codex",
           harness_version: "0.98",
-          image: "monopole-sandbox",
+          image: "golem-sandbox",
           image_digest: "sha256:image",
           model: "gpt-5.6-sol",
           model_family: "openai",
@@ -671,9 +671,9 @@ export function settings(): Record<string, unknown> {
 }
 
 // Invented hill climbs in the shapes `experiments`, `experiment-status`, `experiment-plan`, and
-// `experiment-results` print (crates/monopole/src/experiments/actions.rs).
+// `experiment-results` print (crates/golem/src/experiments/actions.rs).
 
-const EXPERIMENTS = "/Users/me/.local/state/monopole/experiments";
+const EXPERIMENTS = "/Users/me/.local/state/golem/experiments";
 
 const VERDICT = "labeled vs base: +0.22 (95% range +0.05 to +0.40), beats base\nterse vs base: −0.05 (95% range −0.20 to +0.10), within noise";
 const NOISE_VERDICT = "checklist vs base: +0.11 (95% range −0.08 to +0.30), within noise";
@@ -836,7 +836,7 @@ export function costEstimate(): ExperimentCostEstimate {
         calls: 24,
         input_tokens: { low: 36000, high: 45000 },
         output_tokens: { low: 7200, high: 90000 },
-        output_basis: "300–3k per call, Monopole's default for a draft or custom answer until past calls record usage",
+        output_basis: "300–3k per call, Golem's default for a draft or custom answer until past calls record usage",
         usd: { low: 0.31, high: 1.42 },
         billing: "API list price $2 in, $10 out per million tokens (anthropic, checked 2026-12-09)",
       },
@@ -847,7 +847,7 @@ export function costEstimate(): ExperimentCostEstimate {
         calls: 16,
         input_tokens: { low: 17200, high: 135000 },
         output_tokens: { low: 1600, high: 40000 },
-        output_basis: "100–2k per call, Monopole's default for a judge answer until past calls record usage",
+        output_basis: "100–2k per call, Golem's default for a judge answer until past calls record usage",
         usd: null,
         billing: "billed by Devin in ACUs, not estimated",
       },
@@ -869,7 +869,7 @@ export function costActual(card: ExperimentCard): ExperimentCostActual | null {
   const tokens = running ? 21000 : 50400;
   const judges = running ? 1 : 16;
   return {
-    summary: `${running ? "Actual so far" : "Actual"}: $${usd.toFixed(2)} (Claude Code's figure at API prices) and ${Math.round(tokens / 1000)}k tokens for the ${drafts} of ${drafts + judges} finished calls that reported usage; only Claude reports it to Monopole.`,
+    summary: `${running ? "Actual so far" : "Actual"}: $${usd.toFixed(2)} (Claude Code's figure at API prices) and ${Math.round(tokens / 1000)}k tokens for the ${drafts} of ${drafts + judges} finished calls that reported usage; only Claude reports it to Golem.`,
     calls: drafts + judges,
     reported: drafts,
     input_tokens: tokens - drafts * 600,
@@ -915,7 +915,7 @@ export function experimentResults(card: ExperimentCard): VizResults {
 }
 
 // Invented chats with the orchestrator agent in the shapes `chats` and `chat-read` print
-// (crates/monopole/src/chat/actions.rs).
+// (crates/golem/src/chat/actions.rs).
 
 /** A new chat with nothing in it yet, a chat waiting on a permission answer beside its running hill
  * climb, and an older chat whose three hill climbs are done, worse than the base, within noise,
@@ -955,14 +955,14 @@ export function chatItems(card: ChatCard): ChatItem[] {
         kind: "agent",
         text: "I found 2,410 past situations where you replied, and two skills that shape replies. I planned a first test on the right: stating the point before drafting, on 12 dev items.",
       },
-      { seq: 3, at: at("18:31:00"), kind: "tool", tool_call_id: "call-1", title: "bin/monopole experiment-new", tool_kind: "execute", status: "completed" },
+      { seq: 3, at: at("18:31:00"), kind: "tool", tool_call_id: "call-1", title: "bin/golem experiment-new", tool_kind: "execute", status: "completed" },
       { seq: 4, at: at("18:31:05"), kind: "tool", tool_call_id: "call-2", title: "Read ~/notes/voice-corpus/answers", tool_kind: "read", status: "failed" },
       {
         seq: 5,
         at: at("18:31:10"),
         kind: "permission",
         request_id: "req-7",
-        title: "Run bin/monopole experiment-start --item exp-0000run1",
+        title: "Run bin/golem experiment-start --item exp-0000run1",
         options: [
           { option_id: "allow-once", name: "Allow once", kind: "allow_once" },
           { option_id: "allow-always", name: "Always allow", kind: "allow_always" },
@@ -974,7 +974,7 @@ export function chatItems(card: ChatCard): ChatItem[] {
   if (card.chat_id === "chat-000done")
     return [
       { seq: 1, at: at("15:30:00"), kind: "user", text: card.title },
-      { seq: 2, at: at("15:31:00"), kind: "tool", tool_call_id: "call-1", title: "bin/monopole experiment-start --item exp-0000done", tool_kind: "execute", status: "completed" },
+      { seq: 2, at: at("15:31:00"), kind: "tool", tool_call_id: "call-1", title: "bin/golem experiment-start --item exp-0000done", tool_kind: "execute", status: "completed" },
       { seq: 3, at: at("16:06:10"), kind: "agent", text: "Done: labeled beat the base, +0.22 (range +0.05 to +0.40). Install it from the result on the right." },
       { seq: 4, at: at("16:07:00"), kind: "error", text: "claude-code-acp exited with status 1; the next message starts it again." },
     ];

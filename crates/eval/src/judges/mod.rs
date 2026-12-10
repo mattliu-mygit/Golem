@@ -1,4 +1,4 @@
-//! Monopole's judges (`judges/`): transports, plans, windows, prompts, and one session's panel review.
+//! Golem's judges (`judges/`): transports, plans, windows, prompts, and one session's panel review.
 
 pub mod cli;
 pub mod contracts;

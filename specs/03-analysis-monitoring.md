@@ -77,7 +77,7 @@ rated on Nov 10 and Nov 14 has nothing in Nov 1 to 7, so it has no trend yet,
 whether it rates sessions or turns. A turn the adapter wrote before
 it added `day` has none, because Cases never change, so it is never placed in
 time. A Dataset set up before the adapter added the field has no `day` at all,
-which CES rejects with 400; `analyze` and `monitor` then exit 2, as for any
+so its day queries fail; `analyze` and `monitor` then exit 2, as for any
 configuration error, with a message saying to rerun
 `weave-agent-adapter evaluations setup`, and the Analyze page
 shows the same message as a 409. Turn trends read no raw Scores, so
@@ -87,15 +87,15 @@ Coaching examples are session judge Scores read with the newest `--limit` turns'
 sessions. Configs are ordered by their latest turn among the newest `--limit`
 turns, so a config missing from that window is not compared.
 
-Until CES ships its spread aggregation (`stddev`), the config query gives a
-continuous Scorer's mean and count but not its spread. Monopole finds out once
-per process, when CES rejects a query that names `stddev`. Then each continuous
+The config query gives a continuous Scorer's mean and count, and its spread
+(`stddev`) only when the query accepts it. Golem finds out once per process,
+the first time a query that names `stddev` is refused. Then each continuous
 Scorer that has Scores gets one more query, grouped by config and by the
 Scorer's own value, counting each value. That histogram gives the exact mean
 and sample stddev over every Score. Example: ratings 0.5, 0.5, and 1.0 come back
 as 0.5 twice and 1.0 once, so the mean is 2/3. No summary reads raw Scores.
 
-When the histogram passes 5,000 result rows, or CES refuses it as too large,
+When the histogram passes 5,000 result rows, or is refused as too large,
 the Scorer keeps the config query's mean and count with the largest stddev
 ratings in [0, 1] with that mean can have: mean·(1−mean), times n/(n−1) for the
 sample. Its intervals are wider than the data's own and are labeled
@@ -129,8 +129,8 @@ are split instead at the day boundary nearest half the ratings, each side keepin
 at least 2; ratings all on one day show no trend. Reflection's digest, which
 reads only the raw Scores it pins, has no window requirement, so for it this
 split also covers data that fills only one window. A Scorer needs at least 4
-ratings in all. Without CES's spread
-aggregation, a continuous Scorer's daily stddev from a day query comes from a
+ratings in all. Without `stddev`
+in queries, a continuous Scorer's daily stddev from a day query comes from a
 value histogram grouped the same way, as for summaries, so its interval is exact.
 
 The coaching digest combines eligible summaries, configuration context, recent
@@ -146,7 +146,7 @@ session success and spend from one query. It groups sessions by config, depth,
 and `outcome.session_tests_passed`, keeps depth 0, and takes each
 measurement's mean and count, whose product is its sum. A session succeeds when
 its last test run passed. The success rate covers sessions that ran a test,
-with a Wilson interval; sessions with no test run, including ones Monopole
+with a Wilson interval; sessions with no test run, including ones Golem
 never scored, are counted apart. Spend per success counts only sessions with a
 test outcome: it divides the tokens, turns, and seconds of every session that
 ran a test by the successes, so failed attempts count as the cost of the
@@ -170,8 +170,8 @@ are CLI-only; `monitor` and the Analyze page don't run them.
 
 ### Subagents
 
-The query groups every Trajectory by the root Case's `i.config_version` and
-`depth`, with the session outcome Scorers as metrics. It reports each group's
+The query groups every Trajectory by the root Case's `config_version` and
+depth, with the session outcome Scorers as metrics. It reports each group's
 Trajectory count, scored or not: depth 0 is the session, depth 1 and deeper its
 subagents, such as "config v3: 40 sessions, 12 subagents (0.30 per session;
 depth 1: 10, depth 2: 2)". A subagent's root Case is the parent's Case that
@@ -199,7 +199,7 @@ needs no bucketing. From the pairs the insight reports:
   true session outcome or `implicit.completion` passes. A query sees only ratings, so a run that
   pinned another threshold is judged by the catalog's.
 - the judge's mean where the reference passes versus where it fails, with a
-  Welch difference interval computed from the exact pairs, so it needs no CES
+  Welch difference interval computed from the exact pairs, so it needs no query
   `stddev`.
 
 Only session Scorers are compared: the turn outcome Scorers (`outcome.test` and
@@ -212,7 +212,7 @@ that both pass 90% of sessions agree on at least 80% by construction.
 
 ### Segments
 
-The query groups session Scores by the root Case's `i.config_version`, depth,
+The query groups session Scores by the root Case's `config_version`, depth,
 and one dimension Score, `dim.repo` by default or `dim.git_branch` or `dim.day`,
 and keeps depth 0. Old sessions derive their dimensions from their Cases and new
 ones copy the adapter's root-Case fields ([`02-evaluation.md`](02-evaluation.md)),
@@ -221,12 +221,12 @@ not yet backfilled, is the unknown segment. Each
 segment is compared with the rest of its config's sessions, not the whole
 config, so the two sides are independent; the difference interval is the one
 config regressions use. A segment is shown only when it and the rest each have
-at least 10 ratings from the Scorer. Continuous Scorers have no interval until
-CES has `stddev`.
+at least 10 ratings from the Scorer. Continuous Scorers have no interval while
+queries lack `stddev`.
 
-A query returns at most 10,000 groups, which the subagent and judge queries stay
-far below. `dim.day` segments add a group per day for each config and depth,
-so a history of years across many configs could reach it.
+The subagent and judge queries return few groups, but `dim.day` segments add a
+group per day for each config and depth, so a history of years across many
+configs could grow too large for one query.
 
 ## Monitoring
 
@@ -254,7 +254,7 @@ A failed delivery is not marked active and remains retryable. Monitoring state
 is optional and separate from evaluation-run state.
 
 Low W&B Agent Signals are high-recall recommendations for human review, not
-Monopole quality judgments. The Sessions page and evaluation-run session
+Golem quality judgments. The Sessions page and evaluation-run session
 selector call out affected conversations with the lowest observed rating and
 signal names. The callout does not reorder, select, or exclude a session and
 does not assert that the conversation failed an evaluation.

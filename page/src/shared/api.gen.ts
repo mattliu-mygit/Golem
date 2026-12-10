@@ -1,4 +1,4 @@
-// Generated from crates/monopole/src/page_types.rs by ts-rs; don't edit. Regenerate with
+// Generated from crates/golem/src/page_types.rs by ts-rs; don't edit. Regenerate with
 // `npm run generate:types`.
 
 export type ABEntryResponse = { config_version: string, evaluated_target_count: number, scores: { [key in string]: MeanCountResponse }, };

@@ -75,11 +75,11 @@ describe("the page store", () => {
     expect(held()).toBe(false);
   });
 
-  it("rejects a refusal with Monopole's stderr as the reason, and holds after it too", async () => {
+  it("rejects a refusal with Golem's stderr as the reason, and holds after it too", async () => {
     const { store, send, lastCall, held } = storeWithHost();
     const rerun = store.rerun("run-1");
     const stderr = "Can't rerun run-1: judge GPT-5.6 Sol is no longer in the catalog.\n";
-    send({ type: "error", reply_to: lastCall("rerun"), message: "bin/monopole exited with 1.", stage: "preview", exit_code: 1, stderr });
+    send({ type: "error", reply_to: lastCall("rerun"), message: "bin/golem exited with 1.", stage: "preview", exit_code: 1, stderr });
     const error = await rerun.catch((e: unknown) => e);
     expect(error).toBeInstanceOf(CallError);
     expect((error as CallError).message).toBe(stderr.trim());

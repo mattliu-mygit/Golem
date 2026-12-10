@@ -1,5 +1,5 @@
 import { createSignal, For, onSettled, Repeat, Show } from "solid-js";
-import { Button, Checkbox, Select, type SelectOption } from "@prompting-time/ui";
+import { Button, Checkbox, Select, type SelectOption } from "solid-ditto";
 import { initializeRunConfigState, transitionRunConfig } from "./shared/runConfigState";
 import { capacitySessions, fitWords, runHints } from "./hints";
 import type { ModelDescriptor, SessionEstimates, SessionSummary } from "./protocol";

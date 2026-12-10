@@ -17,7 +17,7 @@ pub fn query_key(evaluation_id: &str, body: &Value) -> String {
     format!("monopole-query-v1:{evaluation_id}:{}", content_digest(body))
 }
 
-/// The Evaluation Monopole keeps on a Dataset for one label.
+/// The Evaluation Golem keeps on a Dataset for one label.
 pub fn evaluation_key(dataset_id: &str, label: &str) -> String {
     format!("monopole-evaluation-v1:{dataset_id}:{label}")
 }

@@ -1,4 +1,4 @@
-//! Serves the CES stand-in (`monopole_ces_fake`) for a Dataset file, for parity scripts that run
+//! Serves the CES stand-in (`golem_ces_fake`) for a Dataset file, for parity scripts that run
 //! another client against it: `ces-fake <dataset.json> [--log <file>] [--port <n>]`. Prints the
 //! URL on its first line, then serves until killed; `--log` appends each request as one JSON
 //! line.
@@ -21,7 +21,7 @@ fn main() {
     }
     let text = std::fs::read_to_string(&path).expect("read the Dataset file");
     let fake =
-        monopole_ces_fake::Fake::start_on(serde_json::from_str(&text).expect("Dataset JSON"), port);
+        golem_ces_fake::Fake::start_on(serde_json::from_str(&text).expect("Dataset JSON"), port);
     if let Some(file) = log {
         let file = std::sync::Mutex::new(
             std::fs::OpenOptions::new()

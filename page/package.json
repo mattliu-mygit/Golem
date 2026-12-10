@@ -1,7 +1,7 @@
 {
-  "name": "monopole-page",
+  "name": "golem-page",
   "private": true,
-  "description": "Monopole's page in Prompting Time: its runs, one run with its proposal review, Hill climbs, Trends, New run, Tools, and provider sign-in checks, through page protocol 2.",
+  "description": "Golem's page in Prompting Time: its runs, one run with its proposal review, Hill climbs, Trends, New run, Tools, and provider sign-in checks, through page protocol 2.",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -9,13 +9,12 @@
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "generate:types": "cd .. && MONOPOLE_WRITE_PAGE_TYPES=1 cargo test -p monopole --bin monopole page_types",
-    "check:types": "cd .. && cargo test -p monopole --bin monopole page_types"
+    "generate:types": "cd .. && GOLEM_WRITE_PAGE_TYPES=1 cargo test -p golem --bin golem page_types",
+    "check:types": "cd .. && cargo test -p golem --bin golem page_types"
   },
   "dependencies": {
-    "@prompting-time/ui": "0.2.2",
     "@solidjs/web": "2.0.1",
-    "solid-chat-ui": "file:vendor/solid-chat-ui-0.3.0.tgz",
+    "solid-ditto": "0.1.0",
     "solid-js": "2.0.1"
   },
   "devDependencies": {

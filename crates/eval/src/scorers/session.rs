@@ -7,9 +7,9 @@ use std::process::{Command, Stdio};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use monopole_ces::score::{Score, ScoreValue};
-use monopole_ces::sessions::{SessionView, ToolSpan, TurnSpan};
-use monopole_ces::time::DateTime;
+use golem_ces::score::{Score, ScoreValue};
+use golem_ces::sessions::{SessionView, ToolSpan, TurnSpan};
+use golem_ces::time::DateTime;
 use serde_json::{Map, Value, json};
 
 use super::outcome::{

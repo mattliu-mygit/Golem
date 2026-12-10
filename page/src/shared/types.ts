@@ -1,5 +1,5 @@
 /** The page's names for the types of what the plugin's actions print (api.gen.ts, which ts-rs
- * generates from crates/monopole/src/page_types.rs). */
+ * generates from crates/golem/src/page_types.rs). */
 import type * as Api from './api.gen'
 
 export type SessionEstimates = Api.SessionEstimatesResponse

@@ -1,7 +1,7 @@
 # Smol Machines upstream observations
 
 These are minimal local reproductions for behavior that may be useful to report
-upstream. They are not Monopole product guarantees.
+upstream. They are not Golem product guarantees.
 
 Environment: Apple Silicon macOS, local `.smolmachine` image, observed
 2026-07-26.
@@ -39,7 +39,7 @@ The cache directory also remained. Smol SDK 1.6.13 `Machine.delete()` cleaned
 the OCI/base machines it created, but the SDK cannot create from this portable
 artifact for an equivalent comparison.
 
-Status: Monopole detaches and removes only the exact deleted machine directory
+Status: Golem detaches and removes only the exact deleted machine directory
 returned by `smol machine data-dir`.
 
 ## CLI 1.6.13 interactive stdin upload reports false success
@@ -56,7 +56,7 @@ The `dd` invocation exited successfully, but the file did not exist. The
 equivalent SDK `Machine.write_file()` call created the file correctly with the
 requested mode.
 
-Status: Monopole passes bounded base64 through `--secret-env` indirection to
+Status: Golem passes bounded base64 through `--secret-env` indirection to
 `machine exec`; payload bytes are not present in process arguments.
 
 ## CLI 1.6.13 copy reports success without updating a running guest
@@ -70,7 +70,7 @@ The copy command printed `Uploaded ...` and exited successfully. The running
 guest did not contain the file. Copying to a stopped machine is rejected because
 the machine must be running.
 
-Status: Monopole does not use `machine cp`.
+Status: Golem does not use `machine cp`.
 
 ## CLI 1.6.13 can intermittently fail an immediate exec without diagnostics
 
@@ -78,7 +78,7 @@ Across repeated create/start/exec/delete preflights, one bounded file-transfer
 `machine exec` returned nonzero with empty stdout and stderr. The same preflight
 passed immediately before and after, and no guest command or input changed.
 
-Status: Monopole retries only its idempotent fixed-offset file-transfer commands
+Status: Golem retries only its idempotent fixed-offset file-transfer commands
 up to three times. Agent execution is never retried by this workaround.
 
 ## SDK 1.6.13 local creation silently ignores `MachineConfig.image`
@@ -107,7 +107,7 @@ expected harness executable was absent. Connecting the SDK to a CLI-created
 portable machine with the same name exposed the base filesystem and stopped the
 CLI-created packaged VM.
 
-Status: Monopole does not use the SDK until it can create a local machine from
+Status: Golem does not use the SDK until it can create a local machine from
 the pinned runtime image.
 
 ## SDK 1.6.13 execution cannot be interrupted from another Python thread
@@ -140,14 +140,14 @@ A native `machine.exec(["sleep", "10"])` call prevented the Python thread
 requesting cancellation from running until the guest command completed. The
 equivalent CLI subprocess could be terminated immediately by the host.
 
-Status: Monopole uses a CLI subprocess for long-running agent execution.
+Status: Golem uses a CLI subprocess for long-running agent execution.
 
 ## CLI 1.32.2 observations
 
 Environment: Apple Silicon macOS, CLI 1.32.2 (engine smolvm 1.32.2), observed
 2026-11-03.
 
-- `smol --version` prints `smol 1.32.2 (engine smolvm 1.32.2)`. Monopole reads
+- `smol --version` prints `smol 1.32.2 (engine smolvm 1.32.2)`. Golem reads
   the leading version and ignores the rest.
 - A machine created with `--net` cannot pull an image from a registry on the
   host loopback. `smol machine start` fails with `crane manifest failed: ...
@@ -180,13 +180,13 @@ a temporary prefix, image `alpine`, observed 2026-12-04.
 | Interactive stdin upload reports false success | fixed: `printf archive \| exec --interactive -- dd of=/tmp/w.tar` created the file |
 | `machine cp` reports success without updating a running guest | fixed: the copied file exists in the running guest |
 | Intermittent immediate exec failure | not checked (not reproducible on demand) |
-| SDK ignores `MachineConfig.image`; SDK exec not interruptible | not checked (Monopole uses the CLI) |
+| SDK ignores `MachineConfig.image`; SDK exec not interruptible | not checked (Golem uses the CLI) |
 | `--net` machine cannot pull from a host-loopback registry | not checked |
 
 Also checked: `-v host:/in:ro` is readable and not writable, `-v host:/out:rw`
 writes reach the host, and `--net --allow-host api.github.com` reaches GitHub
 while `example.com` fails to resolve (`--allow-host` "implies --net").
 
-Status: Monopole's chunked `--secret-env` transfer, transfer retries, and disk
-image detach are no longer needed on 1.39.2, but stay while Monopole accepts
+Status: Golem's chunked `--secret-env` transfer, transfer retries, and disk
+image detach are no longer needed on 1.39.2, but stay while Golem accepts
 CLI 1.6.13 and newer. Raising the minimum to 1.39.2 would allow removing them.

@@ -1,13 +1,13 @@
 [package]
-name = "monopole-eval"
+name = "golem-eval"
 version = "0.2.0"
-description = "Monopole's evaluation: token counting and the judge's raw-turn rendering, Python-identical."
+description = "Golem's evaluation: token counting and the judge's raw-turn rendering, Python-identical."
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [dependencies]
-monopole-ces = { path = "../ces" }
+golem-ces = { path = "../ces" }
 serde_json.workspace = true
 sha2.workspace = true
 hex.workspace = true

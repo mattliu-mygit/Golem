@@ -1,5 +1,5 @@
 import { For, Show } from "solid-js";
-import { Button } from "@prompting-time/ui";
+import { Button } from "solid-ditto";
 import { score, shortTime, signed } from "./format";
 import { PageHeader } from "./PageHeader";
 import type { Analysis } from "./protocol";

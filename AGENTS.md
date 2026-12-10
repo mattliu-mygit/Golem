@@ -1,6 +1,6 @@
-# weave-agent-signals
+# Golem
 
-Monopole provides layered evaluation and human-reviewed instruction improvement
+Golem provides layered evaluation and human-reviewed instruction improvement
 for agent sessions that `weave-agent-adapter` writes to the CoreWeave
 Evaluations service (CES). It reads and scores those sessions, writes CES Scores,
 analyzes regressions, and manages human-reviewed instruction promotion. The
@@ -29,12 +29,12 @@ architecture, or tradeoffs are genuinely complex or the user requests one.
 
 ## Setup
 
-Monopole is one Rust binary, `libexec/monopole` (crate `crates/monopole`), which
-`bin/monopole` and `bin/monopole-run` run. Use the lockfiles rather than ad hoc
+Golem is one Rust binary, `libexec/golem` (crate `crates/golem`), which
+`bin/golem` and `bin/golem-run` run. Use the lockfiles rather than ad hoc
 installs:
 
 ```bash
-cargo build --release --locked && install -m 755 target/release/monopole libexec/monopole
+cargo build --release --locked && install -m 755 target/release/golem libexec/golem
 cd page && npm ci
 ```
 
@@ -52,11 +52,11 @@ Run the Rust gates from the repository root (`cargo test` includes
 cargo fmt --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
-bash -n bin/monopole bin/monopole-run scripts/build-release
+bash -n bin/golem bin/golem-run scripts/build-release
 ```
 
 Run the Prompting Time plugin page's gates from `page/`, whose
-`@prompting-time/ui` dependency is the npm package Prompting Time publishes:
+`solid-ditto` dependency is the Ditto component library on npm:
 
 ```bash
 npm test
@@ -76,21 +76,21 @@ through the stand-in CLI `crates/eval/tests/fixtures/fake-judge-cli`); session
 reviews; GEPA reflection; challenges; statistics, analysis, and digests; run
 config, cohort validation, run views, catalogs, difflib, netrc, and the terminal
 commands' output. They pin behavior: change one only when the behavior is meant
-to change, and say so. `crates/monopole/data/` (model and rubric catalog, run view
+to change, and say so. `crates/golem/data/` (model and rubric catalog, run view
 shapes) and `crates/eval/data/` (sliding protocol manifest, rubric texts) are the
 sources of that data now. Live CES fixtures are recorded from read-only GETs into
 a private file outside the repository and replayed with
-`MONOPOLE_CES_RECORDED=<file> cargo test -- --ignored`.
+`GOLEM_CES_RECORDED=<file> cargo test -- --ignored`.
 
 `crates/ces-fake` is a stand-in for CES over HTTP serving a synthetic Dataset
 (`crates/ces-fake/fixtures/dataset.json`); black-box tests in
-`crates/monopole/tests/` run the binary against it and a local inference
-stand-in, which the binary reaches through `MONOPOLE_TEST_INFERENCE_BASE` and
-`MONOPOLE_TEST_OPENAI_BASE` (tests only). Score writes take the fixed pass
+`crates/golem/tests/` run the binary against it and a local inference
+stand-in, which the binary reaches through `GOLEM_TEST_INFERENCE_BASE` and
+`GOLEM_TEST_OPENAI_BASE` (tests only). Score writes take the fixed pass
 `WEAVE_AGENT_SIGNALS_PASS_ID` when set (tests only).
 
 `check:types` checks that `page/src/shared/api.gen.ts` matches the Rust page
-types (`crates/monopole/src/page_types.rs`, rendered by ts-rs); `npm run
+types (`crates/golem/src/page_types.rs`, rendered by ts-rs); `npm run
 generate:types` rewrites it.
 
 Tests use synthetic spans and mocked HTTP. Prefer focused tests while iterating,
@@ -112,7 +112,7 @@ then run all gates before declaring completion.
 - `crates/eval/` — scorers, judges (windowing, sliding prompts and contracts,
   plan, review, HTTP and CLI clients), EvaluationQueries (`queries`), analysis
   (`patterns`, with interval statistics in `stats`)
-- `crates/monopole/` — the binary: plugin actions, terminal commands (`cli`,
+- `crates/golem/` — the binary: plugin actions, terminal commands (`cli`,
   `judge`, `scoring`), the daemon and durable run lifecycle (`runs/`, with
   reflection under `runs/reflection/`), skill hill-climb experiments the daemon
   runs from a saved plan (`experiments/`, with cost estimates in `experiments/cost.rs` and
@@ -129,7 +129,7 @@ agent can read from source, CLI help, or tests.
 
 ## Current commands
 
-The entry point is `bin/monopole` (the binary `libexec/monopole`). Use command
+The entry point is `bin/golem` (the binary `libexec/golem`). Use command
 `--help` for arguments and defaults.
 
 - `score` — deterministic recent scoring
@@ -140,18 +140,18 @@ The entry point is `bin/monopole` (the binary `libexec/monopole`). Use command
 - `monitor` — deduplicated regression alerts
 - `reflect` — proposal preview only
 - the JSON plugin actions Prompting Time runs, as `prompting-time-plugin.json`
-  declares them, and `daemon`, which `bin/monopole-run` starts
+  declares them, and `daemon`, which `bin/golem-run` starts
 - the `experiment-*` actions and `skill-install`, which an agent drives with the
   skill `skills/hill-climb/SKILL.md`; each experiment's dataset and arm skills
   live in `<state>/experiments/<id>/`
 - the `chat*` actions, the page's chat with that agent: `chat-send` and
   `chat-approve` only write the run database, and the daemon relays them to the
-  chat's harness, which runs in `<state>/chats/<id>/` with `MONOPOLE_CHAT_ID`
+  chat's harness, which runs in `<state>/chats/<id>/` with `GOLEM_CHAT_ID`
   set, so `experiment-new` links the experiments it creates to the chat. A
   message sent during a turn is queued (`chat-queue-edit`, `chat-queue-remove`)
   and the daemon sends it when the turn ends; `chat-steer` cancels the turn and
   sends its message next. Chat tests use the stand-in ACP agent
-  `crates/monopole/tests/fixtures/fake-acp-harness`
+  `crates/golem/tests/fixtures/fake-acp-harness`
 
 `score`, `backfill`, and `monitor` are plugin actions too: with `--print` or
 `--expect` they follow Prompting Time's confirmation and record a tool run;
@@ -175,16 +175,16 @@ a CES or API error, and 1 on any other error.
   in a process group of its own, such as `sign-in`'s login CLI, survives that
   kill, so the action must stop it first. Only `backfill`, whose date range has
   no bound, declares none and gets Prompting Time's 6 hours;
-  `crates/monopole/tests/manifest.rs` checks both.
+  `crates/golem/tests/manifest.rs` checks both.
 - Only one daemon may use a run database: each holds an
-  exclusive lock on `<db>.daemon-lock`, and `bin/monopole-run` allows one daemon
+  exclusive lock on `<db>.daemon-lock`, and `bin/golem-run` allows one daemon
   per state folder. Run actions hand stages to the daemon through
   `runs.stage_claim` (NULL = waiting), experiments through
   `experiments.stage_claim`, and chat turns through `chats.claim`; never run
   paid stage work or start an agent in an action.
 - Plugin state (settings, provider check and sign-in, tool runs, the OpenAI key,
   and the `runs-changed` file Prompting Time watches) lives in
-  `$XDG_STATE_HOME/monopole`, default `~/.local/state/monopole`; tests point
+  `$XDG_STATE_HOME/golem`, default `~/.local/state/golem`; tests point
   `XDG_STATE_HOME` at a temporary folder.
 - An action marked `confirm: true` must accept `--print`, which only saves and
   fingerprints its request, and `--expect <sha256>`, which runs only when the
@@ -271,12 +271,12 @@ These constraints are operationally dangerous to get wrong. The details live in
 
 1. A turn's identity is its first Case ID. Turn Scores target that Case, and run
    cohorts pin every member Case ID; never rebuild a turn's identity another way.
-2. CES filters cannot range-compare string fields. Scan newest first and stop at
-   the bound instead of filtering on `started_at`.
-3. Every create carries an `Idempotency-Key` built from its content. Score keys
-   include the pass ID and a body digest, so a retry replays and a changed body
+2. Date-range reads scan newest first and stop at the bound; they never filter
+   on `started_at`.
+3. Every create carries a key built from its content. Score keys include the
+   pass ID and a body digest, so a retry doesn't write twice and a changed body
    writes a newer Score. Never reuse a key for different content.
-4. Reads return the newest Score per Scorer. Rescoring writes newer Scores; there
+4. Reads take the newest Score per Scorer. Rescoring writes newer Scores; there
    is no purge.
 5. Only finished judge reviews write Scores, and each rubric and panel has its
    own Scorer.

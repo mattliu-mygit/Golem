@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use monopole_ces::client::{CesClient, CesError};
+use golem_ces::client::{CesClient, CesError};
 use serde_json::{Value, json};
 
 struct Exchange {
@@ -86,7 +86,7 @@ const BASE: &str = "/v1/namespaces/wandb/scopes/team%2Fproject";
 #[test]
 fn a_create_retries_a_503_with_its_key_and_honors_retry_after() {
     let scores = json!([{"scorer_id": "s-1", "value": 0.5}]);
-    let key = monopole_ces::keys::score_key("pass-1", "case", "c-1", &scores);
+    let key = golem_ces::keys::score_key("pass-1", "case", "c-1", &scores);
     let body = json!({"scores": scores});
     let exchange = |status, response| Exchange {
         method: "POST",
@@ -142,18 +142,17 @@ fn a_4xx_is_returned_at_once_without_retrying() {
 }
 
 /// Live CES GETs recorded read-only (never writes) into a private file outside the repository,
-/// since they hold real sessions: `MONOPOLE_CES_RECORDED=<file> cargo test -- --ignored`.
+/// since they hold real sessions: `GOLEM_CES_RECORDED=<file> cargo test -- --ignored`.
 /// Each recorded GET must be requested exactly as recorded and decode to the recorded JSON.
 #[test]
-#[ignore = "needs MONOPOLE_CES_RECORDED, a private recording"]
+#[ignore = "needs GOLEM_CES_RECORDED, a private recording"]
 fn recorded_live_gets_replay_with_no_request_mismatch() {
-    let path =
-        std::env::var("MONOPOLE_CES_RECORDED").expect("MONOPOLE_CES_RECORDED names a recording");
+    let path = std::env::var("GOLEM_CES_RECORDED").expect("GOLEM_CES_RECORDED names a recording");
     let recording: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let scope = recording["scope"].as_str().unwrap().to_string();
     let base = format!(
         "/v1/namespaces/wandb/scopes/{}",
-        monopole_ces::client::quote(&scope)
+        golem_ces::client::quote(&scope)
     );
     let recorded: Vec<Value> = recording["exchanges"].as_array().unwrap().clone();
     let exchanges = recorded

@@ -1,4 +1,4 @@
-//! The part of CES's filter language Monopole sends: `field = value` comparisons joined by AND
+//! The part of CES's filter language Golem sends: `field = value` comparisons joined by AND
 //! and OR, with parentheses; AND binds tighter. A field is `i.<name>` (the Case input, or a
 //! Trajectory's root Case input) or `depth`; a value is `null`, a number, `true`/`false`, or a
 //! JSON string. A missing field equals `null`.

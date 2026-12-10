@@ -14,7 +14,7 @@ import { Tools } from "./Tools";
 import { Trends } from "./Trends";
 
 /**
- * The page's views, by route, with Monopole's own tab sidebar, since Prompting Time folds its
+ * The page's views, by route, with Golem's own tab sidebar, since Prompting Time folds its
  * sidebar while a plugin page is open: the run list at / (one run at /runs/<id>, and two checked
  * runs side by side at /compare/<id>/<id>), Hill climbs at /hillclimbs (one at
  * /hillclimbs/<experiment id>, and one chat with the orchestrator agent beside its newest hill
@@ -57,10 +57,10 @@ export function App(props: { store: PageStore }) {
     <div class="m-page">
       <aside class="m-side">
         <div class="m-brand">
-          <strong>Monopole</strong>
+          <strong>Golem</strong>
           <span>{statusLine(store.state.runs)}</span>
         </div>
-        <nav aria-label="Monopole">
+        <nav aria-label="Golem">
           <For each={tabs()}>
             {(tab) => (
               <button type="button" class="m-tab-button" aria-current={current(tab.kind) ? "page" : undefined} onClick={() => store.open(tab.route)}>

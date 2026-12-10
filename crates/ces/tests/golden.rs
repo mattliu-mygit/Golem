@@ -1,7 +1,7 @@
 //! The Python-generated corpus (scripts/golden_ces.py): every canonical text, digest, and key
 //! must match byte for byte, or idempotency keys and revisions would drift from Python's.
 
-use monopole_ces::{canonical_json, keys};
+use golem_ces::{canonical_json, keys};
 use serde_json::Value;
 
 fn golden() -> Value {

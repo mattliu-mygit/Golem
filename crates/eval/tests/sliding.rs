@@ -2,17 +2,17 @@
 //! and merge messages, bound schemas, request identities, input estimates, and the response
 //! parsers' results and error texts must match Python byte for byte.
 
-use monopole_ces::sessions::session_tree;
-use monopole_eval::judges::contracts::{
+use golem_ces::sessions::session_tree;
+use golem_eval::judges::contracts::{
     CHUNK_DIGEST_SCHEMA, ChunkDigest, ContractError, bind_merged_verdict_schema,
     bind_window_findings_schema, parse_chunk_digest, parse_merged_verdict, parse_window_findings,
 };
-use monopole_eval::judges::inference::{JsonSchemaSpec, Message};
-use monopole_eval::judges::sliding::{
+use golem_eval::judges::inference::{JsonSchemaSpec, Message};
+use golem_eval::judges::sliding::{
     JUDGE_TEMPERATURE, JudgeModel, Prompts, SLIDING_PROTOCOL_VERSION, canonical_json,
     judge_request_id, messages_fit, pinned_rubric, protocol_digest, reasoning,
 };
-use monopole_eval::judges::windowing::{Policy, build_window_plan};
+use golem_eval::judges::windowing::{Policy, build_window_plan};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -177,7 +177,7 @@ fn sliding_prompts_and_request_identities_match_python() {
             }
             for per_rubric in case["rubrics"].as_array().unwrap() {
                 let rubric_id = per_rubric["rubric"].as_str().unwrap();
-                let descriptor = monopole_eval_descriptor(rubric_id);
+                let descriptor = golem_eval_descriptor(rubric_id);
                 let rubric = pinned_rubric(&descriptor).unwrap();
                 let mut window_findings = Vec::new();
                 for (index, (window, want)) in prompts
@@ -266,7 +266,7 @@ fn sliding_prompts_and_request_identities_match_python() {
     assert!(checked > 100, "{checked}");
 }
 
-fn monopole_eval_descriptor(rubric_id: &str) -> Value {
+fn golem_eval_descriptor(rubric_id: &str) -> Value {
     let data: Value = serde_json::from_str(include_str!("../data/session-rubrics.json")).unwrap();
     data[rubric_id]["descriptor"].clone()
 }

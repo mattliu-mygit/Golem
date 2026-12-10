@@ -297,8 +297,7 @@ impl CesError {
     }
 }
 
-/// CES may answer 503 when it is busy;
-/// Monopole sends at most QUERY_SLOTS of them at once from the whole process.
+/// Golem sends at most QUERY_SLOTS row reads and query results at once from the whole process.
 pub const QUERY_SLOTS: usize = 2;
 static SLOTS: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
 

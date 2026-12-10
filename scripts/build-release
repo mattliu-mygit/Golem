@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# Builds Monopole's release archive, which Prompting Time installs, pinned by its tag and SHA-256, so
+# Builds Golem's release archive, which Prompting Time installs, pinned by its tag and SHA-256, so
 # the user's Mac needs no Node or Rust:
 #
 #   scripts/build-release [<tag>]
 #
-# It writes release/monopole-<version>.tar.gz, where <version> is prompting-time-plugin.json's, and
-# release/monopole-<version>.tar.gz.sha256 beside it, as shasum -a 256 prints it. The archive holds
-# one folder, monopole-<version>/, as Prompting Time requires: what HEAD tracks of the files the
+# It writes release/golem-<version>.tar.gz, where <version> is prompting-time-plugin.json's, and
+# release/golem-<version>.tar.gz.sha256 beside it, as shasum -a 256 prints it. The archive holds
+# one folder, golem-<version>/, as Prompting Time requires: what HEAD tracks of the files the
 # plugin runs from (the manifest, bin/, schemas/, README.md, and LICENSE), plus page/dist, the
 # plugin's page, which npm ci and npm run build make, with its fonts' license as
-# page/dist/fonts-OFL.txt, and libexec/monopole, the Rust binary every action runs, built for Apple
+# page/dist/fonts-OFL.txt, and libexec/golem, the Rust binary every action runs, built for Apple
 # silicon and Intel and joined with lipo. Those files must have no changes git sees, so the build and
 # files are HEAD's. With a tag, as .github/workflows/release.yml passes it, the tag must be
 # v<version>.
@@ -31,11 +31,11 @@ if [[ -n "$(git status --porcelain -- "${files[@]}" page crates Cargo.toml Cargo
 fi
 (cd page && npm ci --no-audit --no-fund && npm run build)
 for target in aarch64-apple-darwin x86_64-apple-darwin; do
-  cargo build --release --locked --target "$target" -p monopole
+  cargo build --release --locked --target "$target" -p golem
 done
 [[ -f "$entry" ]] || { echo "build-release: the build left no $entry, the page prompting-time-plugin.json names" >&2; exit 1; }
 
-name="monopole-$version"
+name="golem-$version"
 # The traps come before the stage folder, so no signal leaves it behind.
 stage=""
 trap 'rm -rf "$stage"' EXIT
@@ -48,10 +48,10 @@ cp -R page/dist "$stage/$name/page/dist"
 # travel with them.
 cp page/node_modules/@prompting-time/ui/fonts/OFL.txt "$stage/$name/page/dist/fonts-OFL.txt"
 mkdir -p "$stage/$name/libexec"
-lipo -create -output "$stage/$name/libexec/monopole" target/aarch64-apple-darwin/release/monopole \
-  target/x86_64-apple-darwin/release/monopole
-lipo -info "$stage/$name/libexec/monopole"
-"$stage/$name/libexec/monopole" --help > /dev/null
+lipo -create -output "$stage/$name/libexec/golem" target/aarch64-apple-darwin/release/golem \
+  target/x86_64-apple-darwin/release/golem
+lipo -info "$stage/$name/libexec/golem"
+"$stage/$name/libexec/golem" --help > /dev/null
 mkdir -p release
 # COPYFILE_DISABLE keeps macOS's tar from adding ._ files for extended attributes.
 COPYFILE_DISABLE=1 tar -czf "release/$name.tar.gz" -C "$stage" "$name"

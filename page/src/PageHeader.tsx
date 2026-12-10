@@ -1,6 +1,6 @@
 import { Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { EllipsisIcon, Menu, type MenuItem } from "@prompting-time/ui";
+import { EllipsisIcon, Menu, type MenuItem } from "solid-ditto";
 
 /**
  * The header every tab draws: its title and one line under it, its actions as buttons, and one ⋯

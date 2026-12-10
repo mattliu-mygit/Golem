@@ -1,9 +1,9 @@
 //! The Python-generated corpus (scripts/golden_plan.py): canonical judging plans, their totals
 //! and IDs, invalid requests' errors, and tampered plans' authentication must match Python.
 
-use monopole_ces::sessions::{SessionView, session_tree};
-use monopole_eval::judges::plan::{build_judging_plan, judging_plan_totals, plan_id_matches};
-use monopole_eval::judges::windowing::Policy;
+use golem_ces::sessions::{SessionView, session_tree};
+use golem_eval::judges::plan::{build_judging_plan, judging_plan_totals, plan_id_matches};
+use golem_eval::judges::windowing::Policy;
 use serde_json::{Value, json};
 
 fn session(entry: &Value) -> SessionView {

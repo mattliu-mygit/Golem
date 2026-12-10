@@ -1,0 +1,743 @@
+//! The chat end to end, through the binary and the daemon: the chat_harness setting chooses a
+//! custom command, the stand-in ACP agent `fixtures/fake-acp-harness`; a message streams merged
+//! agent text, a tool call, and a permission request the page answers; a cancel stops a turn; and
+//! after a daemon restart the next message loads the chat's session again. A message sent during
+//! a turn waits in the queue, where it can be edited or removed, and runs once the turn ends; a
+//! steer cancels the running turn and runs its message next. A Cursor-like stand-in (`--cursor`)
+//! asks for its login, a question, and a plan's approval. Also the chat actions' refusals and the
+//! link from an experiment its agent created.
+
+mod common;
+
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::process::Child;
+use std::time::{Duration, Instant};
+
+use common::Plugin;
+use serde_json::{Value, json};
+
+const HARNESS: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/fake-acp-harness"
+);
+
+struct World {
+    plugin: Plugin,
+    /// Daemons this test started, stopped when it ends even by a failed assertion.
+    daemons: RefCell<Vec<u32>>,
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        for pid in self.daemons.borrow().iter() {
+            // SAFETY: signals a daemon this test started; one already stopped ignores it.
+            unsafe { libc::kill(*pid as i32, libc::SIGKILL) };
+        }
+    }
+}
+
+impl World {
+    /// A run database and settings whose chat harness is the stand-in agent.
+    fn new() -> World {
+        World::running(json!(["python3", HARNESS]))
+    }
+
+    /// A run database and settings whose chat harness is the custom `command`.
+    fn running(command: Value) -> World {
+        let plugin = Plugin::new();
+        plugin.write_state(
+            "settings.json",
+            &json!({"chat_harness": "custom", "chat_harness_command": command}),
+        );
+        World {
+            plugin,
+            daemons: RefCell::default(),
+        }
+    }
+
+    fn daemon_log(&self) -> PathBuf {
+        self.plugin.folder.path().join("daemon.log")
+    }
+
+    /// Starts a daemon in Devin Desktop's environment, which the harness must not inherit.
+    fn daemon(&self) -> Child {
+        let log = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.daemon_log())
+            .unwrap();
+        let child = self
+            .plugin
+            .command(&["daemon"], &[("ACP_BACKEND", "windsurf")])
+            .stderr(log)
+            .spawn()
+            .unwrap();
+        self.daemons.borrow_mut().push(child.id());
+        child
+    }
+
+    fn new_chat(&self) -> String {
+        let created = self.plugin.run(&["chat-new"]).json();
+        assert_eq!(created["status"], "idle");
+        assert_eq!(created["harness"], "custom");
+        assert_eq!(created["items"], json!([]));
+        created["chat_id"].as_str().unwrap().to_string()
+    }
+
+    fn read(&self, id: &str) -> Value {
+        self.plugin.run(&["chat-read", "--item", id]).json()
+    }
+
+    fn send(&self, id: &str, text: &str) -> Value {
+        self.plugin.run(&["chat-send", "--item", id, text]).json()
+    }
+
+    /// The chat once its status is `status`.
+    fn wait_for(&self, id: &str, status: &str) -> Value {
+        self.wait_until(id, status, |chat| chat["status"] == status)
+    }
+
+    /// The chat once `ready` holds for it; `what` names that in a timeout.
+    fn wait_until(&self, id: &str, what: &str, ready: impl Fn(&Value) -> bool) -> Value {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let chat = self.read(id);
+            if ready(&chat) {
+                return chat;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for {what}: {chat}\ndaemon: {}",
+                std::fs::read_to_string(self.daemon_log()).unwrap_or_default()
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    fn approve(&self, id: &str, option: &str) -> Value {
+        self.plugin
+            .run(&[
+                "chat-approve",
+                "--item",
+                id,
+                "--request",
+                "101",
+                "--option",
+                option,
+            ])
+            .json()
+    }
+
+    /// The text of each prompt the stand-in agent got, the user's text only.
+    fn prompt_texts(&self, id: &str) -> Vec<String> {
+        self.events(id, "prompt")
+            .iter()
+            .map(|entry| {
+                let blocks = entry["prompt"].as_array().unwrap();
+                blocks.last().unwrap()["text"].as_str().unwrap().to_string()
+            })
+            .collect()
+    }
+
+    /// What the stand-in agent logged in the chat's folder.
+    fn harness_log(&self, id: &str) -> Vec<Value> {
+        let path = self
+            .plugin
+            .state()
+            .join("chats")
+            .join(id)
+            .join("harness.jsonl");
+        std::fs::read_to_string(path)
+            .unwrap_or_default()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    fn events(&self, id: &str, event: &str) -> Vec<Value> {
+        self.harness_log(id)
+            .into_iter()
+            .filter(|entry| entry["event"] == event)
+            .collect()
+    }
+}
+
+fn stop(mut child: Child) {
+    // SAFETY: signals the daemon this test started.
+    unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
+    let _ = child.wait();
+}
+
+/// Each item without its time.
+fn items(chat: &Value) -> Vec<Value> {
+    chat["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| {
+            let mut item = item.clone();
+            item.as_object_mut().unwrap().remove("at");
+            item
+        })
+        .collect()
+}
+
+fn options() -> Value {
+    json!([{"option_id": "allow", "name": "Allow once", "kind": "allow_once"},
+           {"option_id": "reject", "name": "Reject", "kind": "reject_once"}])
+}
+
+#[test]
+fn a_chat_streams_the_agents_reply_asks_permission_in_the_page_and_survives_a_restart() {
+    let world = World::new();
+    let daemon = world.daemon();
+    let id = world.new_chat();
+    let sent = world.send(&id, "Hello agent");
+    assert_eq!(
+        items(&sent)[0],
+        json!({"seq": 1, "kind": "user", "text": "Hello agent"})
+    );
+
+    let asked = world.wait_for(&id, "needs_you");
+    assert_eq!(
+        items(&asked),
+        [
+            json!({"seq": 1, "kind": "user", "text": "Hello agent"}),
+            json!({"seq": 2, "kind": "agent", "text": "Hello world."}),
+            json!({"seq": 3, "kind": "tool", "tool_call_id": "call-1", "title": "Read split.json",
+                   "tool_kind": "read", "status": "completed"}),
+            json!({"seq": 4, "kind": "permission", "request_id": "101", "title": "Run gh api",
+                   "options": options(), "status": "waiting"}),
+        ]
+    );
+    let wrong = world.plugin.run(&[
+        "chat-approve",
+        "--item",
+        &id,
+        "--request",
+        "101",
+        "--option",
+        "always",
+    ]);
+    assert_eq!(wrong.code, 1);
+    assert!(wrong.err.contains("has no option always"), "{}", wrong.err);
+
+    world
+        .plugin
+        .run(&[
+            "chat-approve",
+            "--item",
+            &id,
+            "--request",
+            "101",
+            "--option",
+            "allow",
+        ])
+        .json();
+    let done = world.wait_for(&id, "idle");
+    let done_items = items(&done);
+    assert_eq!(
+        done_items[3],
+        json!({"seq": 4, "kind": "permission", "request_id": "101", "title": "Run gh api",
+               "options": options(), "status": "answered", "answer": "allow"})
+    );
+    assert_eq!(
+        done_items[4],
+        json!({"seq": 5, "kind": "agent", "text": "Chose allow."})
+    );
+    assert_eq!(done_items.len(), 5);
+    assert_eq!(done["error"], Value::Null);
+
+    // The harness ran in the chat's folder with its ID, without Devin Desktop's variable.
+    let started = &world.events(&id, "started")[0];
+    assert_eq!(started["chat_id"], json!(id));
+    assert!(
+        started["cwd"]
+            .as_str()
+            .unwrap()
+            .ends_with(&format!("chats/{id}")),
+        "{started}"
+    );
+    assert_eq!(started["acp_backend"], Value::Null);
+    let new = &world.events(&id, "new")[0];
+    assert_eq!(new["params"]["mcpServers"], json!([]));
+    // The first prompt carries the skill before the user's text.
+    let prompts = world.events(&id, "prompt");
+    let blocks = prompts[0]["prompt"].as_array().unwrap();
+    assert_eq!(blocks.len(), 2);
+    assert!(
+        blocks[0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("# Hill-climb a skill with Golem")
+    );
+    assert_eq!(blocks[1], json!({"type": "text", "text": "Hello agent"}));
+    let answers = world.events(&id, "answer");
+    assert_eq!(answers[0]["id"], 100);
+    assert_eq!(answers[0]["error"]["code"], -32601);
+    assert_eq!(
+        answers[1]["result"],
+        json!({"outcome": {"outcome": "selected", "optionId": "allow"}})
+    );
+
+    // A cancel stops a turn the agent holds.
+    world.send(&id, "Take it slow");
+    world.wait_for(&id, "running");
+    world.plugin.run(&["chat-cancel", "--item", &id]).json();
+    let cancelled = world.wait_for(&id, "idle");
+    assert_eq!(cancelled["error"], Value::Null);
+    assert_eq!(world.events(&id, "cancel").len(), 1);
+    let prompts = world.events(&id, "prompt");
+    assert_eq!(
+        prompts[1]["prompt"],
+        json!([{"type": "text", "text": "Take it slow"}])
+    );
+    stop(daemon);
+
+    // A new daemon starts the harness again and loads the session; its replay isn't recorded.
+    let daemon = world.daemon();
+    world.send(&id, "Still there?");
+    world.wait_for(&id, "needs_you");
+    let loads = world.events(&id, "load");
+    assert_eq!(loads.len(), 1);
+    assert_eq!(loads[0]["params"]["sessionId"], "sess-1");
+    world
+        .plugin
+        .run(&[
+            "chat-approve",
+            "--item",
+            &id,
+            "--request",
+            "101",
+            "--option",
+            "reject",
+        ])
+        .json();
+    let after = world.wait_for(&id, "idle");
+    let texts: Vec<&Value> = after["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| &item["text"])
+        .collect();
+    assert!(
+        !texts.contains(&&json!("(an old reply, replayed)")),
+        "{after}"
+    );
+    assert_eq!(texts.last(), Some(&&json!("Chose reject.")));
+    let prompts = world.events(&id, "prompt");
+    assert_eq!(
+        prompts[2]["prompt"],
+        json!([{"type": "text", "text": "Still there?"}]),
+        "a loaded session gets no skill again"
+    );
+    assert_eq!(world.events(&id, "started").len(), 2);
+    stop(daemon);
+}
+
+#[test]
+fn a_cursor_like_agent_signs_in_when_asked_and_gets_its_question_and_plan_answered_in_the_page() {
+    let world = World::running(json!(["python3", HARNESS, "--cursor"]));
+    let daemon = world.daemon();
+    let id = world.new_chat();
+    world.send(&id, "Plan a hill climb");
+
+    // session/new asked for a login, so the host authenticated once and asked again.
+    let asked = world.wait_for(&id, "needs_you");
+    let auth = world.events(&id, "authenticate");
+    assert_eq!(auth.len(), 1);
+    assert_eq!(auth[0]["params"], json!({"methodId": "cursor_login"}));
+    assert_eq!(world.events(&id, "new").len(), 2);
+    // cursor/update_todos is ignored; the question is an item with its options.
+    assert_eq!(
+        items(&asked),
+        [
+            json!({"seq": 1, "kind": "user", "text": "Plan a hill climb"}),
+            json!({"seq": 2, "kind": "question", "request_id": "201", "title": "Which split?",
+                   "options": [{"option_id": "dev", "name": "Dev", "kind": ""},
+                               {"option_id": "test", "name": "Test", "kind": ""}],
+                   "status": "waiting"}),
+        ]
+    );
+    world
+        .plugin
+        .run(&[
+            "chat-approve",
+            "--item",
+            &id,
+            "--request",
+            "201",
+            "--option",
+            "dev",
+        ])
+        .json();
+
+    // The answer brings the plan, which the page approves.
+    let planned = world.wait_until(&id, "the plan", |chat| {
+        chat["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["kind"] == "plan" && item["status"] == "waiting")
+    });
+    assert_eq!(
+        items(&planned)[2],
+        json!({"seq": 3, "kind": "plan", "request_id": "202", "title": "Hill climb",
+               "text": "Two arms.\n\n1. Draft\n2. Judge",
+               "options": [{"option_id": "approve", "name": "Approve", "kind": "allow_once"},
+                           {"option_id": "reject", "name": "Reject", "kind": "reject_once"}],
+               "status": "waiting"})
+    );
+    world
+        .plugin
+        .run(&[
+            "chat-approve",
+            "--item",
+            &id,
+            "--request",
+            "202",
+            "--option",
+            "approve",
+        ])
+        .json();
+    let done = world.wait_for(&id, "idle");
+    assert_eq!(done["error"], Value::Null);
+    assert_eq!(
+        items(&done).last().unwrap(),
+        &json!({"seq": 4, "kind": "agent", "text": "Plan accepted."})
+    );
+    let answers = world.events(&id, "answer");
+    let result = |request: i64| {
+        answers
+            .iter()
+            .find(|answer| answer["id"] == request)
+            .map(|answer| answer["result"].clone())
+    };
+    assert_eq!(
+        result(201),
+        Some(json!({"outcome": {"outcome": "answered",
+                                "answers": [{"questionId": "q1", "selectedOptionIds": ["dev"]}]}}))
+    );
+    assert_eq!(
+        result(202),
+        Some(json!({"outcome": {"outcome": "accepted"}}))
+    );
+    stop(daemon);
+}
+
+#[test]
+fn a_message_the_daemon_hasnt_sent_can_be_cancelled_and_an_empty_one_is_refused() {
+    let world = World::new();
+    let id = world.new_chat();
+    let empty = world.plugin.run(&["chat-send", "--item", &id, "  "]);
+    assert_eq!(
+        (empty.code, empty.err.trim()),
+        (1, "The message is empty; nothing was sent.")
+    );
+    assert_eq!(
+        world.send(&id, "-v is a flag-looking message")["status"],
+        "waiting"
+    );
+    let cancelled = world.plugin.run(&["chat-cancel", "--item", &id]).json();
+    assert_eq!(cancelled["status"], "idle");
+    assert_eq!(
+        items(&cancelled)[1],
+        json!({"seq": 2, "kind": "error", "text": "Cancelled before the agent read this message."})
+    );
+    let missing = world.plugin.run(&["chat-read", "--item", "chat-none"]);
+    assert_eq!(
+        (missing.code, missing.err.trim()),
+        (1, "There is no chat chat-none.")
+    );
+    let listed = world.plugin.run(&["chats"]).json();
+    assert_eq!(listed["chats"][0]["title"], "-v is a flag-looking message");
+    assert_eq!(listed["chats"][0]["harness"], "custom");
+}
+
+/// Each queued item's text, front first.
+fn queued_texts(chat: &Value) -> Vec<&str> {
+    chat["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["kind"] == "queued")
+        .map(|item| item["text"].as_str().unwrap())
+        .collect()
+}
+
+/// The queue ID of the queued item with `text`.
+fn queue_id(chat: &Value, text: &str) -> String {
+    chat["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["kind"] == "queued" && item["text"] == text)
+        .and_then(|item| item["queue_id"].as_str())
+        .unwrap_or_else(|| panic!("no queued {text}: {chat}"))
+        .to_string()
+}
+
+#[test]
+fn a_message_sent_during_a_turn_is_queued_and_runs_after_the_turn_ends() {
+    let world = World::new();
+    let daemon = world.daemon();
+    let id = world.new_chat();
+    world.send(&id, "Hello agent");
+    world.wait_for(&id, "needs_you");
+    world.send(&id, "Second");
+    let queued = world.send(&id, "Third");
+    assert_eq!(
+        (&queued["status"], &queued["queue"]),
+        (&json!("needs_you"), &json!(2))
+    );
+    let second = queue_id(&queued, "Second");
+    let third = queue_id(&queued, "Third");
+    assert_ne!(second, third);
+    let shown = items(&queued);
+    assert_eq!(shown.len(), 6);
+    assert_eq!(
+        shown[4],
+        json!({"seq": 5, "kind": "queued", "status": "queued", "queue_id": &second,
+               "text": "Second"})
+    );
+    assert_eq!(shown[5]["seq"], 6);
+
+    // A queued message can be edited or removed.
+    world
+        .plugin
+        .run(&[
+            "chat-queue-edit",
+            "--item",
+            &id,
+            "--queue",
+            &third,
+            "Third, edited",
+        ])
+        .json();
+    let removed = world
+        .plugin
+        .run(&["chat-queue-remove", "--item", &id, "--queue", &second])
+        .json();
+    assert_eq!(removed["queue"], 1);
+    assert_eq!(queued_texts(&removed), ["Third, edited"]);
+
+    // The turn ends: the queued message becomes the next turn, which asks permission again.
+    world.approve(&id, "allow");
+    let next = world.wait_until(&id, "the queued turn", |chat| {
+        chat["queue"] == 0 && chat["status"] == "needs_you"
+    });
+    let next_items = items(&next);
+    assert_eq!(
+        next_items[4],
+        json!({"seq": 5, "kind": "agent", "text": "Chose allow."})
+    );
+    assert_eq!(
+        next_items[5],
+        json!({"seq": 6, "kind": "user", "text": "Third, edited"})
+    );
+    assert_eq!(world.prompt_texts(&id), ["Hello agent", "Third, edited"]);
+
+    // A message already sent or removed can't be edited or removed.
+    for late in [
+        world
+            .plugin
+            .run(&["chat-queue-edit", "--item", &id, "--queue", &third, "late"]),
+        world
+            .plugin
+            .run(&["chat-queue-remove", "--item", &id, "--queue", &second]),
+    ] {
+        assert_eq!(late.code, 1);
+        assert!(late.err.contains("it was sent or removed"), "{}", late.err);
+    }
+    world.approve(&id, "allow");
+    assert_eq!(world.wait_for(&id, "idle")["queue"], 0);
+    stop(daemon);
+}
+
+#[test]
+fn a_steer_cancels_the_running_turn_and_runs_the_steered_message_next() {
+    let world = World::new();
+    let daemon = world.daemon();
+    let id = world.new_chat();
+    world.send(&id, "Take it slow");
+    world.wait_for(&id, "running");
+    world.send(&id, "First in line");
+    let queued = world.send(&id, "Steer me");
+    let steer = queue_id(&queued, "Steer me");
+    let steered = world
+        .plugin
+        .run(&["chat-steer", "--item", &id, "--queue", &steer])
+        .json();
+    assert_eq!(steered["status"], "cancelling");
+    assert_eq!(queued_texts(&steered), ["Steer me", "First in line"]);
+
+    // The daemon cancels the held turn, then sends the steered message, which asks permission.
+    let next = world.wait_for(&id, "needs_you");
+    assert_eq!(world.events(&id, "cancel").len(), 1);
+    assert_eq!(world.prompt_texts(&id), ["Take it slow", "Steer me"]);
+    assert_eq!(next["error"], Value::Null);
+    assert_eq!(queued_texts(&next), ["First in line"]);
+    assert_eq!(
+        items(&next)[1],
+        json!({"seq": 2, "kind": "user", "text": "Steer me"})
+    );
+
+    // Steering new text while the agent asks permission answers the request cancelled.
+    let now = world
+        .plugin
+        .run(&["chat-steer", "--item", &id, "Now this"])
+        .json();
+    assert_eq!(now["status"], "cancelling");
+    assert_eq!(queued_texts(&now), ["Now this", "First in line"]);
+    let after = world.wait_for(&id, "needs_you");
+    assert_eq!(
+        world.prompt_texts(&id),
+        ["Take it slow", "Steer me", "Now this"]
+    );
+    let permissions: Vec<&Value> = after["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["kind"] == "permission")
+        .map(|item| &item["status"])
+        .collect();
+    assert_eq!(permissions, [&json!("cancelled"), &json!("waiting")]);
+    assert!(
+        world
+            .events(&id, "answer")
+            .iter()
+            .any(|answer| answer["id"] == 101
+                && answer["result"] == json!({"outcome": {"outcome": "cancelled"}})),
+        "{:?}",
+        world.events(&id, "answer")
+    );
+
+    // That turn ends: the message left in the queue runs.
+    world.approve(&id, "allow");
+    world.wait_until(&id, "the last queued turn", |chat| {
+        chat["queue"] == 0 && chat["status"] == "needs_you"
+    });
+    assert_eq!(
+        world.prompt_texts(&id).last().map(String::as_str),
+        Some("First in line")
+    );
+    world.approve(&id, "reject");
+    world.wait_for(&id, "idle");
+    stop(daemon);
+}
+
+#[test]
+fn a_steer_to_an_idle_chat_sends_at_once_and_a_waiting_chat_queues_another_message() {
+    let world = World::new();
+    let id = world.new_chat();
+    let steered = world
+        .plugin
+        .run(&["chat-steer", "--item", &id, "Right away"])
+        .json();
+    assert_eq!(
+        (&steered["status"], &steered["queue"]),
+        (&json!("waiting"), &json!(0))
+    );
+    assert_eq!(
+        items(&steered),
+        [json!({"seq": 1, "kind": "user", "text": "Right away"})]
+    );
+    let queued = world
+        .plugin
+        .run(&["chat-send", "--item", &id, "Another"])
+        .json();
+    assert_eq!(queued["queue"], 1);
+    let neither = world.plugin.run(&["chat-steer", "--item", &id]);
+    assert_ne!(neither.code, 0);
+}
+
+#[test]
+fn an_experiment_created_from_a_chat_links_to_it() {
+    let world = World::new();
+    let id = world.new_chat();
+    let created = world
+        .plugin
+        .run_with(
+            &["experiment-new", "--question", "q"],
+            &[("GOLEM_CHAT_ID", id.as_str())],
+        )
+        .json();
+    let other = world
+        .plugin
+        .run_with(&["experiment-new"], &[("GOLEM_CHAT_ID", "chat-none")])
+        .json();
+    assert_eq!(
+        world.read(&id)["experiments"],
+        json!([created["experiment_id"]])
+    );
+    assert_ne!(other["experiment_id"], created["experiment_id"]);
+}
+
+#[test]
+fn a_chat_keeps_the_harness_it_was_created_with() {
+    let world = World::new();
+    let custom = world.new_chat();
+    let saved = world
+        .plugin
+        .run(&["save-settings", r#"{"chat_harness": "claude"}"#])
+        .json();
+    assert_eq!(saved["chat_harness"], "claude");
+    let claude = world.plugin.run(&["chat-new"]).json();
+    assert_eq!(claude["harness"], "claude");
+    assert_eq!(world.read(&custom)["harness"], "custom");
+}
+
+#[test]
+fn stop_holds_the_queue_until_resume() {
+    let world = World::new();
+    let daemon = world.daemon();
+    let id = world.new_chat();
+    world.send(&id, "Take it slow");
+    world.wait_for(&id, "running");
+    world.send(&id, "Later");
+    world.plugin.run(&["chat-cancel", "--item", &id]);
+    let stopped = world.wait_for(&id, "idle");
+    assert_eq!(
+        (&stopped["queue"], &stopped["queue_held"]),
+        (&json!(1), &json!(true))
+    );
+    let resumed = world
+        .plugin
+        .run(&["chat-queue-resume", "--item", &id])
+        .json();
+    assert_eq!(
+        (&resumed["queue"], &resumed["queue_held"]),
+        (&json!(0), &json!(false))
+    );
+    assert_eq!(resumed["status"], "waiting");
+    stop(daemon);
+}
+
+#[test]
+fn stop_while_the_agent_asks_permission_declines_the_request_and_ends_the_turn() {
+    let world = World::new();
+    let daemon = world.daemon();
+    let id = world.new_chat();
+    world.send(&id, "Check the dates");
+    world.wait_for(&id, "needs_you");
+    let stopping = world.plugin.run(&["chat-cancel", "--item", &id]).json();
+    assert_eq!(stopping["status"], "cancelling");
+    let stopped = world.wait_for(&id, "idle");
+    let permissions: Vec<Value> = items(&stopped)
+        .into_iter()
+        .filter(|item| item["kind"] == "permission")
+        .map(|item| item["status"].clone())
+        .collect();
+    assert_eq!(permissions, [json!("cancelled")]);
+    assert!(
+        world
+            .events(&id, "answer")
+            .iter()
+            .any(|answer| answer["id"] == 101
+                && answer["result"] == json!({"outcome": {"outcome": "cancelled"}})),
+        "{:?}",
+        world.events(&id, "answer")
+    );
+    stop(daemon);
+}

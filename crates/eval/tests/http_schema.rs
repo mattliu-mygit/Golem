@@ -6,8 +6,8 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 
-use monopole_eval::judges::http::HttpJudge;
-use monopole_eval::judges::inference::{JsonSchemaSpec, Message};
+use golem_eval::judges::http::HttpJudge;
+use golem_eval::judges::inference::{JsonSchemaSpec, Message};
 use serde_json::{Value, json};
 
 /// A provider stand-in that records each request body and answers one completion.
@@ -62,8 +62,8 @@ fn strict_schema_requests_omit_unique_items() {
     let base = stub(seen.clone());
     // SAFETY: this test binary's only test sets these before any client reads them.
     unsafe {
-        std::env::set_var("MONOPOLE_TEST_INFERENCE_BASE", format!("{base}/wandb/v1"));
-        std::env::set_var("MONOPOLE_TEST_OPENAI_BASE", format!("{base}/openai/v1"));
+        std::env::set_var("GOLEM_TEST_INFERENCE_BASE", format!("{base}/wandb/v1"));
+        std::env::set_var("GOLEM_TEST_OPENAI_BASE", format!("{base}/openai/v1"));
         std::env::set_var("WANDB_API_KEY", "wandb-key");
         std::env::set_var("OPENAI_API_KEY", "openai-key");
     }

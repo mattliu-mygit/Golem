@@ -9,7 +9,7 @@ const fireEvent = {
   input: (element: Element, value: string) => (dom.input(element, { target: { value } }), flush()),
 };
 
-const ASKED = "Run bin/monopole experiment-start --item exp-0000run1";
+const ASKED = "Run bin/golem experiment-start --item exp-0000run1";
 
 const head = (group: HTMLElement) => group.querySelector<HTMLButtonElement>(".m-hc-group-head")!;
 
@@ -55,7 +55,7 @@ describe("a chat", () => {
     expect(within(log).getByRole("article", { name: "Assistant message" })).toHaveTextContent("I found 2,410 past situations where you replied");
 
     const [made, read] = within(log).getAllByRole("list", { name: "Devin step" });
-    expect(within(made).getByText("bin/monopole experiment-new")).toBeInTheDocument();
+    expect(within(made).getByText("bin/golem experiment-new")).toBeInTheDocument();
     expect(within(made).getByText("Done")).toBeInTheDocument();
     expect(within(read).getByText("Read ~/notes/voice-corpus/answers")).toBeInTheDocument();
     expect(within(read).getByText("Failed")).toBeInTheDocument();

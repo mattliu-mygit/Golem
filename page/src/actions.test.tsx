@@ -260,7 +260,7 @@ describe("provider sign-in", () => {
 
     fireEvent.input(field, "sk-good");
     fireEvent.click(await enabled(() => screen.getByRole("button", { name: "Check and save" })));
-    expect(await screen.findByText("Saved in Monopole's state folder.")).toBeInTheDocument();
+    expect(await screen.findByText("Saved in Golem's state folder.")).toBeInTheDocument();
     // Only stage-key, which exits at once, gets the key; set-key, which checks it, doesn't.
     expect(host.calls().slice(-2)).toEqual([
       ["stage-key", "--item", "openai", "--key", "sk-good"],

@@ -1,7 +1,7 @@
 [package]
-name = "monopole-ces"
+name = "golem-ces"
 version = "0.2.0"
-description = "Monopole's CES client: Python-identical canonical JSON, content-keyed creates, retries."
+description = "Golem's CES client: Python-identical canonical JSON, content-keyed creates, retries."
 edition.workspace = true
 license.workspace = true
 publish.workspace = true

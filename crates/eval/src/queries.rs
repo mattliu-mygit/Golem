@@ -1,17 +1,17 @@
 //! Score stats by config version that CES computes with EvaluationQueries (`ces_queries.py`):
 //! a turn query grouped by config, a session query grouped by config and depth, day queries for
-//! trends, and the insights' Trajectory queries. While CES lacks a spread aggregation, each
-//! continuous Scorer gets a value-histogram query for an exact stddev. A query's create key holds
+//! trends, and the insights' Trajectory queries. When a query refuses the spread aggregation,
+//! each continuous Scorer gets a value-histogram query for an exact stddev. A query's create key holds
 //! its Evaluation and a digest of its body, so reruns replay to the same query.
 
 use std::collections::HashMap;
 
-use monopole_ces::catalog::{
+use golem_ces::catalog::{
     Catalog, DETAILS_SUFFIX, Kind, ScorerRef, is_panel, rubric_of, select_scorers,
 };
-use monopole_ces::client::CesError;
-use monopole_ces::keys::query_key;
-use monopole_ces::reads::{Reads, in_slots};
+use golem_ces::client::CesError;
+use golem_ces::keys::query_key;
+use golem_ces::reads::{Reads, in_slots};
 use serde_json::{Value, json};
 
 use crate::stats::{Stat, conservative_stat, histogram_stat, pool_stats};
@@ -92,7 +92,7 @@ pub struct Group {
     pub stats: Stats,
 }
 
-/// What one process learns: query IDs by create key, and whether CES has the spread
+/// What one process learns: query IDs by create key, and whether queries accept the spread
 /// aggregation (None until a create naming it answers).
 #[derive(Default)]
 pub struct QueryState {
@@ -473,7 +473,7 @@ impl Queries<'_> {
         let found = in_slots(&wanted, |scorer| {
             self.value_stats(
                 evaluation_id,
-                &format!("monopole {} values by {label}", scorer.name),
+                &format!("golem {} values by {label}", scorer.name),
                 target_kind,
                 group_by,
                 scorer,
@@ -499,14 +499,14 @@ impl Queries<'_> {
         let turn_scorers = self.turn_scorers();
         let turns = self.run_query(
             &catalog.turns_evaluation_id,
-            "monopole turns by config",
+            "golem turns by config",
             "case",
             &[config_column()],
             &turn_scorers,
             None,
         )?;
         let sessions = self.trajectory_groups(
-            "monopole sessions by config",
+            "golem sessions by config",
             &[config_column(), depth_column()],
             session_scorers,
         )?;
@@ -640,7 +640,7 @@ impl Queries<'_> {
         let evaluation = self.catalog().sessions_evaluation_id.clone();
         self.day_stats(
             &evaluation,
-            "monopole sessions by config and day",
+            "golem sessions by config and day",
             "trajectory",
             &[config_column(), depth_column(), score_column("dim.day")],
             scorers,
@@ -654,7 +654,7 @@ impl Queries<'_> {
         let scorers = self.turn_scorers();
         match self.day_stats(
             &evaluation,
-            "monopole turns by config and day",
+            "golem turns by config and day",
             "case",
             &[
                 config_column(),
@@ -675,7 +675,7 @@ impl Queries<'_> {
             .filter_map(|name| self.catalog().get(name).map(query_scorer))
             .collect();
         let groups = self.trajectory_groups(
-            "monopole trajectory outcomes by config and depth",
+            "golem trajectory outcomes by config and depth",
             &[config_column(), depth_column()],
             &scorers,
         )?;
@@ -719,7 +719,7 @@ impl Queries<'_> {
         let mut tables = Vec::new();
         for (judge, reference) in pairs {
             let groups = self.trajectory_groups(
-                &format!("monopole {} by {reference}", judge.name),
+                &format!("golem {} by {reference}", judge.name),
                 &[score_column(&reference), score_column(&judge.name)],
                 std::slice::from_ref(judge),
             )?;
@@ -750,7 +750,7 @@ impl Queries<'_> {
             .filter_map(|name| self.catalog().get(name).map(query_scorer))
             .collect();
         let groups = self.trajectory_groups(
-            "monopole session success and spend by config",
+            "golem session success and spend by config",
             &[config_column(), depth_column(), score_column(SESSION_TESTS)],
             &scorers,
         )?;
@@ -790,7 +790,7 @@ impl Queries<'_> {
     ) -> Result<Segments, CesError> {
         let dimension = format!("dim.{field}");
         let groups = self.trajectory_groups(
-            &format!("monopole sessions by config and {dimension}"),
+            &format!("golem sessions by config and {dimension}"),
             &[config_column(), depth_column(), score_column(&dimension)],
             scorers,
         )?;

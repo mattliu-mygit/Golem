@@ -1,5 +1,5 @@
 import { Show } from "solid-js";
-import { Button } from "@prompting-time/ui";
+import { Button } from "solid-ditto";
 import { createFeedback, FeedbackLine } from "../feedback";
 import { shortTime } from "../format";
 import { PageHeader } from "../PageHeader";

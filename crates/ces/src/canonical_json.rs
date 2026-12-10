@@ -1,5 +1,5 @@
 //! JSON text byte-identical to Python's `json.dumps(value, sort_keys=True, separators=(",", ":"))`,
-//! which Monopole hashes into idempotency keys, plan and bundle revisions, and artifact
+//! which Golem hashes into idempotency keys, plan and bundle revisions, and artifact
 //! authentication. Any byte that differs changes a key: CES then gets a duplicate write and saved
 //! artifacts stop matching, so this follows CPython exactly:
 //!
@@ -10,7 +10,7 @@
 //! - floats as Python's `repr`: the shortest digits that round-trip, in fixed notation for
 //!   exponents -4 through 15 (with `.0` on a whole number), else `1e-05` / `1.5e+16`.
 //!
-//! `dumps` prints the other ways Monopole calls `json.dumps` (`ensure_ascii=False`, `indent=2`).
+//! `dumps` prints the other ways Golem calls `json.dumps` (`ensure_ascii=False`, `indent=2`).
 //!
 //! Python's `default=str` turns a datetime into text such as `2026-11-28 12:00:00+00:00`;
 //! callers pass that text already, since JSON values hold no datetimes. NaN and infinities can't

@@ -320,7 +320,7 @@ impl HttpJudge {
         let (backend, base, headers): (&'static str, String, Vec<(&'static str, String)>) =
             match backend {
                 "wandb" => {
-                    let key = monopole_ces::client::api_key().ok_or(
+                    let key = golem_ces::client::api_key().ok_or(
                         "No W&B API key found. Set WANDB_API_KEY or add api.wandb.ai to ~/.netrc",
                     )?;
                     (

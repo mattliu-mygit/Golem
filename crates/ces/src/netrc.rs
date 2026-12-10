@@ -1,5 +1,5 @@
 //! `~/.netrc` read exactly as Python's `netrc` module reads it (CPython 3.13 `netrc.py`), which
-//! Monopole, wandb, and `set-key`'s safety check use: quoted and backslash-escaped tokens, `#`
+//! Golem, wandb, and `set-key`'s safety check use: quoted and backslash-escaped tokens, `#`
 //! comments, `macdef` bodies ending at a blank line, the last entry for a host winning, and the
 //! same parse errors and line numbers (including the module's quirk that a skipped comment or
 //! macro line doesn't advance its line count).

@@ -1,6 +1,6 @@
-// The messages between Monopole's page and Prompting Time, page protocol 2, which
+// The messages between Golem's page and Prompting Time, page protocol 2, which
 // prompting-time-plugin.json names as page.protocol. Prompting Time hosts the page in an iframe
-// sandboxed to scripts only, so the page reaches nothing else: no network, no Monopole server. Every
+// sandboxed to scripts only, so the page reaches nothing else: no network, no Golem server. Every
 // message is a JSON object with `version` 2, `type`, and only the fields its type lists; Prompting
 // Time drops a message that does not fit, and so does the page.
 //
@@ -16,21 +16,21 @@
 //                              The action failed or was refused, or the user cancelled the confirmation.
 //                              stage says how far the call got: cancelled, preview (the --print of a
 //                              confirm action refused), or run; absent when Prompting Time refused the
-//                              call itself. When Monopole's command refused, exit_code (null on a
+//                              call itself. When Golem's command refused, exit_code (null on a
 //                              signal) and stderr, where it wrote its reason, say how.
 //   open {route}               The user opened an item or blocker of `status`: /runs/<run id> or /providers.
-//   changed {files}            Files changed in Monopole's state folder, such as runs-changed, or null.
+//   changed {files}            Files changed in Golem's state folder, such as runs-changed, or null.
 //   theme {mode}               Whether Prompting Time shows light or dark ("light" or "dark"), once the
 //                              page is ready and whenever it switches. The page shows the same with
-//                              @prompting-time/ui's applyTheme; before the first one, it follows the
+//                              Ditto's applyTheme; before the first one, it follows the
 //                              system's setting.
 //
-// The actions the page calls (bin/monopole <action>); those marked * confirm first:
+// The actions the page calls (bin/golem <action>); those marked * confirm first:
 //   runs [--since <time>]      every run since then, all without it, and each older run that
 //                              isn't done, as cards
 //   run --item <run id>        one run's detail: the card, and the run with each stage's
 //                              evidence and the settings Edit and rerun fills in
-//   trends                     Monopole's analysis: score summaries, trends, A/B leaderboard, coaching
+//   trends                     Golem's analysis: score summaries, trends, A/B leaderboard, coaching
 //   delete* --item <run id>    deletes a run
 //   rerun* --item <run id>     starts a new run with that run's sessions and settings
 //   continue* --item <run id>  starts the stage a waiting run waits for (Card.next_stage)
@@ -71,7 +71,7 @@ import type { AnalysisResponse, ModelCatalog, ModelDescriptor, RubricCatalog, Ru
 
 export type { ModelDescriptor, SessionEstimates };
 
-/** `trends`: Monopole's analysis, from the server's GET /api/analyze. */
+/** `trends`: Golem's analysis, from the server's GET /api/analyze. */
 export type Analysis = AnalysisResponse;
 
 export const PROTOCOL_VERSION = 2;
@@ -96,7 +96,7 @@ export interface Proposal {
   note: string | null;
 }
 
-/** One run in `runs`; crates/monopole/src/cards.rs writes it. */
+/** One run in `runs`; crates/golem/src/cards.rs writes it. */
 export interface Card {
   run_id: string;
   status: "created" | "scoring" | "judging" | "reflecting" | "complete" | "failed" | "cancelled";
@@ -121,14 +121,14 @@ export interface Card {
 }
 
 /** What rerun, continue, and cancel print given several --item: each run's result, or why
- * Monopole refused it. A request whose every run was refused fails instead. */
+ * Golem refused it. A request whose every run was refused fails instead. */
 export interface Batch {
   format: 1;
   results: ({ item: string; result: unknown } | { item: string; error: string })[];
 }
 
 /** `runs`: every run created at or after `since`, every run when it is null, and each older run
- * that isn't done, newest first; crates/monopole/src/cards.rs `listing` writes it. `last_run_at`
+ * that isn't done, newest first; crates/golem/src/cards.rs `listing` writes it. `last_run_at`
  * dates the newest run that isn't a draft, listed or not. */
 export interface RunList {
   format: 1;
@@ -145,7 +145,7 @@ export interface Selection {
   timezone: string | null;
 }
 
-/** What a run asked for: the RunConfig crates/monopole/src/runs/config.rs validates. */
+/** What a run asked for: the RunConfig crates/golem/src/runs/config.rs validates. */
 export interface RunConfig {
   model_catalog_version: string;
   rubric_catalog_version: string;
@@ -159,7 +159,7 @@ export interface RunConfig {
 }
 
 /** `run --item <id>`: the card, a summary of its stages, rubric ratings, and models
- * (crates/monopole/src/run_view.rs), and the run's fields, from the
+ * (crates/golem/src/run_view.rs), and the run's fields, from the
  * serializer GET /api/runs/{id} uses (run_page), fitted into about 1 MB, well under the 8 MiB of output
  * Prompting Time passes a page, so the page parses it quickly (fit_run_view): a finished stage's progress is null, the cohort has only its counts, and
  * `shortened` says long texts and lists were cut. */
@@ -248,12 +248,12 @@ export type PageMessage =
   | { version: typeof PROTOCOL_VERSION; type: "ready" }
   | { version: typeof PROTOCOL_VERSION; type: "call"; id: number; action: string; args: string[] };
 
-/** How far a failed call got, and when Monopole's command refused, its exit code and stderr. */
+/** How far a failed call got, and when Golem's command refused, its exit code and stderr. */
 /** `truncated` is true when the action succeeded but printed more than the 8 MiB Prompting Time
  * passes to a page, so the page got none of it. */
 export type ActionFailure = { stage?: "cancelled" | "preview" | "run"; exit_code?: number | null; stderr?: string; truncated?: true };
 
-/** A failed call as the page's promises reject with it: Monopole's reason from its stderr when it
+/** A failed call as the page's promises reject with it: Golem's reason from its stderr when it
  * refused, else the host's message, and what else the host said. */
 export class CallError extends Error {
   constructor(

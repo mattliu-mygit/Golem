@@ -2,12 +2,12 @@
 //! on shared commands and outputs, each command's classification, the Scores `score` and
 //! `backfill` compute for synthetic sessions, and remote URL paths must match Python exactly.
 
-use monopole_ces::canonical_json::{CANONICAL, dumps};
-use monopole_ces::score::{Score, ScoreValue};
-use monopole_ces::sessions::session_tree;
-use monopole_eval::scorers::outcome::{all_patterns, classify_command};
-use monopole_eval::scorers::session::{remote_path, scored_turns, session_dimensions};
-use monopole_eval::scorers::{score_session, score_trajectory, score_turn};
+use golem_ces::canonical_json::{CANONICAL, dumps};
+use golem_ces::score::{Score, ScoreValue};
+use golem_ces::sessions::session_tree;
+use golem_eval::scorers::outcome::{all_patterns, classify_command};
+use golem_eval::scorers::session::{remote_path, scored_turns, session_dimensions};
+use golem_eval::scorers::{score_session, score_trajectory, score_turn};
 use serde_json::{Value, json};
 
 fn golden() -> Value {
