@@ -551,7 +551,9 @@ stop runs. Each tab's header carries its actions as buttons and one ⋯ menu.
   rung, how often each pair of steps agree, and quality against cost or time
   per item, and the agent may attach more (`experiment-view-add`), which Golem checks for a
   known kind, known fields, `metrics` only on kinds Ditto lets pick a metric, and size and keeps in the experiment's folder, so
-  the page labels them as the agent's. The page draws Golem's views first, as
+  the page labels them as the agent's. A view saved before that check keeps
+  its file; the page gets it without the `metrics` its kind can't use, unless
+  its data names them. The page draws Golem's views first, as
   the answer: for ranked steps they replace the arms' difference from the base,
   and Install is hidden. A draft's plan
   can be edited there, naming the plan revision the page read, and exits 10
