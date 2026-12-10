@@ -20,7 +20,7 @@ function doing(detail: Experiment, progress: ExperimentProgress): string {
   }
 }
 
-/** The event log, newest last, in a fold that says how many messages Monopole keeps. */
+/** The event log, newest last, in a fold that says how many messages Golem keeps. */
 function Log(props: { detail: Experiment }) {
   return (
     <Fold label={`Log · ${plural(props.detail.event_count, "message")}`}>
@@ -78,7 +78,7 @@ export function ProgressSection(props: { detail: Experiment }) {
         )}
       </Show>
       <Show when={active()}>
-        <p class="m-quiet">You can close this; Monopole's daemon keeps running it.</p>
+        <p class="m-quiet">You can close this; Golem's daemon keeps running it.</p>
       </Show>
       <Log detail={props.detail} />
     </>

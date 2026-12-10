@@ -1,6 +1,6 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { Button } from "@prompting-time/ui";
+import { Button } from "solid-ditto";
 import { createFeedback, FeedbackLine } from "../feedback";
 import { shortTime } from "../format";
 import { PageHeader } from "../PageHeader";

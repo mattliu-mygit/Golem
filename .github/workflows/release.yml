@@ -1,4 +1,4 @@
-# When a version tag such as v0.1.0 is pushed, runs every gate in lint.yml, builds Monopole's release
+# When a version tag such as v0.1.0 is pushed, runs every gate in lint.yml, builds Golem's release
 # archive, the plugin's files plus the built page and the universal macOS Rust binary, with scripts/build-release, and
 # attaches it and its SHA-256 to the tag's GitHub release, which Prompting Time installs from. The
 # repo tracks no build output. Only the publish job, which runs no npm install scripts, can write.
@@ -17,7 +17,7 @@ jobs:
 
   build:
     needs: gates
-    # lipo joins the Apple silicon and Intel builds of libexec/monopole.
+    # lipo joins the Apple silicon and Intel builds of libexec/golem.
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -68,5 +68,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="${GITHUB_REF_NAME#v}"
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Monopole $version" --generate-notes \
-            "release/monopole-$version.tar.gz" "release/monopole-$version.tar.gz.sha256"
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Golem $version" --generate-notes \
+            "release/golem-$version.tar.gz" "release/golem-$version.tar.gz.sha256"

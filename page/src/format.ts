@@ -57,7 +57,7 @@ export const PROVIDER_WORDS: Record<ProviderState, string> = {
   unknown: "Couldn't tell",
 };
 
-/** Monopole's status line, as Prompting Time's status shows it: how many runs are running, which
+/** Golem's status line, as Prompting Time's status shows it: how many runs are running, which
  * `runs` lists whatever the span, else when the newest run that isn't a draft started. */
 export function statusLine(list: RunList | null): string {
   if (!list) return "Reading runs…";

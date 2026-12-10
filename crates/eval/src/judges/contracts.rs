@@ -7,7 +7,7 @@
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
-use monopole_ces::canonical_json::{Style, dumps};
+use golem_ces::canonical_json::{Style, dumps};
 use serde_json::{Map, Number, Value, json};
 
 use super::inference::JsonSchemaSpec;

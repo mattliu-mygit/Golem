@@ -1,8 +1,8 @@
 //! The Python-generated corpus (scripts/golden_windows.py): sliding judging's raw-window plans,
 //! each planned window's rendering, and tampered windows' errors must match Python exactly.
 
-use monopole_ces::sessions::session_tree;
-use monopole_eval::judges::windowing::{PlanError, Policy, build_window_plan, render_raw_window};
+use golem_ces::sessions::session_tree;
+use golem_eval::judges::windowing::{PlanError, Policy, build_window_plan, render_raw_window};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 

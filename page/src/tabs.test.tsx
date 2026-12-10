@@ -22,11 +22,11 @@ const tab = (name: RegExp) => screen.getByRole("button", { name });
 const titles = () => [...document.querySelectorAll(".m-sections .m-title")].map((b) => b.textContent);
 const heads = () => [...document.querySelectorAll(".m-section-toggle")].map((b) => b.textContent);
 
-describe("Monopole's tab sidebar", () => {
-  it("names Monopole with its status, counts the runs waiting on you and signed-out providers, and opens each tab's route", async () => {
+describe("Golem's tab sidebar", () => {
+  it("names Golem with its status, counts the runs waiting on you and signed-out providers, and opens each tab's route", async () => {
     const host = renderWithFakeHost();
     await screen.findByText("Lets pause after scoring editing the skill copies");
-    const sidebar = screen.getByRole("navigation", { name: "Monopole" });
+    const sidebar = screen.getByRole("navigation", { name: "Golem" });
     expect(screen.getByText("Running 1 run")).toBeInTheDocument();
     // A failed run, a proposal waiting for review, and a run waiting for Continue.
     expect(within(sidebar).getByRole("button", { name: /^Runs\s*3 need you$/ })).toHaveAttribute("aria-current", "page");
@@ -214,7 +214,7 @@ describe("the Settings tab", () => {
 
     fireEvent.input(screen.getByRole("textbox", { name: "Dataset ID" }), "dataset-2");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(await screen.findByText(/restart Monopole in Prompting Time/)).toBeInTheDocument();
+    expect(await screen.findByText(/restart Golem in Prompting Time/)).toBeInTheDocument();
     expect(host.calls()).toContainEqual(["save-settings", '{"ces":{"dataset_id":"dataset-2"}}']);
     expect(screen.getByRole("textbox", { name: "Dataset ID" })).toHaveValue("dataset-2");
   });
@@ -227,7 +227,7 @@ describe("the Settings tab", () => {
     agent.dispatchEvent(new Event("change", { bubbles: true }));
     fireEvent.input(screen.getByRole("textbox", { name: "Chat agent command" }), "my-agent\n--acp\n");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(await screen.findByText(/Saved|restart Monopole/)).toBeInTheDocument();
+    expect(await screen.findByText(/Saved|restart Golem/)).toBeInTheDocument();
     expect(host.calls()).toContainEqual(["save-settings", '{"chat_harness":"custom","chat_harness_command":["my-agent","--acp"]}']);
   });
 
@@ -246,7 +246,7 @@ describe("the Settings tab", () => {
     expect(screen.getByRole("textbox", { name: "Judges" })).toHaveValue("devin:claude-sonnet-5-medium\ncodex:gpt-5.6-sol");
   });
 
-  it("shows Monopole's refusal under the field it names", async () => {
+  it("shows Golem's refusal under the field it names", async () => {
     renderWithFakeHost({ openOnReady: "/settings" });
     const port = await screen.findByRole("spinbutton", { name: "Server port" });
     fireEvent.input(port, "0");

@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Prompting Time's start command for Golem: runs Golem's daemon (`libexec/golem daemon`),
+# which executes run stages and recovers interrupted runs when it starts, until stopped. Plugin
+# actions start, continue, and cancel runs by writing the run database; the daemon picks them up.
+#
+# The daemon runs in this process (exec) under this script's name, so `ps` shows
+# `<path>/golem-run daemon` and the lock check below, Prompting Time's, and set-key's still
+# find it. It holds the lock <state>/run.lock, with its process ID in run.lock/pid, where <state>
+# is $XDG_STATE_HOME/golem (default ~/.local/state/golem); a lock whose process is gone, or
+# is now another program, is stale and is taken over. SIGUSR1 restarts it once no stage runs;
+# SIGTERM stops it.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+native="$root/libexec/golem"
+if [[ ! -x "$native" ]]; then
+  echo "golem-run: $native is missing; build it with \`cargo build --release && install -m 755 target/release/golem libexec/golem\`" >&2
+  exit 1
+fi
+exec -a "$root/bin/golem-run" "$native" daemon

@@ -1,18 +1,18 @@
-# Monopole
+# Golem
 
-Monopole evaluates Claude Code and Codex sessions recorded by
+Golem evaluates Claude Code and Codex sessions recorded by
 [`weave-agent-adapter`](https://github.com/wandb/weave-agent-adapter). It reads
 those sessions from the CoreWeave Evaluations service (CES), writes CES Scores on
 the same turns and sessions, detects regressions, and prepares instruction
 improvements for human review.
 
-The repository is named `weave-agent-signals`. Monopole is one Rust binary,
-`libexec/monopole`, which `bin/monopole` runs: Prompting Time's plugin actions,
+The repository is named `weave-agent-signals`. Golem is one Rust binary,
+`libexec/golem`, which `bin/golem` runs: Prompting Time's plugin actions,
 the run daemon, and the terminal commands.
 
 ## Quick start
 
-This path installs the contributor toolchain and runs Monopole as a
+This path installs the contributor toolchain and runs Golem as a
 [Prompting Time](https://github.com/mattliu-mygit/prompting-time) plugin from
 this folder.
 
@@ -28,8 +28,8 @@ this folder.
 Clone the repository if you have not already:
 
 ```bash
-git clone https://github.com/mattliu-mygit/Monopole.git
-cd Monopole
+git clone https://github.com/mattliu-mygit/Golem.git
+cd Golem
 ```
 
 ### 2. Install dependencies
@@ -37,7 +37,7 @@ cd Monopole
 From the repository root:
 
 ```bash
-cargo build --release --locked && install -m 755 target/release/monopole libexec/monopole
+cargo build --release --locked && install -m 755 target/release/golem libexec/golem
 npm --prefix page ci
 ```
 
@@ -60,11 +60,11 @@ from the plugin page's provider settings (`set-key`):
 WANDB_API_KEY=your-key
 ```
 
-Monopole reads the nearest `.env` at or above the folder holding its binary
+Golem reads the nearest `.env` at or above the folder holding its binary
 (`libexec/`) and sets only the variables your environment doesn't already have.
 
 If you already use the W&B CLI, its `api.wandb.ai` entry in `~/.netrc` also
-works. Monopole finds the CES scope and Dataset in the adapter's
+works. Golem finds the CES scope and Dataset in the adapter's
 `~/.weave-agent-adapter/evaluations.json`; override them with `--ces-scope-ref`,
 `--ces-dataset-id`, and `--ces-url`, or the matching `WEAVE_AGENT_SIGNALS_CES_*`
 env vars. The `--entity` and `--project` arguments of `judge` and `reflect` only
@@ -73,7 +73,7 @@ adapter's `project` from the same file.
 
 ### 4. Create your local instruction-target registry
 
-The target registry defines the Markdown files Monopole may read and update
+The target registry defines the Markdown files Golem may read and update
 during reflection and promotion. Start with the safe, repo-relative example:
 
 ```bash
@@ -109,7 +109,7 @@ files may be copied through `runtime_files`. Those files are written only
 inside each disposable VM; persisted evidence contains their hashes, not their
 contents. Keep the runtime file local and never commit credentials.
 
-Monopole drives the Smol CLI rather than its SDK, moves files through bounded,
+Golem drives the Smol CLI rather than its SDK, moves files through bounded,
 retried guest commands rather than the CLI's stdin and copy paths, and detaches
 each deleted machine's disk image on macOS. The reasons are in
 [docs/upstream-smol-issues.md](docs/upstream-smol-issues.md).
@@ -126,21 +126,21 @@ are reachable by the sandboxed agent when network is enabled.
 
 ### 6. Install the plugin
 
-Follow [Run Monopole as a Prompting Time plugin](#run-monopole-as-a-prompting-time-plugin)
+Follow [Run Golem as a Prompting Time plugin](#run-golem-as-a-prompting-time-plugin)
 below.
 
-## Run Monopole as a Prompting Time plugin
+## Run Golem as a Prompting Time plugin
 
 From a checkout, build the Rust binary every action runs:
 
 ```bash
-cargo build --release && install -m 755 target/release/monopole libexec/monopole
+cargo build --release && install -m 755 target/release/golem libexec/golem
 ```
 
-[Prompting Time](https://github.com/mattliu-mygit/prompting-time) can run Monopole as a
+[Prompting Time](https://github.com/mattliu-mygit/prompting-time) can run Golem as a
 plugin from this folder. `prompting-time-plugin.json` declares it: Prompting Time starts
-`bin/monopole-run`, which runs Monopole's daemon (`libexec/monopole daemon`), the process that executes run stages; lists runs that failed, wait for review, or wait for
-Continue under Needs you, from `bin/monopole status`; and shows the page in `page/`, through the plugin's
+`bin/golem-run`, which runs Golem's daemon (`libexec/golem daemon`), the process that executes run stages; lists runs that failed, wait for review, or wait for
+Continue under Needs you, from `bin/golem status`; and shows the page in `page/`, through the plugin's
 actions. The page draws its own tab sidebar, since Prompting Time folds its sidebar while a plugin
 page is open:
 
@@ -157,7 +157,7 @@ page is open:
   click, or ⌘A, get one bar, such as `7 selected in 3 sections`, offering each action that fits any
   of them with how many it acts on, such as `Rerun 5 of 7`; it runs with one call, and a notice
   under the page's header, in view however far down you are, says which runs it left alone and
-  why. Those and the ones Monopole refused stay selected. Each card's ⋯ menu opens, continues,
+  why. Those and the ones Golem refused stay selected. Each card's ⋯ menu opens, continues,
   reruns, edits and reruns, or deletes it. A run's page shows each stage in detail: scoring's turns, judging's activity, failed reviews and
   their cause, pinned windows, and each judge's attempt, and reflection's proposals and A/B
   check. A running or waiting run offers Cancel run, which stops its stage. Rerun
@@ -174,7 +174,7 @@ page is open:
   no evaluator scored, or a proposal the A/B check didn't verify. Each change names the review
   revision the page read, so a change another window made first is refused, and the page reads
   the run again.
-- **Trends** (`/trends`): Monopole's analysis (recent score changes, every scorer's summary,
+- **Trends** (`/trends`): Golem's analysis (recent score changes, every scorer's summary,
   scores by instruction configuration, and coaching), read from CES when the
   tab first opens and on Read again.
 - **New run** (`/new`, or `/new?from=<run id>` for Edit and rerun): sessions, judges, proposal
@@ -188,7 +188,7 @@ page is open:
   and a one-time code (starting either Codex login removes the current Codex login, even if you
   cancel), and a field for the W&B and OpenAI keys, checked with the free `GET /v1/models` before
   they're saved. The W&B key goes in the `api.wandb.ai` entry of `~/.netrc`; the OpenAI key goes in
-  the plugin's state folder, and Monopole's daemon restarts to read it once no run stage is running.
+  the plugin's state folder, and Golem's daemon restarts to read it once no run stage is running.
   Prompting Time passes an action only arguments, so the page hands the key to a `stage-key`
   action that holds it in a mode-600 file and exits in about 0.2 s; `set-key` then checks and
   saves it, so the key isn't in the process list while the check runs.
@@ -197,7 +197,7 @@ page is open:
 
 Rerun, Continue, New run, Delete, Promote, Sign in, Score, Backfill, and Check now run only after Prompting
 Time's confirmation, which for several runs says how many; the page asks before it cancels more than one
-run. Runs started while Monopole isn't running wait until Prompting Time starts it. After you press one of the page's action buttons, the page
+run. Runs started while Golem isn't running wait until Prompting Time starts it. After you press one of the page's action buttons, the page
 disables them until 600 ms after the action's reply, and 600 ms more when Prompting Time opens
 another item in that time, so a second click can't act on the item Prompting Time moved on to. A
 sign-in or a tool holds them only after its reply; while it runs, only its own button waits.
@@ -218,24 +218,24 @@ To install the development folder:
    `~/.weave-agent-adapter/evaluations.json`. Restart the plugin to apply them.
 
 The plugin keeps its settings, the last provider check and sign-in, each tool's last run, the
-OpenAI key, and a file it rewrites when runs change in `$XDG_STATE_HOME/monopole` (default
-`~/.local/state/monopole`), which Prompting Time watches. Only one daemon may use a run database,
-so stop a `libexec/monopole daemon` you started yourself before Prompting Time starts Monopole on
+OpenAI key, and a file it rewrites when runs change in `$XDG_STATE_HOME/golem` (default
+`~/.local/state/golem`), which Prompting Time watches. Only one daemon may use a run database,
+so stop a `libexec/golem daemon` you started yourself before Prompting Time starts Golem on
 the same database.
 
 Page checks, from `page/`: `npm test`, `npm run typecheck`, `npm run build`, and `npm run
 check:types`, which checks that `src/shared/api.gen.ts` matches the Rust page types
-(`crates/monopole/src/page_types.rs`, rendered by ts-rs; `npm run generate:types` rewrites it). `npm run dev` serves
+(`crates/golem/src/page_types.rs`, rendered by ts-rs; `npm run generate:types` rewrites it). `npm run dev` serves
 the page with a fake host at http://localhost:5176/dev/index.html.
 
 ## Releases
 
 Pushing a tag `v<version>`, where `<version>` is `prompting-time-plugin.json`'s, runs
-`.github/workflows/release.yml`: after every gate in `lint.yml` passes, it builds `monopole-<version>.tar.gz` with
+`.github/workflows/release.yml`: after every gate in `lint.yml` passes, it builds `golem-<version>.tar.gz` with
 `scripts/build-release` and attaches it and its SHA-256 to the tag's GitHub release, which
 Prompting Time installs from, so the Mac needs neither Rust nor Node. The archive holds one
-folder, `monopole-<version>/`: the manifest, `bin/`, `schemas/`, `README.md`, `LICENSE`,
-`libexec/monopole` (universal: Apple silicon and Intel), and `page/dist`, the plugin's page, with
+folder, `golem-<version>/`: the manifest, `bin/`, `schemas/`, `README.md`, `LICENSE`,
+`libexec/golem` (universal: Apple silicon and Intel), and `page/dist`, the plugin's page, with
 its fonts' license as `fonts-OFL.txt`. Run `scripts/build-release` to build
 the same archive locally in `release/`. `page/package.json` may not install a `file:` package,
 which the workflow checks.
@@ -262,10 +262,10 @@ models whose provider executable it detects.
 A catalog model ID names the CLI or service, then the model:
 `devin:claude-sonnet-5-medium` runs Claude Sonnet 5 through Devin's CLI,
 `claude:claude-sonnet-5` through Claude Code, `codex:gpt-5.6-sol` through
-Codex, and `wandb:GLM-5.3` on W&B Inference. `bin/monopole catalog` lists them
+Codex, and `wandb:GLM-5.3` on W&B Inference. `bin/golem catalog` lists them
 all with the roles each can fill. To change which models new runs start with,
-set `models` in Monopole's settings (Prompting Time's Settings tab, the page's
-Settings tab, or `~/.local/state/monopole/settings.json`):
+set `models` in Golem's settings (Prompting Time's Settings tab, the page's
+Settings tab, or `~/.local/state/golem/settings.json`):
 
 ```json
 "models": {
@@ -301,10 +301,10 @@ Llama 3.1 8B, cannot be a session judge.
 Run a read-only inspection first:
 
 ```bash
-bin/monopole inspect --recent 5
+bin/golem inspect --recent 5
 ```
 
-Run `bin/monopole COMMAND --help` for arguments and defaults. `score`,
+Run `bin/golem COMMAND --help` for arguments and defaults. `score`,
 `backfill`, and `monitor` are also plugin actions: Prompting Time passes
 `--print`/`--expect` for its confirmation; without them they run in the
 terminal with their terminal options (`--since`, `--limit`, `--force`,
@@ -357,7 +357,7 @@ dependency or cache directories, or target non-Markdown files.
 The optional, concise `description` tells the proposal writer what the target
 contains and when it should update or create instructions there.
 
-## What Monopole does
+## What Golem does
 
 - Extracts deterministic test, build, lint, install, Git, and command outcomes.
 - Measures completion, correction-free rate, and repeated-work efficiency.
@@ -401,7 +401,7 @@ specifications:
 - [Evaluation runs](specs/04-evaluation-runs.md)
 
 Implementation is under `crates/` (`ces`: CES client, sessions, catalog, Score
-writes; `eval`: scorers, judges, queries, statistics, analysis; `monopole`: the
+writes; `eval`: scorers, judges, queries, statistics, analysis; `golem`: the
 binary, its actions, runs, reflection, review, and challenges; `ces-fake`: the
 CES stand-in tests use), and the plugin page under `page/src/`; Rust tests live
 in each crate's `tests/` and beside the code, and page tests beside the page's
@@ -415,10 +415,10 @@ implementation's answers, so the behavior they pin stays as it was.
   which.
 - **`No W&B API key found`:** set `WANDB_API_KEY` or add an `api.wandb.ai`
   entry to `~/.netrc`.
-- **A new or continued run stays waiting:** start Monopole in Prompting Time; its
+- **A new or continued run stays waiting:** start Golem in Prompting Time; its
   daemon picks up waiting runs when it starts.
 - **No proposal-writer model is available:** install and authenticate Claude,
-  Codex, or Devin, then restart Monopole so the model catalog is rebuilt.
+  Codex, or Devin, then restart Golem so the model catalog is rebuilt.
 - **Paired verification cannot start:** verify that the Smol runtime uses an
   immutable OCI `@sha256:` reference or digest-matching local `.smolmachine`,
   contains the pinned agent CLI and tools, and that every declared runtime file

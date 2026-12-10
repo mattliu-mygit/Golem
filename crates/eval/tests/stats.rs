@@ -1,7 +1,7 @@
 //! Interval statistics and Python's compensated float `sum`, bit for bit on macOS against
 //! `stats.py` on seeded random inputs (scripts/golden_stats.py).
 
-use monopole_eval::stats::{
+use golem_eval::stats::{
     Stat, difference_ci, histogram_stat, mean_ci, pool_stats, py_sum, ratings_stat, wilson_ci,
 };
 use serde_json::{Value, json};

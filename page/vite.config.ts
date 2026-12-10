@@ -16,6 +16,6 @@ export default defineConfig({
     environment: "jsdom",
     setupFiles: ["./src/test/setup.ts"],
     // The package's compiled components import Solid; inlining them gives tests one Solid.
-    server: { deps: { inline: ["@prompting-time/ui", "solid-chat-ui"] } },
+    server: { deps: { inline: ["solid-ditto"] } },
   },
 });

@@ -1,5 +1,5 @@
 import { createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js";
-import { Button, ChevronDownIcon, ChevronRightIcon, ConfirmDialog, EllipsisIcon, Menu, StatusDot } from "@prompting-time/ui";
+import { Button, ChevronDownIcon, ChevronRightIcon, ConfirmDialog, EllipsisIcon, Menu, StatusDot } from "solid-ditto";
 import manifest from "../../prompting-time-plugin.json";
 import { createFeedback, FeedbackLine, type Feedback, type Said } from "./feedback";
 import { meta, ratings } from "./format";
@@ -137,7 +137,7 @@ const layerOpen = () =>
 const runs = (n: number) => `${n} run${n === 1 ? "" : "s"}`;
 
 /** What a batch action did, as its line says it: which runs it acted on and which it left alone and
- * why, such as "Deleted 5 runs. Left 2 alone: still running.", and each run Monopole refused and why,
+ * why, such as "Deleted 5 runs. Left 2 alone: still running.", and each run Golem refused and why,
  * one per line, which the line shows after "Failed:". */
 export function batchNotice(action: BatchAction, outcome: BatchOutcome, left: Card[] = []): Said {
   const { did, alone } = ACTIONS[action];
@@ -191,8 +191,8 @@ function countedLabel(action: BatchAction, fit: number, total: number, where: "b
  * asks here, with how many. The moment it is pressed, a line under the header says what it does,
  * "Rerunning 4 runs…", with "still working" after 10 seconds, the cards it runs on say so, and the
  * action controls wait; then the line says what it did, which runs it left alone and why, and after
- * "Failed:" which runs Monopole refused. The line and the bar stay in view however far the list is
- * scrolled; the runs it left alone or Monopole refused stay selected.
+ * "Failed:" which runs Golem refused. The line and the bar stay in view however far the list is
+ * scrolled; the runs it left alone or Golem refused stay selected.
  */
 export function RunList(props: { store: PageStore }) {
   const store = props.store;
@@ -278,7 +278,7 @@ export function RunList(props: { store: PageStore }) {
     await feedback.run(`${ACTIONS[action].doing} ${what}…`, async () => {
       try {
         const outcome = await store.runBatch(action, ids);
-        // The runs it acted on leave the selection, and those Monopole refused join it, to try again;
+        // The runs it acted on leave the selection, and those Golem refused join it, to try again;
         // those it left alone stay as they were.
         const done = new Set(outcome.done);
         const kept = store.state.runChecked.filter((id) => !done.has(id));
@@ -589,7 +589,7 @@ export function RunList(props: { store: PageStore }) {
             }}
             onCancel={() => setConfirming(null)}
           >
-            <p>Monopole's daemon stops each run's stage, its model calls, and its sandbox. The runs move to Done, and Rerun starts each again as a new run.</p>
+            <p>Golem's daemon stops each run's stage, its model calls, and its sandbox. The runs move to Done, and Rerun starts each again as a new run.</p>
             <Show when={cancel().left.length}>{(n) => <p>It leaves {runs(n())} you selected alone: not running.</p>}</Show>
           </ConfirmDialog>
         )}

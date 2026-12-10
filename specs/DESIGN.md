@@ -1,6 +1,6 @@
-# Monopole design
+# Golem design
 
-Monopole turns agent sessions that `weave-agent-adapter` writes to CES into an
+Golem turns agent sessions that `weave-agent-adapter` writes to CES into an
 auditable improvement loop. It evaluates observed outcomes and process quality,
 finds regressions, proposes repository instruction changes, and requires a human
 decision before promotion.
@@ -32,9 +32,9 @@ Three systems hold different kinds of authority:
 
 The CLI provides direct scoring, judging, analysis, monitoring, inspection, and
 proposal preview. Durable evaluation runs, proposal editing, promotion, and
-audit receipts belong to Monopole as a Prompting Time plugin: Prompting Time
-starts Monopole's server, lists failed runs, runs awaiting review or Continue,
-and provider blockers in its Needs you inbox, and hosts Monopole's page for
+audit receipts belong to Golem as a Prompting Time plugin: Prompting Time
+starts Golem's server, lists failed runs, runs awaiting review or Continue,
+and provider blockers in its Needs you inbox, and hosts Golem's page for
 runs, proposal review, trends, providers, and tools.
 
 The implementation follows those product boundaries. External trace access,

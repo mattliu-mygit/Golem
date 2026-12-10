@@ -1,4 +1,4 @@
-//! Monopole's evaluation: scorers, judges, token counting, EvaluationQueries, statistics, and
+//! Golem's evaluation: scorers, judges, token counting, EvaluationQueries, statistics, and
 //! analysis.
 
 pub mod difflib;

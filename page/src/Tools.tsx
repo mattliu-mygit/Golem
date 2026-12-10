@@ -1,6 +1,6 @@
 import { createSignal, For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { Button, Select, StatusDot, Tabs, TextField } from "@prompting-time/ui";
+import { Button, Select, StatusDot, Tabs, TextField } from "solid-ditto";
 import { shortTime } from "./format";
 import type { ToolRun, ToolTable } from "./protocol";
 import { PageHeader } from "./PageHeader";
@@ -155,7 +155,7 @@ export function Tools(props: { store: PageStore }) {
         </ToolCard>
         <ToolCard
           title="Regression alerts"
-          note="Significant score drops. Same as monitor; new alerts go to the webhook in Monopole's settings."
+          note="Significant score drops. Same as monitor; new alerts go to the webhook in Golem's settings."
           error={errors().monitor ?? null}
           run={last("monitor")}
         >

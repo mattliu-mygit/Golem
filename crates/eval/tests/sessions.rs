@@ -4,9 +4,9 @@
 
 use std::collections::HashMap;
 
-use monopole_ces::sessions::{SubagentSpan, session_view, turn_json, turns_from_rows};
-use monopole_eval::render::{compact_tool_text, render_raw_turn};
-use monopole_eval::tokens::{TOKEN_COUNTERS, count_tokens};
+use golem_ces::sessions::{SubagentSpan, session_view, turn_json, turns_from_rows};
+use golem_eval::render::{compact_tool_text, render_raw_turn};
+use golem_eval::tokens::{TOKEN_COUNTERS, count_tokens};
 use serde_json::Value;
 
 fn golden() -> Value {

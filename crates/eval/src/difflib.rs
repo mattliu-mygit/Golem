@@ -1,4 +1,4 @@
-//! Python's `difflib`, the parts Monopole prints or scores with: `SequenceMatcher(None, a, b)`
+//! Python's `difflib`, the parts Golem prints or scores with: `SequenceMatcher(None, a, b)`
 //! (`ratio`, matching blocks, opcodes, grouped opcodes) and `unified_diff`, giving CPython
 //! 3.13's results exactly.
 //!

@@ -4,13 +4,13 @@
 
 use std::collections::HashMap;
 
-use monopole_ces::time::DateTime;
-use monopole_eval::patterns::{
+use golem_ces::time::DateTime;
+use golem_eval::patterns::{
     agreement, config_regressions, segment_gaps, short_history, stat_leaderboard, stat_summaries,
     subagent_gaps, trends,
 };
-use monopole_eval::queries::{ConfigStats, Group, Ordered, Stats, parse_day, session_success};
-use monopole_eval::stats::Stat;
+use golem_eval::queries::{ConfigStats, Group, Ordered, Stats, parse_day, session_success};
+use golem_eval::stats::Stat;
 use serde_json::{Value, json};
 
 fn stat(value: &Value) -> Stat {

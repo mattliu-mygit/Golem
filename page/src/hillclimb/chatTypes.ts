@@ -1,7 +1,7 @@
 import type { ChatCardResponse, ChatResponse } from "../shared/api.gen";
 
 // What the chat actions print, as the page reads it: `chats`, `chat-new`, and `chat-read`
-// (crates/monopole/src/chat/actions.rs, Phase 7 of the hill-climb outline).
+// (crates/golem/src/chat/actions.rs, Phase 7 of the hill-climb outline).
 //
 // Written by hand from the outline's contract while the Rust page types land in parallel. Once
 // page_types.rs renders the chat types into api.gen.ts, replace these interfaces with aliases in

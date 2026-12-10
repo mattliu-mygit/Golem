@@ -13,9 +13,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, mpsc};
 use std::time::Duration;
 
-use monopole_ces::score::{Score, ScoreValue};
-use monopole_ces::sessions::SessionView;
-use monopole_ces::time::DateTime;
+use golem_ces::score::{Score, ScoreValue};
+use golem_ces::sessions::SessionView;
+use golem_ces::time::DateTime;
 use serde_json::{Map, Value, json};
 
 use super::cli::{CliError, CliJudge};

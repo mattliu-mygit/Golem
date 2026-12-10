@@ -5,8 +5,8 @@
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
-use monopole_ces::score::{Score, ScoreValue};
-use monopole_ces::sessions::{ToolSpan, TurnSpan};
+use golem_ces::score::{Score, ScoreValue};
+use golem_ces::sessions::{ToolSpan, TurnSpan};
 use serde_json::{Map, Value, json};
 
 use super::py::{self, IGNORECASE, MULTILINE, Py};
@@ -870,7 +870,7 @@ pub fn turn_calls(turn: &TurnSpan) -> Vec<&ToolSpan> {
 }
 
 pub fn score_turn_outcomes(turn: &TurnSpan) -> Result<Vec<Score>, String> {
-    use monopole_ces::catalog::outcome_tags;
+    use golem_ces::catalog::outcome_tags;
     let outcomes = extract_outcomes(turn_calls(turn))?;
     let mut scores = Vec::new();
     if outcomes.is_empty() {

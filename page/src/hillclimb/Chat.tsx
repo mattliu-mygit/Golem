@@ -1,7 +1,7 @@
 import { createMemo, createSignal, For, Show, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { ApprovalCard, ChatView, EmptyState, ErrorNotice, Message, Step, Steps, StreamingText, type StepTone } from "solid-chat-ui";
-import { Markdown } from "@prompting-time/ui";
+import { ApprovalCard, ChatView, EmptyState, ErrorNotice, Message, Step, Steps, StreamingText, type StepTone } from "solid-ditto/chat";
+import { Markdown } from "solid-ditto";
 import { PageHeader } from "../PageHeader";
 import { plural } from "../run/words";
 import type { ExperimentCard } from "../shared/types";
@@ -12,7 +12,7 @@ import { ExperimentPage } from "./ExperimentPage";
 import { climbColor, climbPoints, oldestFirst } from "./vizTypes";
 import { CHAT_STATUS_WORDS, harnessName, STATUS_WORDS, TOOL_STATUS_WORDS, verdictWords } from "./words";
 
-const WIDTH_KEY = "monopole.hillclimb.chat-width";
+const WIDTH_KEY = "golem.hillclimb.chat-width";
 const MIN_CHAT = 280;
 const MIN_SIDE = 320;
 // Prompting Time sandboxes the page to an opaque origin, where storage may throw; the width then

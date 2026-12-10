@@ -15,7 +15,7 @@ import type { ChatCard, ChatItem } from "./hillclimb/chatTypes";
 import type { ExperimentCard } from "./shared/types";
 
 // A stand-in for Prompting Time, for development (dev/index.html) and the page's tests. It answers
-// the page's calls of the manifest's actions from the invented runs in fixtures.ts, as bin/monopole
+// the page's calls of the manifest's actions from the invented runs in fixtures.ts, as bin/golem
 // would: an action marked confirm asks `confirm` first, as Prompting Time's confirmation does. The
 // chat actions answer as the action does before the daemon relays it: chat-send saves the message
 // and leaves the chat waiting, chat-approve saves the answer and leaves the agent working. It
@@ -44,7 +44,7 @@ export interface FakeHostOptions {
   planMovedOn?: boolean;
   /** The chats the host starts with, instead of the three of fixtures.chatCards(). */
   chats?: ChatCard[];
-  /** Why Monopole's server refuses to rerun or continue a run, by run ID, once confirmed. */
+  /** Why Golem's server refuses to rerun or continue a run, by run ID, once confirmed. */
   serverRefuses?: Record<string, string>;
   /** Another window changes each run's review before the page's first review action, so that
    * action is refused with exit 10 as the run store's compare-and-swap refuses it. */
@@ -133,7 +133,7 @@ const CONFIRM = new Set([
 ]);
 const REVIEW_ACTIONS = new Set(["select-candidate", "save-draft", "reset-draft", "promote", "dismiss"]);
 
-/** A refusal at a confirm action's --print, as Prompting Time reports it: Monopole printed reason
+/** A refusal at a confirm action's --print, as Prompting Time reports it: Golem printed reason
  * on stderr and exited 1, and the confirmation showed it. */
 function refusal(reason: string): CallError {
   return new CallError(reason, { stage: "preview", exit_code: 1, stderr: `${reason}\n` });
@@ -173,7 +173,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   /** Every --item, as delete, rerun, and continue take them for the runs checked in the list. */
   const items = (args: string[]) => args.flatMap((arg, at) => (arg === "--item" && args[at + 1] ? [args[at + 1]] : []));
 
-  /** Runs `act` on each run as Monopole does for several --item: going on past a run the server
+  /** Runs `act` on each run as Golem does for several --item: going on past a run the server
    * refuses, printing each one's result or error, and failing when every run was refused. */
   function each(ids: string[], act: (id: string) => unknown): unknown {
     const results = ids.map((id) => {
@@ -200,7 +200,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     return found;
   }
   const planOf = (card: ExperimentCard) => plans.get(card.experiment_id) ?? { plan: fixtures.experimentPlan(card), revision: 1 };
-  /** Refused with exit 10, as crates/monopole/src/experiments/actions.rs refuses a plan write or
+  /** Refused with exit 10, as crates/golem/src/experiments/actions.rs refuses a plan write or
    * start whose --revision isn't the plan's revision. */
   function checkRevision(card: ExperimentCard, args: string[], stage: "preview" | "run") {
     const current = planOf(card).revision;
@@ -221,7 +221,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   }
   const itemsOf = (card: ChatCard) => chatItems.get(card.chat_id) ?? (options.chatItems?.[card.chat_id] ?? ((items: ChatItem[]) => items))(fixtures.chatItems(card));
   /** Saves the chat's items and status, as the action and then the daemon write them, and reports the
-   * change as Monopole's runs-changed file does. */
+   * change as Golem's runs-changed file does. */
   function moveChat(card: ChatCard, items: ChatItem[], status: ChatCard["status"], title = card.title) {
     chatItems.set(card.chat_id, items);
     chats = chats.map((chat) => (chat.chat_id === card.chat_id ? { ...chat, status, title } : chat));
@@ -235,7 +235,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     return { tool, ...run };
   }
 
-  /** A review action as crates/monopole/src/review.rs runs it: refused with exit 10
+  /** A review action as crates/golem/src/review.rs runs it: refused with exit 10
    * when --revision isn't the review's revision, else one change and the next revision. */
   function decide(action: string, args: string[]): unknown {
     const id = item(args);
@@ -277,7 +277,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       const card = experimentOf(item(args));
       plans.set(card.experiment_id, { plan: fixtures.experimentPlan(card), revision: 2 });
     }
-    if (!DECLARED.has(action)) throw new Error(`Monopole declares no ${action} action.`);
+    if (!DECLARED.has(action)) throw new Error(`Golem declares no ${action} action.`);
     // Only a held call waits, so the others keep their timing.
     const waiting = options.wait?.(action, args);
     if (waiting) await waiting;
@@ -289,7 +289,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         for (const id of items(args)) {
           const found = runs.find((card) => card.run_id === id);
           if (!found) throw refusal(`There is no run ${id}.`);
-          if (action === "delete" && !found.deletable) throw refusal(`${found.run_id} is ${found.status}; cancel it in Monopole before deleting it.`);
+          if (action === "delete" && !found.deletable) throw refusal(`${found.run_id} is ${found.status}; cancel it in Golem before deleting it.`);
           if (action === "continue" && !found.next_stage) throw refusal(`${found.run_id} is ${found.label}, so it isn't waiting for Continue.`);
         }
       }
@@ -311,7 +311,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     }
     switch (action) {
       case "runs": {
-        // As crates/monopole/src/cards.rs lists them: newest first, every run from --since on and
+        // As crates/golem/src/cards.rs lists them: newest first, every run from --since on and
         // each older one that isn't done.
         const since = args.includes("--since") ? Date.parse(flag(args, "--since")) : null;
         const newest = [...runs].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
@@ -407,7 +407,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         if (key === "bad-key") throw new Error("https://api.openai.com/v1/models refused the key (HTTP 401); nothing saved.");
         providers = fixtures.providerCheck();
         providers.providers = providers.providers.map((p) => (p.id === provider ? { ...p, state: "signed_in", detail: null } : p));
-        return { format: 1, saved: "Saved in Monopole's state folder.", providers };
+        return { format: 1, saved: "Saved in Golem's state folder.", providers };
       }
       case "score":
         return recordTool("score", { hours: Number(flag(args, "--hours")) }, "Scored 3 turns, 1 sessions, 0 subagents (12 scores). Wrote 12.");
@@ -527,7 +527,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       case "get-settings":
         return settings;
       case "save-settings": {
-        // Two of the checks crates/monopole/src/settings.rs makes, refused as it does.
+        // Two of the checks crates/golem/src/settings.rs makes, refused as it does.
         const changes = JSON.parse(args[0]) as Record<string, unknown>;
         const refuse = (reason: string) => new CallError(reason, { stage: "run", exit_code: 2, stderr: `Configuration error: ${reason}\n` });
         if ("port" in changes && !(Number.isInteger(changes.port) && (changes.port as number) >= 1 && (changes.port as number) <= 65535))

@@ -16,7 +16,7 @@ const card = (title: string) => screen.findByText(title).then((element) => eleme
 const statusButton = async () =>
   within(await card("Session 0190aaaa-000")).getByRole("button", { name: /Failed at judging/ });
 
-describe("Monopole's page with the fake host", () => {
+describe("Golem's page with the fake host", () => {
   it("lists today's runs as cards, read with the runs action after ready, with the last provider check for the sidebar", async () => {
     const host = renderWithFakeHost();
     const review = await card("Lets pause after scoring editing the skill copies");
@@ -88,7 +88,7 @@ describe("Monopole's page with the fake host", () => {
 
   it("says a run printed in a form the page can't read can't be read here, instead of failing on it", async () => {
     renderWithFakeHost({ openOnReady: "/runs/run-failed01", runDetail: () => "not a run" });
-    expect(await screen.findByRole("alert")).toHaveTextContent("Monopole printed run-failed01 in a form the page can't read");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Golem printed run-failed01 in a form the page can't read");
   });
 
   it("says when a run's output was larger than the 8 MiB Prompting Time passes to a page", async () => {
@@ -97,7 +97,7 @@ describe("Monopole's page with the fake host", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("run's output was larger than 8 MiB");
   });
 
-  it("says when Monopole shortened a run to fit", async () => {
+  it("says when Golem shortened a run to fit", async () => {
     renderWithFakeHost({ openOnReady: "/runs/run-failed01", runDetail: (card) => ({ ...fixtures.detail(card), shortened: true }) });
     expect(await screen.findByText(/too large to show whole here/)).toBeInTheDocument();
   });

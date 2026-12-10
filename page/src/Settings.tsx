@@ -1,5 +1,5 @@
 import { createMemo, createSignal, createUniqueId, For, Show } from "solid-js";
-import { Button, changedSettings, fieldKey, formValue, leafFields, NumberField, Select, settingFields, Textarea, TextField, valueAt, type FormValue, type LeafField } from "@prompting-time/ui";
+import { Button, changedSettings, fieldKey, formValue, leafFields, NumberField, Select, settingFields, Textarea, TextField, valueAt, type FormValue, type LeafField } from "solid-ditto";
 import schema from "../../schemas/plugin-settings.json";
 import { PageHeader } from "./PageHeader";
 import type { PageStore } from "./store";
@@ -10,11 +10,11 @@ import type { PageStore } from "./store";
 const fields = settingFields(JSON.stringify(schema));
 const leaves = leafFields(fields);
 
-/** The settings Monopole reads each time an action runs. Monopole's server reads every other
+/** The settings Golem reads each time an action runs. Golem's server reads every other
  * setting when it starts, so changing one needs a restart. */
 const APPLY_NOW = new Set(["alert_webhook", "models"]);
 
-/** The field a refusal names: Monopole's settings errors start with the setting's key, such as
+/** The field a refusal names: Golem's settings errors start with the setting's key, such as
  * "port must be a whole number from 1 to 65535" or "ces.url is not a text setting". */
 function fieldOf(reason: string): { key: string; text: string } | null {
   const text = reason.replace(/^Configuration error:\s*/, "");
@@ -24,10 +24,10 @@ function fieldOf(reason: string): { key: string; text: string } | null {
 }
 
 /**
- * Monopole's settings, the same ones Prompting Time's Settings tab edits: read with get-settings,
+ * Golem's settings, the same ones Prompting Time's Settings tab edits: read with get-settings,
  * drawn from schemas/plugin-settings.json, and saved with save-settings, which checks them. Only
  * the changed fields are sent. A refusal shows under the field it names, and after a save that
- * changed what the server reads when it starts, the page says to restart Monopole.
+ * changed what the server reads when it starts, the page says to restart Golem.
  */
 export function Settings(props: { store: PageStore }) {
   const store = props.store;
@@ -103,7 +103,7 @@ export function Settings(props: { store: PageStore }) {
 
   return (
     <section class="m-tab m-settings">
-      <PageHeader title="Settings" meta="The settings Prompting Time's Settings tab shows for Monopole" menu={[{ value: "refresh", label: "Read again" }]} onMenu={() => store.refresh()} />
+      <PageHeader title="Settings" meta="The settings Prompting Time's Settings tab shows for Golem" menu={[{ value: "refresh", label: "Read again" }]} onMenu={() => store.refresh()} />
       <div class="m-column">
         <Show when={store.state.loadError}>
           {(text) => (
@@ -113,8 +113,8 @@ export function Settings(props: { store: PageStore }) {
           )}
         </Show>
         <Show when={store.state.settings} fallback={<Show when={!store.state.loadError}><p class="m-hint" role="status">Reading the settings…</p></Show>}>
-          {/* novalidate: Monopole checks the values, so its refusal shows under the field. */}
-          <form class="m-settings-form" aria-label="Monopole settings" novalidate onSubmit={(event) => void save(event)}>
+          {/* novalidate: Golem checks the values, so its refusal shows under the field. */}
+          <form class="m-settings-form" aria-label="Golem settings" novalidate onSubmit={(event) => void save(event)}>
             <p class="m-quiet">{schema.description}</p>
             <For each={fields}>
               {(group) =>
@@ -137,7 +137,7 @@ export function Settings(props: { store: PageStore }) {
             <Show when={saved()}>
               {(done) => (
                 <p class="m-hint" role="status">
-                  {done().restart ? "Saved. Monopole's server reads these settings when it starts, so restart Monopole in Prompting Time to use them." : "Saved."}
+                  {done().restart ? "Saved. Golem's server reads these settings when it starts, so restart Golem in Prompting Time to use them." : "Saved."}
                 </p>
               )}
             </Show>

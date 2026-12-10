@@ -1,6 +1,6 @@
-/* The page's layout, after the agreed mocks: plugin-nav.html variant A (Monopole's own tab sidebar,
+/* The page's layout, after the agreed mocks: plugin-nav.html variant A (Golem's own tab sidebar,
    a header per tab with its actions and one ⋯ menu) and A5 (tight run cards in one column). Every
-   value is a Sigil variable from @prompting-time/ui's styles.css. Body text is 14px
+   value is a Sigil variable from Ditto's styles.css. Body text is 14px
    (--s-size-sm) in --s-text, secondary text --s-text-secondary; color appears only where a status
    means it: red for failed or blocked, orange for waiting on you, green for ready. The frame (the
    sidebar and header) is one step dimmer than the content. */
@@ -833,7 +833,7 @@ ol {
   border-block-start: 0;
 }
 
-/* Settings: Monopole's fields, one column, with the save buttons at the end. */
+/* Settings: Golem's fields, one column, with the save buttons at the end. */
 .m-settings-form {
   display: flex;
   flex-direction: column;
@@ -929,7 +929,7 @@ ol {
   border: none;
 }
 
-/* An action's failure: "Failed:" in red, then Monopole's words in the text's color. */
+/* An action's failure: "Failed:" in red, then Golem's words in the text's color. */
 .m-failed-line .m-failed {
   font-weight: inherit;
 }
@@ -991,7 +991,7 @@ ol {
 
 /* A chat, after prototype F: the conversation on the left fills the tab's height and scrolls on its
    own, with the working line and the composer under it; the newest hill climb scrolls on the right.
-   The chat's pieces are solid-chat-ui's, themed by its prompting-time.css. */
+   The chat's pieces are Ditto's, themed by its prompting-time.css. */
 .m-hc-chat-page {
   display: flex;
   flex-direction: column;

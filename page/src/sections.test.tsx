@@ -48,7 +48,7 @@ describe("the run list's span", () => {
     expect(screen.getByRole("heading", { name: "Runs" }).closest("header")).toHaveTextContent("22 runs from today, and 13 older ones that aren't done");
     expect(headNames()).toEqual(["Run failed · 12", "Review needed · 3", "Waiting for you · 3", "Running · 3", "Done · 14"]);
     // The sidebar counts every run that waits on the user, however old, and the running ones.
-    const sidebar = screen.getByRole("navigation", { name: "Monopole" });
+    const sidebar = screen.getByRole("navigation", { name: "Golem" });
     expect(within(sidebar).getByRole("button", { name: /^Runs\s*18 need you$/ })).toBeInTheDocument();
     expect(screen.getByText("Running 3 runs")).toBeInTheDocument();
 

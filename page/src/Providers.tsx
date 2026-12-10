@@ -1,5 +1,5 @@
 import { createSignal, For, Show } from "solid-js";
-import { Button, StatusDot, TextField, type Status } from "@prompting-time/ui";
+import { Button, StatusDot, TextField, type Status } from "solid-ditto";
 import { blocking, PROVIDER_WORDS, shortTime } from "./format";
 import type { ProviderCheck, SignIn } from "./protocol";
 import { PageHeader } from "./PageHeader";
@@ -29,10 +29,10 @@ const SIGN_IN_WORDS: Record<SignIn["state"], string> = {
 };
 
 /**
- * Whether each provider Monopole calls is signed in, from the last check, with Check all. A CLI
+ * Whether each provider Golem calls is signed in, from the last check, with Check all. A CLI
  * that isn't signed in gets Sign in, which runs its own login after Prompting Time's confirmation
  * and waits for the browser; Codex warns first, since starting its login removes the current one.
- * W&B and OpenAI get a field for a key, which Monopole checks and saves; the page never shows it.
+ * W&B and OpenAI get a field for a key, which Golem checks and saves; the page never shows it.
  */
 export function Providers(props: { store: PageStore }) {
   const store = props.store;
@@ -117,9 +117,9 @@ export function Providers(props: { store: PageStore }) {
         <div class="m-panel" role="dialog" aria-label="Sign in to Codex">
           <h3>Sign in to Codex</h3>
           <p class="m-warning">{CODEX_WARNING}</p>
-          <p class="m-quiet">Monopole runs {COMMANDS.codex}; it finishes when the browser returns to localhost:1455.</p>
+          <p class="m-quiet">Golem runs {COMMANDS.codex}; it finishes when the browser returns to localhost:1455.</p>
           <p class="m-quiet">
-            Or sign in with a device code, when the browser can't reach this Mac: Monopole runs {DEVICE_COMMAND}, which shows a link and a
+            Or sign in with a device code, when the browser can't reach this Mac: Golem runs {DEVICE_COMMAND}, which shows a link and a
             one-time code to enter there.
           </p>
           <div class="m-actions">
@@ -262,7 +262,7 @@ function KeyPanel(props: { store: PageStore; provider: Provider; onDone: (saved:
     <div class="m-panel" role="dialog" aria-label={`${props.provider.title} key`}>
       <h3>{props.provider.state === "signed_in" ? "Replace" : "Add"} the {props.provider.title} key</h3>
       <p class="m-quiet">
-        Monopole checks the key with GET /v1/models, which costs nothing, then saves it. Afterwards the page shows only that a key works, never
+        Golem checks the key with GET /v1/models, which costs nothing, then saves it. Afterwards the page shows only that a key works, never
         the key.
       </p>
       <input

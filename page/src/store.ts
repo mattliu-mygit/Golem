@@ -1,5 +1,5 @@
 import { createSignal, createStore, reconcile } from "solid-js";
-import { applyTheme } from "@prompting-time/ui";
+import { applyTheme } from "solid-ditto";
 import {
   CallError,
   PROTOCOL_VERSION,
@@ -145,7 +145,7 @@ export interface PageState {
   /** The plugin's settings as get-settings prints them, the values Prompting Time's own Settings
    * tab shows. */
   settings: Settings | null;
-  /** Monopole's analysis, kept across tabs since it takes up to minutes to read, and when it was read. */
+  /** Golem's analysis, kept across tabs since it takes up to minutes to read, and when it was read. */
   trends: Analysis | null;
   trendsReadAt: string | null;
   /** Whether trends reads now. */
@@ -185,7 +185,7 @@ export type PageStore = ReturnType<typeof createPageStore>;
 export function runIn(printed: unknown, runId: string): RunDetail {
   const run = typeof printed === "object" && printed !== null ? (printed as { run?: unknown }).run : undefined;
   if (typeof run === "object" && run !== null && (run as { run_id?: unknown }).run_id === runId) return run as RunDetail;
-  throw new Error(`Monopole printed ${runId} in a form the page can't read.`);
+  throw new Error(`Golem printed ${runId} in a form the page can't read.`);
 }
 
 /** How long the action buttons stay disabled after an action's reply, or after an open that arrives
@@ -195,10 +195,10 @@ export const HOLD_MS = 600;
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
- * The page's state, read from Monopole through the host with page protocol 2: each read calls one
+ * The page's state, read from Golem through the host with page protocol 2: each read calls one
  * of the manifest's actions and returns a promise that settles with what it printed, or rejects with
  * the host's error. The page shows the route Prompting Time opens, starting at the run list, and
- * reads again when files in Monopole's state folder change.
+ * reads again when files in Golem's state folder change.
  */
 export function createPageStore(link: HostLink) {
   const [state, setState] = createStore<PageState>({
@@ -411,7 +411,7 @@ export function createPageStore(link: HostLink) {
 
   async function readSettings(): Promise<Settings> {
     const settings = await call("get-settings");
-    if (typeof settings !== "object" || settings === null || Array.isArray(settings)) throw new Error("Monopole didn't print its settings as JSON.");
+    if (typeof settings !== "object" || settings === null || Array.isArray(settings)) throw new Error("Golem didn't print its settings as JSON.");
     return settings as Settings;
   }
 
@@ -504,7 +504,7 @@ export function createPageStore(link: HostLink) {
         const request = host.reply_to === undefined ? undefined : waiting.get(host.reply_to);
         if (!request) return;
         waiting.delete(host.reply_to!);
-        // Monopole writes a refusal's reason on stderr; the page shows it, or the host's message
+        // Golem writes a refusal's reason on stderr; the page shows it, or the host's message
         // when there is none.
         if (host.type === "error")
           request.reject(new CallError(host.stderr?.trim() || host.message, { stage: host.stage, exit_code: host.exit_code, stderr: host.stderr }));
@@ -587,7 +587,7 @@ export function createPageStore(link: HostLink) {
     },
     /** Runs the action on every run in runIds with one call, which Prompting Time does after one
      * confirmation covering them all for the actions the manifest marks confirm, and says which
-     * runs it acted on and which Monopole refused. Rejects as one run's action does, such as for
+     * runs it acted on and which Golem refused. Rejects as one run's action does, such as for
      * a cancelled confirmation. */
     runBatch: async (action: BatchAction, runIds: string[]): Promise<BatchOutcome> => {
       const printed = await holding(() => call(action, runIds.flatMap((id) => ["--item", id])));
@@ -704,7 +704,7 @@ export function createPageStore(link: HostLink) {
       return run;
     },
     /** Saves the changed settings with save-settings, as Prompting Time's Settings tab does, and
-     * shows what Monopole saved. Rejects with Monopole's reason when it refuses a value. */
+     * shows what Golem saved. Rejects with Golem's reason when it refuses a value. */
     saveSettings: async (changes: Settings) => {
       await call("save-settings", [JSON.stringify(changes)]);
       const settings = await readSettings();

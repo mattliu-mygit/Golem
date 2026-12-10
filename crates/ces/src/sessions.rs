@@ -1,4 +1,4 @@
-//! Monopole's sessions and turns, rebuilt from the Cases weave-agent-adapter writes to CES
+//! Golem's sessions and turns, rebuilt from the Cases weave-agent-adapter writes to CES
 //! (`ces_sessions.py`, types from `models.py`).
 //!
 //! A session Case roots the session Trajectory S, whose member Cases each hold one user message,
@@ -489,7 +489,7 @@ impl<'a> SubagentTree<'a> {
     }
 }
 
-/// Rebuild Monopole's turns from S's Cases and its subagents' Cases (`session_view`).
+/// Rebuild Golem's turns from S's Cases and its subagents' Cases (`session_view`).
 /// `children` lists each subagent Trajectory's Cases in read order; a subagent in `spans`
 /// wasn't read and takes that span instead.
 pub fn session_view(

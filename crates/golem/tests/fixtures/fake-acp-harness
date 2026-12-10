@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""A stand-in ACP agent for Golem's chat tests, run as `python3 fake-acp-harness`.
+
+It speaks the messages `devin acp` sent on 2026-12-08, one JSON-RPC 2.0 object per line:
+initialize (loadSession true, after a `_cognition.ai/hello` notification), session/new,
+session/load (replaying an old agent message first), and session/prompt. A prompt streams two
+text chunks, a tool call and its completed update, asks for fs/read_text_file (which the client
+must refuse), then asks permission; the answer adds a chunk naming the option chosen and ends the
+turn with end_turn. A prompt whose text contains "slow" holds its turn until session/cancel.
+
+With --cursor it acts as Cursor's `agent acp` is documented to: initialize lists the
+cursor_login auth method, and session/new fails with "Authentication required" until the client
+calls authenticate. A prompt then sends a cursor/update_todos notification (which the client
+ignores) and asks cursor/ask_question; the answer brings cursor/create_plan, and the plan's answer
+adds a chunk naming its outcome and ends the turn.
+
+It appends what it saw to harness.jsonl in its working folder: its start (GOLEM_CHAT_ID, the
+folder, ACP_BACKEND), each session it opened, each prompt's blocks, each authenticate, and each
+answer it got.
+"""
+
+import json
+import os
+import sys
+
+SESSION = "sess-1"
+CURSOR = "--cursor" in sys.argv[1:]
+signed_in = not CURSOR
+
+
+def send(message):
+    message["jsonrpc"] = "2.0"
+    sys.stdout.write(json.dumps(message) + "\n")
+    sys.stdout.flush()
+
+
+def update(body):
+    send({"method": "session/update", "params": {"sessionId": SESSION, "update": body}})
+
+
+def chunk(text):
+    update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}})
+
+
+def log(entry):
+    with open("harness.jsonl", "a") as out:
+        out.write(json.dumps(entry) + "\n")
+
+
+log({
+    "event": "started",
+    "chat_id": os.environ.get("GOLEM_CHAT_ID"),
+    "cwd": os.getcwd(),
+    "acp_backend": os.environ.get("ACP_BACKEND"),
+    "fake_acp": os.environ.get("FAKE_ACP"),
+})
+prompt_id = None
+for line in sys.stdin:
+    message = json.loads(line)
+    method = message.get("method")
+    if method == "initialize":
+        send({"method": "_cognition.ai/hello", "params": {}})
+        methods = [{"id": "cursor_login", "name": "Cursor login"}] if CURSOR else []
+        send({"id": message["id"], "result": {
+            "protocolVersion": 1, "agentCapabilities": {"loadSession": True},
+            "authMethods": methods}})
+    elif method == "authenticate":
+        log({"event": "authenticate", "params": message["params"]})
+        signed_in = True
+        send({"id": message["id"], "result": {}})
+    elif method == "session/new":
+        log({"event": "new", "params": message["params"]})
+        if not signed_in:
+            send({"id": message["id"],
+                  "error": {"code": -32000, "message": "Authentication required"}})
+            continue
+        send({"id": message["id"], "result": {"sessionId": SESSION, "modes": {
+            "currentModeId": "smart", "availableModes": [{"id": "smart", "name": "Smart"}]}}})
+    elif method == "session/load":
+        log({"event": "load", "params": message["params"]})
+        chunk("(an old reply, replayed)")
+        send({"id": message["id"], "result": None})
+    elif method == "session/prompt":
+        prompt_id = message["id"]
+        blocks = message["params"]["prompt"]
+        log({"event": "prompt", "prompt": blocks})
+        if "slow" in blocks[-1]["text"]:
+            continue
+        if CURSOR:
+            send({"method": "cursor/update_todos",
+                  "params": {"sessionId": SESSION, "todos": [{"content": "Build data"}]}})
+            send({"id": 201, "method": "cursor/ask_question", "params": {
+                "sessionId": SESSION, "toolCallId": "ask-1", "questions": [
+                    {"id": "q1", "prompt": "Which split?",
+                     "options": [{"id": "dev", "label": "Dev"}, {"id": "test", "label": "Test"}]}]}})
+            continue
+        chunk("Hello ")
+        chunk("world.")
+        update({"sessionUpdate": "tool_call", "toolCallId": "call-1", "title": "Read split.json",
+                "kind": "read", "status": "pending"})
+        update({"sessionUpdate": "tool_call_update", "toolCallId": "call-1",
+                "status": "completed"})
+        send({"id": 100, "method": "fs/read_text_file",
+              "params": {"sessionId": SESSION, "path": "/etc/hosts"}})
+        send({"id": 101, "method": "session/request_permission", "params": {
+            "sessionId": SESSION,
+            "toolCall": {"toolCallId": "call-2", "title": "Run gh api"},
+            "options": [{"optionId": "allow", "name": "Allow once", "kind": "allow_once"},
+                        {"optionId": "reject", "name": "Reject", "kind": "reject_once"}]}})
+    elif method == "session/cancel":
+        log({"event": "cancel"})
+        if prompt_id is not None:
+            send({"id": prompt_id, "result": {"stopReason": "cancelled"}})
+            prompt_id = None
+    elif method is None and "id" in message:
+        log({"event": "answer", "id": message["id"], "result": message.get("result"),
+             "error": message.get("error")})
+        if message["id"] == 101 and prompt_id is not None:
+            outcome = message["result"]["outcome"]
+            if outcome["outcome"] == "selected":
+                chunk("Chose " + outcome["optionId"] + ".")
+                send({"id": prompt_id, "result": {"stopReason": "end_turn"}})
+            else:
+                send({"id": prompt_id, "result": {"stopReason": "cancelled"}})
+            prompt_id = None
+        elif message["id"] == 201 and prompt_id is not None:
+            send({"id": 202, "method": "cursor/create_plan", "params": {
+                "sessionId": SESSION, "name": "Hill climb", "overview": "Two arms.",
+                "plan": "1. Draft\n2. Judge"}})
+        elif message["id"] == 202 and prompt_id is not None:
+            chunk("Plan " + message["result"]["outcome"]["outcome"] + ".")
+            send({"id": prompt_id, "result": {"stopReason": "end_turn"}})
+            prompt_id = None
+    elif "id" in message:
+        send({"id": message["id"], "error": {"code": -32601, "message": "unknown " + method}})

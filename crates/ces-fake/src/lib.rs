@@ -1,7 +1,7 @@
 //! A stand-in for CES (CoreWeave Evaluations) over HTTP, so black-box tests and Python-vs-Rust
 //! parity checks run against the same answers without reading or writing a real CES.
 //!
-//! It serves the endpoints Monopole calls, under `/v1/namespaces/wandb/scopes/<scope>`, from a
+//! It serves the endpoints Golem calls from a
 //! synthetic Dataset (`Fake::start`): Evaluations, Scorers and their versions, Evaluation Scorer
 //! selection, Case row searches, Trajectory rows, a Trajectory's Cases, Cases, the Dataset's
 //! Trajectories, EvaluationQueries (mean and count grouped by input fields, depth, and Score
@@ -14,11 +14,11 @@
 //! depth}], "cases": [{case_id, trajectory_id, input, output, child_trajectory_ids}],
 //! "scorers": [{name, value_type, target_kind, evaluations: ["turns"|"sessions"]}],
 //! "scores": [{scorer, target: {kind, id}, value}], "faults": {"storage_limit": N,
-//! "busy_requests": N, "histogram_too_large": true, "refused_score_targets": [ID]}}`. A seeded Scorer gets the ID Monopole's own create of it would get, and
-//! a seeded Evaluation selection uses the label Monopole's Evaluation create names.
+//! "busy_requests": N, "histogram_too_large": true, "refused_score_targets": [ID]}}`. A seeded Scorer gets the ID Golem's own create of it would get, and
+//! a seeded Evaluation selection uses the label Golem's Evaluation create names.
 //! `storage_limit` answers any page larger than N with 503 page_too_large;
 //! `busy_requests` answers the first N requests with 503 and `Retry-After: 0`.
-//! `histogram_too_large` answers the results of Monopole's value-histogram queries (named
+//! `histogram_too_large` answers the results of Golem's value-histogram queries (named
 //! "... values by ...") with CES's 400 result-row guard. `refused_score_targets` answers a Score
 //! write on any of those targets with 400, every time.
 
@@ -350,11 +350,7 @@ impl State {
         );
         let kind = body["allowed_target_kinds"][0].as_str().unwrap_or_default();
         if key != Some(scorer_key(name, value_type, kind).as_str()) {
-            return error(
-                400,
-                "unexpected_key",
-                "the fake expects Monopole's Scorer key",
-            );
+            return error(400, "unexpected_key", "the fake expects Golem's Scorer key");
         }
         let (scorer_id, version_id) = self.scorer(name, value_type, kind);
         (

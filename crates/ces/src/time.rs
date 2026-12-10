@@ -1,4 +1,4 @@
-//! Timestamps as Monopole's Python code holds them: an aware `datetime` that keeps the offset it
+//! Timestamps as Golem's Python code holds them: an aware `datetime` that keeps the offset it
 //! was written with, read by `datetime.fromisoformat` (a missing offset meaning UTC,
 //! `models.parse_utc`) and printed by `isoformat()`. Comparisons use the instant, so the earliest
 //! of several keeps its own offset, as Python's `min` does.

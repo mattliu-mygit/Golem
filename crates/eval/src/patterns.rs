@@ -2,7 +2,7 @@
 //! leaderboard, day trends, the coaching digest, judge agreement, segment and subagent gaps.
 //! Pure computation; text is formatted as Python formats it.
 
-use monopole_ces::time::DateTime;
+use golem_ces::time::DateTime;
 use serde_json::Value;
 
 use crate::queries::{ConfigStats, Day, Ordered, Stats};
@@ -423,7 +423,7 @@ fn execution_key(record: &Value) -> ExecutionKey {
         Value::Object(_) => "dict",
         Value::Null => "NoneType",
     };
-    let fallback = monopole_ces::canonical_json::to_string(&raw);
+    let fallback = golem_ces::canonical_json::to_string(&raw);
     ExecutionKey::Unparsed(
         type_name.into(),
         fallback.chars().take(MAX_ID_CHARS).collect(),
@@ -673,7 +673,7 @@ fn ab_leaderboard(records: &[&Value]) -> Vec<ABResult> {
 
 /// `day_stats`: each analytics Scorer's Stat per UTC day the agent ran.
 fn day_stats(records: &[&Value]) -> Ordered<Vec<(Day, Stat)>> {
-    let binary: Vec<String> = monopole_ces::catalog::deterministic()
+    let binary: Vec<String> = golem_ces::catalog::deterministic()
         .into_iter()
         .filter(|spec| spec.binary)
         .map(|spec| spec.name)
@@ -923,7 +923,7 @@ pub fn py_str(value: &Value) -> String {
         Value::Bool(true) => "True".into(),
         Value::Bool(false) => "False".into(),
         Value::Number(n) if n.is_f64() => {
-            monopole_ces::canonical_json::python_float_repr(n.as_f64().unwrap())
+            golem_ces::canonical_json::python_float_repr(n.as_f64().unwrap())
         }
         other => other.to_string(),
     }

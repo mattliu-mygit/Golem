@@ -1,6 +1,6 @@
 import { Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { Button, StatusDot } from "@prompting-time/ui";
+import { Button, StatusDot } from "solid-ditto";
 import { createFeedback, FeedbackLine } from "../feedback";
 import { meta, ratings } from "../format";
 import { PageHeader } from "../PageHeader";

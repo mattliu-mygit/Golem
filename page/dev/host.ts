@@ -6,7 +6,7 @@ import { manyCards } from "../src/fixtures";
 // ?route=/providers opens that route once the page is ready, and ?runs=many starts with 150
 // invented runs instead of four.
 const frame = document.createElement("iframe");
-frame.title = "Monopole";
+frame.title = "Golem";
 frame.sandbox.add("allow-scripts");
 frame.src = "/index.html";
 document.body.append(frame);

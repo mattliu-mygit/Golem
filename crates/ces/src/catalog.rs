@@ -1,4 +1,4 @@
-//! Monopole's scorers as CES Scorers (`ces_catalog.py`), and the catalog setup
+//! Golem's scorers as CES Scorers (`ces_catalog.py`), and the catalog setup
 //! (`CesClient.ensure_catalog` / `add_scorers`): two Evaluations on the adapter's Dataset and a
 //! value and a details Scorer per scorer, each created by exact replay of a content key.
 
@@ -220,7 +220,7 @@ impl Catalog {
         }
     }
 
-    /// CES scorer ID → (Monopole scorer name, whether it is the details Scorer).
+    /// CES scorer ID → (Golem scorer name, whether it is the details Scorer).
     pub fn by_scorer_id(&self) -> HashMap<String, (String, bool)> {
         let mut found = HashMap::new();
         for (name, r) in &self.scorers {
@@ -364,7 +364,7 @@ pub fn ensure_catalog(
     let mut evaluations = Vec::new();
     for (kind, label) in [("case", "turns"), ("trajectory", "sessions")] {
         let body = json!({
-            "name": format!("monopole {label}"),
+            "name": format!("golem {label}"),
             "primary_target_kind": kind,
             "source": {"kind": "live", "dataset_id": dataset_id},
         });

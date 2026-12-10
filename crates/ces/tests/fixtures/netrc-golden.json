@@ -143,7 +143,7 @@
    },
    "with_key": "machine api.wandb.ai password new-key\n",
    "checked": {
-    "refused": "Monopole can't edit this ~/.netrc safely. Edit ~/.netrc by hand; nothing saved."
+    "refused": "Golem can't edit this ~/.netrc safely. Edit ~/.netrc by hand; nothing saved."
    }
   },
   {
@@ -160,7 +160,7 @@
    },
    "with_key": "machine api.wandb.ai password new-key",
    "checked": {
-    "refused": "Monopole can't edit this ~/.netrc safely. Edit ~/.netrc by hand; nothing saved."
+    "refused": "Golem can't edit this ~/.netrc safely. Edit ~/.netrc by hand; nothing saved."
    }
   },
   {
@@ -291,7 +291,7 @@
    },
    "with_key": "machine api.wandb.ai login u password new-key key\"\n",
    "checked": {
-    "refused": "Monopole can't edit this ~/.netrc safely. Edit ~/.netrc by hand; nothing saved."
+    "refused": "Golem can't edit this ~/.netrc safely. Edit ~/.netrc by hand; nothing saved."
    }
   },
   {
@@ -308,7 +308,7 @@
    },
    "with_key": "machine api.wandb.ai login u password new-key d\n",
    "checked": {
-    "refused": "Monopole can't edit this ~/.netrc safely. Edit ~/.netrc by hand; nothing saved."
+    "refused": "Golem can't edit this ~/.netrc safely. Edit ~/.netrc by hand; nothing saved."
    }
   },
   {
@@ -330,7 +330,7 @@
    },
    "with_key": "machine api.wandb.ai login u password old\nmachine other login a password \"x machine api.wandb.ai password new-key\n",
    "checked": {
-    "refused": "Monopole can't edit this ~/.netrc safely. Edit ~/.netrc by hand; nothing saved."
+    "refused": "Golem can't edit this ~/.netrc safely. Edit ~/.netrc by hand; nothing saved."
    }
   },
   {
@@ -347,7 +347,7 @@
    },
    "with_key": "#foo machine api.wandb.ai login a password old\nmachine api.wandb.ai\n  login user\n  password new-key\n",
    "checked": {
-    "refused": "Monopole can't edit this ~/.netrc safely. Edit ~/.netrc by hand; nothing saved."
+    "refused": "Golem can't edit this ~/.netrc safely. Edit ~/.netrc by hand; nothing saved."
    }
   },
   {
@@ -694,7 +694,7 @@
    },
    "with_key": "machine api.wandb.ai login u password new-key\u001cq\n",
    "checked": {
-    "refused": "Monopole can't edit this ~/.netrc safely. Edit ~/.netrc by hand; nothing saved."
+    "refused": "Golem can't edit this ~/.netrc safely. Edit ~/.netrc by hand; nothing saved."
    }
   },
   {
@@ -728,7 +728,7 @@
    },
    "with_key": "machine api.wandb.ai login password new-key\n",
    "checked": {
-    "refused": "Monopole can't edit this ~/.netrc safely. Edit ~/.netrc by hand; nothing saved."
+    "refused": "Golem can't edit this ~/.netrc safely. Edit ~/.netrc by hand; nothing saved."
    }
   },
   {

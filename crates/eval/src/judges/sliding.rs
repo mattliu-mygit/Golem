@@ -7,8 +7,8 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
-use monopole_ces::canonical_json::{Style, dumps};
-use monopole_ces::sessions::{SessionView, TurnSpan};
+use golem_ces::canonical_json::{Style, dumps};
+use golem_ces::sessions::{SessionView, TurnSpan};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 

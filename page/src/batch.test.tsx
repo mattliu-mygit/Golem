@@ -160,7 +160,7 @@ describe("the bar for runs selected across sections", () => {
     expect([box("run-running-001").checked, box("run-running-002").checked]).toEqual([true, true]);
   });
 
-  it("reruns every selected run, keeps selected the one Monopole refused, and names why", async () => {
+  it("reruns every selected run, keeps selected the one Golem refused, and names why", async () => {
     const confirm = vi.fn(() => true);
     const host = renderWithFakeHost({ confirm, serverRefuses: { "run-failed01": "judge GPT-5.6 Sol is no longer in the catalog" } });
     await ready();

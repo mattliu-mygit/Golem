@@ -22,7 +22,7 @@ use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use monopole_ces::canonical_json::{Style, dumps};
+use golem_ces::canonical_json::{Style, dumps};
 use serde_json::{Map, Value, json};
 
 use super::http::Activity;
@@ -981,7 +981,7 @@ fn run_process(
 /// The usage Claude's JSON envelope reports for the answered request: its integer token counts
 /// (`input_tokens`, `output_tokens`, and the cache counts) and its `total_cost_usd` as
 /// `cost_usd`, which Claude Code computes at API prices even under a subscription. Codex, Devin,
-/// and Cursor print no usage Monopole reads, so theirs is empty.
+/// and Cursor print no usage Golem reads, so theirs is empty.
 fn reported_usage(provider: Provider, stdout: &str) -> Map<String, Value> {
     if provider != Provider::Claude {
         return Map::new();

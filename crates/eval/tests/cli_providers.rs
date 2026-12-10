@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
-use monopole_eval::judges::cli::{CliError, CliJudge, Paths, Provider};
-use monopole_eval::judges::inference::{JsonSchemaSpec, Message};
+use golem_eval::judges::cli::{CliError, CliJudge, Paths, Provider};
+use golem_eval::judges::inference::{JsonSchemaSpec, Message};
 use regex::Regex;
 use serde_json::{Value, json};
 

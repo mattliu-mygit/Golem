@@ -1,8 +1,8 @@
 //! Implicit session scorers (`scorers/implicit.py`): how often the user corrected the agent,
 //! and whether the session ended in an error.
 
-use monopole_ces::score::{Score, ScoreValue};
-use monopole_ces::sessions::SessionView;
+use golem_ces::score::{Score, ScoreValue};
+use golem_ces::sessions::SessionView;
 use serde_json::{Map, json};
 
 use crate::patterns::round_to;

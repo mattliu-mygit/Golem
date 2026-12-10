@@ -74,9 +74,9 @@ describe("instant feedback on actions", () => {
     expect(cancel).toBeDisabled();
     expect(screen.getByRole("button", { name: "Rerun" })).toBeDisabled();
 
-    held.fail(new Error("Monopole's daemon isn't running"));
+    held.fail(new Error("Golem's daemon isn't running"));
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Failed: Monopole's daemon isn't running");
+    expect(alert).toHaveTextContent("Failed: Golem's daemon isn't running");
     expect(alert.querySelector(".m-failed")).toHaveTextContent(/^Failed:$/);
     expect(screen.queryByText("Cancelling this run…")).toBeNull();
     expect(host.calls().filter((call) => call[0] === "cancel")).toHaveLength(1);

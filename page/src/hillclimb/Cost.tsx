@@ -2,7 +2,7 @@ import { For, Show } from "solid-js";
 import type { ExperimentCostActual, ExperimentCostEstimate, ExperimentCostSpan } from "../shared/types";
 import { Fold } from "./Fold";
 
-/** A token count in words, as Monopole's summaries write them: 850, 3k, 3.1k, 31k, 1.2M. */
+/** A token count in words, as Golem's summaries write them: 850, 3k, 3.1k, 31k, 1.2M. */
 export function tokenWords(value: number): string {
   if (value < 1000) return value.toFixed(0);
   if (value < 10_000) return `${(value / 1000).toFixed(1).replace(/\.0$/, "")}k`;
@@ -23,7 +23,7 @@ function span(range: ExperimentCostSpan, words: (value: number) => string): stri
 }
 
 /**
- * What the hill climb may spend: the estimate Monopole made from the plan (a draft's from its
+ * What the hill climb may spend: the estimate Golem made from the plan (a draft's from its
  * current plan, a started one's as the start confirmed it), labeled as an estimate, and, once
  * calls finish, what the calls that reported usage spent. A fold holds each step's estimate beside
  * its actual, why a step has no dollar figure, and the assumptions. It never blocks a start.

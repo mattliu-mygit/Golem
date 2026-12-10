@@ -1,21 +1,21 @@
 ---
 name: hill-climb
-description: Improve a skill by testing variants against the user's real past answers with Monopole experiments. Use when asked to hill-climb a skill, or to make agents write or act more like the user, from their GitHub, Slack, or agent history.
+description: Improve a skill by testing variants against the user's real past answers with Golem experiments. Use when asked to hill-climb a skill, or to make agents write or act more like the user, from their GitHub, Slack, or agent history.
 ---
 
-# Hill-climb a skill with Monopole
+# Hill-climb a skill with Golem
 
-Monopole runs each experiment in its daemon: every arm drafts every item, blind judges compare
+Golem runs each experiment in its daemon: every arm drafts every item, blind judges compare
 the drafts with the real answer, and a paired bootstrap compares each arm with the base. You
 build the dataset, write plans, read results, and choose the next test.
 
-`monopole` below means the Monopole plugin's `bin/monopole`. Every command prints JSON.
+`golem` below means the Golem plugin's `bin/golem`. Every command prints JSON.
 
 ## 1. Build the dataset and fix the split first
 
-1. Run `monopole experiment-new --question "<what this tests>"`. Keep `experiment_id` and
+1. Run `golem experiment-new --question "<what this tests>"`. Keep `experiment_id` and
    `folder`.
-2. Collect real items with your own tools (`gh`, slackdump, local transcripts): a situation the
+2. Collect real items with your own tools (`gh`, local transcripts): a situation the
    user faced, and what they actually wrote.
 3. Write them under `<folder>/data/`:
    - `items/<id>.json`: `{"id", "source", "at", "situation", "context_files": [...]}`. `at` is
@@ -33,8 +33,8 @@ build the dataset, write plans, read results, and choose the next test.
 
 1. Copy the current skill to `<folder>/skills/base/SKILL.md`, and each variant to
    `<folder>/skills/<arm>/SKILL.md`. Variants may edit the skill or be new skills.
-2. Read the plan with `monopole experiment-plan --item <id>`. Replace it with
-   `monopole experiment-plan --item <id> --revision <plan_revision> '<plan JSON>'`. Relative
+2. Read the plan with `golem experiment-plan --item <id>`. Replace it with
+   `golem experiment-plan --item <id> --revision <plan_revision> '<plan JSON>'`. Relative
    paths resolve under the experiment's folder.
 3. Fix every entry in `problems` until `valid` is true. Exit 10 means the plan changed since you
    read it: read it again.
@@ -58,7 +58,7 @@ build the dataset, write plans, read results, and choose the next test.
 - The first arm is the base. A plan has one `draft` step and one `judge` step after it; a
   `custom` step adds a `prompt` with `{{step.field}}` placeholders and a `schema`.
 - `provider` is `cursor`, `claude`, `codex`, or `devin`; `model` is that provider's model name
-  (`provider_model` in `monopole catalog`; `agent models` lists Cursor's). Steps never use tools.
+  (`provider_model` in `golem catalog`; `agent models` lists Cursor's). Steps never use tools.
 - Draft and judge with Cursor's Gemini 4 Neon, `provider: "cursor"` and
   `model: "gemini-4-neon"`, unless the user asks for another model. If `agent models` names it
   differently, use its name there.
@@ -72,17 +72,17 @@ build the dataset, write plans, read results, and choose the next test.
 
 ## 3. Run and read
 
-1. Start: `monopole experiment-start --item <id> --revision <plan_revision> --print`, then run
+1. Start: `golem experiment-start --item <id> --revision <plan_revision> --print`, then run
    it again with `--expect <fingerprint>` from the last line. Exit 13 means the plan or data
    changed: print again. When you start a test, tell the user `cost_estimate.summary` from
    `experiment-plan`; it is an estimate, never a limit.
-2. Poll `monopole experiment-status --item <id>` every minute or two for `status`, `progress`,
-   and `events`. If it stays `pilot` with no events, Monopole's daemon isn't running: Prompting
-   Time starts it, or run `bin/monopole-run`.
+2. Poll `golem experiment-status --item <id>` every minute or two for `status`, `progress`,
+   and `events`. If it stays `pilot` with no events, Golem's daemon isn't running: Prompting
+   Time starts it, or run `bin/golem-run`.
 3. A failed pilot names its cause in `error`. Plans freeze at start, so fix the plan in a new
    experiment. After a passing failure (an outage, a spend cap), run `experiment-resume` with
    `--print` and `--expect`; succeeded calls are kept.
-4. Read `monopole experiment-results --item <id>`: the `verdict`, each arm's `delta` and
+4. Read `golem experiment-results --item <id>`: the `verdict`, each arm's `delta` and
    interval against the base, `accepted` (arms whose interval on the primary metric is above
    zero), and `disagreements` (items the judges split on; check their answers).
 
@@ -97,7 +97,7 @@ build the dataset, write plans, read results, and choose the next test.
 
 - Always ask before installing. Show the verdict, the interval, and what changed in the skill.
   Once the user approves, run
-  `monopole skill-install --item <id> --arm <arm> --name <skill folder> --label <short label> --print`,
+  `golem skill-install --item <id> --arm <arm> --name <skill folder> --label <short label> --print`,
   then `--expect <fingerprint>`, and tell the user the `backup` and the `undo` command.
 - Act on obvious fixes, such as a malformed item or a typo in a variant, and say so in chat.
 - Ask about nuanced ones, such as dropping a category of items, removing answers that look

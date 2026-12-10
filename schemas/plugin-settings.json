@@ -1,6 +1,6 @@
 {
-  "title": "Monopole settings",
-  "description": "The settings Monopole's server and actions read when it runs as a Prompting Time plugin, saved in $XDG_STATE_HOME/monopole/settings.json. A blank field keeps the usual source: the environment, the repository's .env, or the adapter's ~/.weave-agent-adapter/evaluations.json. Changes apply when Monopole next starts, except the alert webhook and the models, which apply at once.",
+  "title": "Golem settings",
+  "description": "The settings Golem's server and actions read when it runs as a Prompting Time plugin, saved in $XDG_STATE_HOME/golem/settings.json. A blank field keeps the usual source: the environment, the repository's .env, or the adapter's ~/.weave-agent-adapter/evaluations.json. Changes apply when Golem next starts, except the alert webhook and the models, which apply at once.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -16,12 +16,12 @@
     },
     "run_db": {
       "title": "Run database",
-      "description": "Path of the SQLite database that holds Monopole's runs. Blank uses WEAVE_AGENT_SIGNALS_RUN_DB, else ~/.weave-agent-signals/runs.db.",
+      "description": "Path of the SQLite database that holds Golem's runs. Blank uses WEAVE_AGENT_SIGNALS_RUN_DB, else ~/.weave-agent-signals/runs.db.",
       "type": "string"
     },
     "port": {
       "title": "Server port",
-      "description": "The port of Monopole's server on 127.0.0.1, which starts new runs and reads CES for New run and Trends.",
+      "description": "The port of Golem's server on 127.0.0.1, which starts new runs and reads CES for New run and Trends.",
       "type": "integer",
       "minimum": 1
     },
@@ -32,7 +32,7 @@
     },
     "ces": {
       "title": "CES scope",
-      "description": "Where Monopole reads sessions and writes Scores. Blank fields use the adapter's ~/.weave-agent-adapter/evaluations.json.",
+      "description": "Where Golem reads sessions and writes Scores. Blank fields use the adapter's ~/.weave-agent-adapter/evaluations.json.",
       "type": "object",
       "additionalProperties": false,
       "properties": {

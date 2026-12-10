@@ -3,7 +3,7 @@ import type { ExperimentSuggestion } from "../shared/types";
 
 /**
  * What the experiment suggests and waits on the user for, one line each, such as leaving out
- * answer keys that look wrong; hidden while there is none. Monopole has no action that applies a
+ * answer keys that look wrong; hidden while there is none. Golem has no action that applies a
  * suggestion yet, so the user answers the agent that drives the experiment in its chat.
  */
 export function Suggestions(props: { suggestions: readonly ExperimentSuggestion[] }) {

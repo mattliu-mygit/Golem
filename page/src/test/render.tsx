@@ -1,7 +1,7 @@
 import { render as renderSolid, type JSX } from "@solidjs/web";
 import { flush } from "solid-js";
 
-// As in @prompting-time/ui's tests: render into a fresh element and apply the first update;
+// As in Ditto's tests: render into a fresh element and apply the first update;
 // setup.ts unmounts it after each test.
 const mounted: { dispose: () => void; container: HTMLElement }[] = [];
 

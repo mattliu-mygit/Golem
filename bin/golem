@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Runs one of Golem's Prompting Time plugin actions, such as `bin/golem status`, or a
+# terminal command, such as `bin/golem analyze`, through Golem's Rust binary,
+# libexec/golem. The release archive carries it; a checkout builds it with
+# `cargo build --release && install -m 755 target/release/golem libexec/golem`.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+native="$root/libexec/golem"
+if [[ ! -x "$native" ]]; then
+  echo "golem: $native is missing; build it with \`cargo build --release && install -m 755 target/release/golem libexec/golem\`" >&2
+  exit 1
+fi
+exec "$native" "$@"

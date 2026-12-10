@@ -1,4 +1,4 @@
-//! Monopole's deterministic scorers (`scorers/`), each giving the Scores Python's gives, byte
+//! Golem's deterministic scorers (`scorers/`), each giving the Scores Python's gives, byte
 //! for byte once encoded. A scorer fails where Python's raises, with Python's message.
 
 pub mod efficiency;
@@ -7,8 +7,8 @@ pub mod outcome;
 pub mod py;
 pub mod session;
 
-use monopole_ces::score::Score;
-use monopole_ces::sessions::{SessionView, TurnSpan};
+use golem_ces::score::Score;
+use golem_ces::sessions::{SessionView, TurnSpan};
 
 pub fn score_turn(turn: &TurnSpan) -> Result<Vec<Score>, String> {
     let mut scores = outcome::score_turn_outcomes(turn)?;

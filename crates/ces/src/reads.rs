@@ -1,4 +1,4 @@
-//! Monopole's CES reads (`ces_client.py`): sessions' turn rows newest first, each session's own
+//! Golem's CES reads (`ces_client.py`): sessions' turn rows newest first, each session's own
 //! turn rows, a session's Cases with its subagents, Scorer names, and Scores as feedback-shaped
 //! records, the shape the analysis code takes.
 
@@ -42,7 +42,7 @@ pub fn turns_of(session_id: &str) -> String {
     )
 }
 
-/// A rows/search filter for several sessions' turns. CES has no IN operator.
+/// A rows/search filter for several sessions' turns.
 pub fn turns_of_any(session_ids: &[String]) -> String {
     let either: Vec<String> = session_ids
         .iter()
@@ -96,8 +96,8 @@ impl Reads<'_> {
 
     /// The turn rows read while finding sessions with a turn in the window, by session, newest
     /// activity first, and whether they are all of those sessions' turn rows
-    /// (`recent_turn_rows`). CES can't range-compare strings, so turns are read newest first
-    /// and the read stops at the first one before `since`.
+    /// (`recent_turn_rows`). Turns are read newest first and the read stops at the first one
+    /// before `since`.
     pub fn recent_turn_rows(
         &self,
         since: Option<DateTime>,
@@ -154,8 +154,8 @@ impl Reads<'_> {
     }
 
     /// Each session's own turn rows with their Scores, or only `columns` (`session_turn_rows`):
-    /// one search per SESSIONS_PER_SEARCH sessions; a CES whose filters lack OR (400) gets one
-    /// search per session.
+    /// one search per SESSIONS_PER_SEARCH sessions, or one search per session when a combined
+    /// filter is refused (400).
     pub fn session_turn_rows(
         &self,
         session_ids: &[String],
@@ -603,7 +603,7 @@ impl Reads<'_> {
             .map(|name| json!({"kind": "dataset_field", "source": "input", "name": name}))
             .collect();
         let body = json!({
-            "name": "monopole subagent cases by kind",
+            "name": "golem subagent cases by kind",
             "definition": {
                 "v": 2,
                 "target_kind": "case",

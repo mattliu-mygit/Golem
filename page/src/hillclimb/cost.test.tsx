@@ -29,7 +29,7 @@ describe("a hill climb's cost", () => {
       ["judge", "devin claude-opus-5-5-medium", "16", "17k–135k", "1.6k–40k", "no dollar figure"],
     ]);
     expect(within(panel).getByRole("list", { name: "Pricing" })).toHaveTextContent("judge: billed by Devin in ACUs, not estimated.");
-    expect(within(panel).getByRole("list", { name: "Pricing" })).toHaveTextContent("Output: 300–3k per call, Monopole's default");
+    expect(within(panel).getByRole("list", { name: "Pricing" })).toHaveTextContent("Output: 300–3k per call, Golem's default");
     expect(within(panel).getByRole("list", { name: "Assumptions" })).toHaveTextContent("bills that plan instead");
   });
 
@@ -38,7 +38,7 @@ describe("a hill climb's cost", () => {
     const panel = await screen.findByRole("region", { name: "Cost" });
     expect(panel).toHaveTextContent("Estimate, not a quote: 40 model calls");
     expect(panel).toHaveTextContent(
-      "Actual: $0.58 (Claude Code's figure at API prices) and 50k tokens for the 24 of 40 finished calls that reported usage; only Claude reports it to Monopole.",
+      "Actual: $0.58 (Claude Code's figure at API prices) and 50k tokens for the 24 of 40 finished calls that reported usage; only Claude reports it to Golem.",
     );
     click(fold(panel));
     const table = within(panel).getByRole("table", { name: "Each step's estimate and what it spent" });
@@ -55,7 +55,7 @@ describe("a hill climb's cost", () => {
     expect(fold(screen.getByRole("region", { name: "Cost" }))).toHaveAttribute("aria-expanded", "true");
   });
 
-  it("writes tokens and dollars as Monopole's summaries do", () => {
+  it("writes tokens and dollars as Golem's summaries do", () => {
     expect([850, 3000, 3100, 31_400, 1_200_000].map(tokenWords)).toEqual(["850", "3k", "3.1k", "31k", "1.2M"]);
     expect([0.004, 0.42, 120.4].map(dollarWords)).toEqual(["under $0.01", "$0.42", "$120"]);
   });

@@ -1,4 +1,4 @@
-//! Monopole's CES I/O: the HTTP client, catalog, reads, session rebuild, and Score writes.
+//! Golem's CES I/O: the HTTP client, catalog, reads, session rebuild, and Score writes.
 
 pub mod canonical_json;
 pub mod catalog;

@@ -1,5 +1,5 @@
 import { createSignal, For, Show } from "solid-js";
-import { Button, NumberField, Select, Textarea } from "@prompting-time/ui";
+import { Button, NumberField, Select, Textarea } from "solid-ditto";
 import { CallError } from "../protocol";
 import { plural } from "../run/words";
 import type { Experiment, ExperimentPlan } from "../shared/types";
@@ -99,7 +99,7 @@ function Facts(props: { facts: PlanFacts; ranWithout: Experiment["ran_without"] 
  * The plan. While the experiment is a draft it shows whole, with the problems that keep it from
  * starting, and Edit plan changes the question, split, pilot, judges, and deciding metric in the
  * same saved plan the agent writes, naming the revision the page read; when the plan changed since,
- * Monopole refuses (exit 10) and the page shows the saved plan again. Once the experiment starts,
+ * Golem refuses (exit 10) and the page shows the saved plan again. Once the experiment starts,
  * its plan is pinned and folds to one line.
  */
 export function PlanSection(props: { store: PageStore; detail: Experiment; plan: ExperimentPlan | null }) {

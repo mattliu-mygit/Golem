@@ -6,13 +6,13 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use monopole_ces::canonical_json::{Style, dumps};
-use monopole_ces::score::{Score, ScoreValue};
-use monopole_ces::sessions::{SessionView, session_tree};
-use monopole_eval::judges::http::{Activity, ErrorKind, InferenceError};
-use monopole_eval::judges::inference::{JsonSchemaSpec, JudgeResponse, Message};
-use monopole_eval::judges::review::{ChatClient, JudgeError, SessionReview};
-use monopole_eval::judges::windowing::Policy;
+use golem_ces::canonical_json::{Style, dumps};
+use golem_ces::score::{Score, ScoreValue};
+use golem_ces::sessions::{SessionView, session_tree};
+use golem_eval::judges::http::{Activity, ErrorKind, InferenceError};
+use golem_eval::judges::inference::{JsonSchemaSpec, JudgeResponse, Message};
+use golem_eval::judges::review::{ChatClient, JudgeError, SessionReview};
+use golem_eval::judges::windowing::Policy;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 

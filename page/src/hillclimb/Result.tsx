@@ -1,5 +1,5 @@
 import { createSignal, For, Show } from "solid-js";
-import { Button, CopyButton, Select, TextField } from "@prompting-time/ui";
+import { Button, CopyButton, Select, TextField } from "solid-ditto";
 import { createFeedback, FeedbackLine } from "../feedback";
 import { signed } from "../format";
 import { plural } from "../run/words";
@@ -19,7 +19,7 @@ interface Installed {
   undo: string;
 }
 
-/** The names skill-install takes for --name and --label, as crates/monopole/src/experiments/plan.rs
+/** The names skill-install takes for --name and --label, as crates/golem/src/experiments/plan.rs
  * `ID` checks them. */
 const NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 

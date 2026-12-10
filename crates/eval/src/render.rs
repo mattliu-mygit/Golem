@@ -6,9 +6,9 @@
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
-use monopole_ces::canonical_json::{Style, dumps};
-use monopole_ces::sessions::{ToolSpan, TurnSpan};
-use monopole_ces::time::DateTime;
+use golem_ces::canonical_json::{Style, dumps};
+use golem_ces::sessions::{ToolSpan, TurnSpan};
+use golem_ces::time::DateTime;
 use regex::Regex;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};

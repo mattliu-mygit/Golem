@@ -3,7 +3,7 @@
 //! reviewer's window plan or capacity skip, named by a digest of the whole content so a stored
 //! plan authenticates its evidence, models, rubrics, and policy.
 
-use monopole_ces::sessions::SessionView;
+use golem_ces::sessions::SessionView;
 use serde_json::{Value, json};
 
 use super::sliding::{current_rubric, same_descriptor, sha256_id};

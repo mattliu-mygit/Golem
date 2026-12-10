@@ -1,6 +1,6 @@
 # Evaluation
 
-Monopole combines deterministic evaluation with model judgment. Deterministic
+Golem combines deterministic evaluation with model judgment. Deterministic
 scorers cover evidence that can be interpreted with high precision. Model
 judges cover process and session qualities that require contextual assessment.
 Both write ratings on the same higher-is-better `[0, 1]` scale.
@@ -74,8 +74,8 @@ values when it is new enough; otherwise each is derived from the session's
 Cases with the adapter's rules. The repository follows the adapter's `repo`
 rule, lowercased, so old and new sessions of one repository share one value:
 when the session's working directory is still a git checkout on the scoring
-machine, the `origin` URL's path after the host (`wandb/core`), else the
-checkout's or the directory's folder name (`core`). No local path is stored. A
+machine, the `origin` URL's path after the host (`org/repo`), else the
+checkout's or the directory's folder name (`repo`). No local path is stored. A
 directory that changed since the session, such as a new `origin`, gives today's
 answer. A subagent takes its session's dimensions. Dimensions are not ratings or measurements and never enter a
 summary, leaderboard, alert, or coaching digest.
