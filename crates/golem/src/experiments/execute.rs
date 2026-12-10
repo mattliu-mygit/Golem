@@ -29,7 +29,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use golem_eval::hillclimb::{ArmDiff, Clears, JudgedAnswer, accepts, compare, verdict};
+use golem_eval::hillclimb::{ArmDiff, Clears, accepts, compare, verdict};
 use golem_eval::judges::cli::{CliError, CliJudge, Provider};
 use golem_eval::judges::inference::{JsonSchemaSpec, Message};
 use serde_json::{Map, Value, json};
@@ -973,34 +973,15 @@ impl<'a> Work<'a> {
 /// bootstrap (4,000 resamples, fixed seed so a result repeats), its verdict text, and whether each
 /// arm clears the accept rule (interval above zero). `None` when no arm shares an item with the
 /// base.
-fn score(rows: &[Value], base: &str, metric: &str) -> Option<Value> {
-    let answers: Vec<JudgedAnswer> = rows
-        .iter()
-        .map(|row| JudgedAnswer {
-            item: row["item"].as_str().unwrap_or_default().to_string(),
-            source: row["source"].as_str().unwrap_or_default().to_string(),
-            arm: row["arm"].as_str().unwrap_or_default().to_string(),
-            scores: row["scores"]
-                .as_array()
-                .map(|judges| {
-                    judges
-                        .iter()
-                        .map(|judge| {
-                            judge
-                                .as_object()
-                                .map(|m| {
-                                    m.iter()
-                                        .filter_map(|(k, v)| v.as_f64().map(|v| (k.clone(), v)))
-                                        .collect()
-                                })
-                                .unwrap_or_default()
-                        })
-                        .collect()
-                })
-                .unwrap_or_default(),
-        })
-        .collect();
-    let comparison = compare(&answers, base, metric, 4000, 0);
+pub(super) fn score(rows: &[Value], base: &str, metric: &str) -> Option<Value> {
+    let answers = super::compare::judged_answers(rows);
+    let comparison = compare(
+        &answers,
+        base,
+        metric,
+        super::compare::RESAMPLES,
+        super::compare::SEED,
+    );
     if comparison.arms.is_empty() {
         return None;
     }

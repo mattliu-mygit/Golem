@@ -54,3 +54,21 @@ fn each_action_declares_a_time_limit_unless_its_work_is_unbounded() {
         );
     }
 }
+
+#[test]
+fn the_view_actions_write_local_files_without_confirmation() {
+    let manifest = manifest();
+    for name in ["experiment-view-add", "experiment-view-remove"] {
+        let action = manifest["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|action| action["name"] == name)
+            .unwrap_or_else(|| panic!("{name} is declared"));
+        assert_eq!(
+            (&action["confirm"], &action["timeout_seconds"]),
+            (&serde_json::json!(false), &serde_json::json!(120)),
+            "{name}"
+        );
+    }
+}

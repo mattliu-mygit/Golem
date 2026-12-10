@@ -463,8 +463,10 @@ fn timeline(calls: &[Value]) -> Vec<Value> {
 
 /// `experiment-results`: the comparison with each arm's interval and verdict, the arms the
 /// accept rule takes, the items the judges disagreed on most, every item's judge scores, and
-/// every call with its duration and finish time, with the running totals of finished calls. A
-/// failed experiment's partial result is shown too.
+/// every call with its duration and finish time, with the running totals of finished calls; the
+/// leaderboard of what the plan's `compare` block ranks, the ladder table when it ranks steps,
+/// and the chart views built from them or attached by an agent. A failed experiment's partial
+/// result is shown too.
 pub fn results_view(store: &ExperimentStore, found: &Experiment) -> Result<Value> {
     let id = &found.experiment_id;
     let Some(result) = &found.result else {
@@ -474,13 +476,29 @@ pub fn results_view(store: &ExperimentStore, found: &Experiment) -> Result<Value
         )));
     };
     let comparison = &result["comparison"];
+    // A plan saved before a field it no longer has ranks the arms against the result's base.
+    let plan = super::plan::Plan::parse(&found.plan).ok();
+    let calls = match &plan {
+        Some(plan) if plan.comparison().subject == super::plan::Subject::Steps => {
+            store.succeeded_calls(id).map_err(refusal)?
+        }
+        _ => Vec::new(),
+    };
+    let answers = plan
+        .as_ref()
+        .map(|plan| super::compare::read_answers(plan, &calls))
+        .unwrap_or_default();
+    let ranked = super::compare::rank(plan.as_ref(), result, &calls, &answers);
+    // Ranked steps have fixture arms, which nothing should install.
     let accepted: Vec<&Value> = comparison["arms"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|arm| arm["accepted"] == json!(true))
+        .filter(|arm| ranked.install_relevant && arm["accepted"] == json!(true))
         .map(|arm| &arm["arm"])
         .collect();
+    let mut views = super::views::built(&ranked);
+    views.extend(super::views::attached(id));
     let metric = result["primary_metric"].as_str().unwrap_or_default();
     let calls_detail = store.calls_detail(id).map_err(refusal)?;
     let timeline = timeline(&calls_detail);
@@ -501,6 +519,11 @@ pub fn results_view(store: &ExperimentStore, found: &Experiment) -> Result<Value
         "timeline": timeline,
         "ran_without": result["ran_without"],
         "error": found.error,
+        "compare": ranked.compare,
+        "leaderboard": ranked.leaderboard,
+        "ladder": ranked.ladder,
+        "views": views,
+        "install_relevant": ranked.install_relevant,
     }))
 }
 

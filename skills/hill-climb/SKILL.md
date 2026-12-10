@@ -65,6 +65,32 @@ build the dataset, write plans, read results, and choose the next test.
 - Run Claude models through Devin: `provider: "devin"` with Devin's Claude names, such as
   `claude-opus-5-5-medium` or `claude-sonnet-5-medium`. Use `provider: "claude"` only when the user
   asks for the `claude` CLI.
+- To rank something other than arms against the base, add a `compare` block. A judge study,
+  whose arms are fixtures such as a quality ladder of canned drafts and whose custom steps are
+  the judge models under test, ranks steps:
+
+  ```json
+  "compare": {
+    "subject": "steps",
+    "against": {"kind": "known_order", "order": [["verbatim", "paraphrase"], ["partial"], ["plausible"], ["offtopic"]]},
+    "metric": "pairwise_order",
+    "score_field": "closeness"
+  }
+  ```
+
+  - `subject`: `arms` (default without the block) or `steps`. `subjects` lists which ones;
+    omitted, every arm but the base, or every custom and judge step that answers `score_field`.
+  - `against`: `{"kind": "base_arm"}`; `{"kind": "known_order", "order": [[best arms], ...]}`,
+    best first, arms in one list tie; `{"kind": "labels", "field": "<answers field>"}`, each
+    item's correct score (a number, or an object from arm to number); or
+    `{"kind": "step", "step": "<step>"}`, another step such as a trusted judge or a replicate.
+  - `metric`: `mean_diff` (arms: difference from the base; steps: mean distance from the
+    reference, lower is better), `pairwise_order` (share of strictly ordered pairs of arms a step
+    orders the same way; a tie is not right), `rank_correlation` (Kendall tau-b per item), or
+    `agreement` (share of equal scores). Arms take only `base_arm` with `mean_diff`; a known order
+    takes `pairwise_order` or `rank_correlation`.
+  - `score_field`: the answer field a ranked step scores with (default `score`), or the judge
+    metric arms are compared on (default `primary_metric`).
 - Safeguards are on: hidden answers, fixed split, item times, blind judging. Turn one off only
   for a test about that safeguard, with a written reason:
   `"safeguards": {"exceptions": [{"safeguard": "hidden_answers", "reason": "oracle test"}]}`.
@@ -84,7 +110,16 @@ build the dataset, write plans, read results, and choose the next test.
    `--print` and `--expect`; succeeded calls are kept.
 4. Read `golem experiment-results --item <id>`: the `verdict`, each arm's `delta` and
    interval against the base, `accepted` (arms whose interval on the primary metric is above
-   zero), and `disagreements` (items the judges split on; check their answers).
+   zero), and `disagreements` (items the judges split on; check their answers). `leaderboard`
+   ranks what `compare` names, best first, each row with its `value`, 95% `interval`, `n`, and
+   `verdict`; `ladder` gives each ranked step's mean score per arm, which shows why a step leads.
+   When steps are ranked, `install_relevant` is false and nothing is accepted: the arms are
+   fixtures.
+5. Golem draws the leaderboard as chart `views`. To show the user another chart, attach one with
+   `golem experiment-view-add --item <id> '<view JSON>'` (Ditto's view format: `sc_view` 1, a
+   `kind` of ranking, intervals, ladder, heatmap, series, scatter, or table, `title`, a one-sentence
+   `summary`, `data`, and optional `metric` and `note`). Fix the problems it names and retry;
+   `experiment-view-remove --item <id> --view <view_id>` removes one.
 
 ## 4. Keep iterating on your own judgment
 

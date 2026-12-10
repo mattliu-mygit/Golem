@@ -69,6 +69,103 @@ pub struct Plan {
     pub pilot_items: usize,
     #[serde(default)]
     pub safeguards: Safeguards,
+    /// What the result ranks, against what, by which metric; without it, each arm against the
+    /// base arm on the primary metric.
+    #[serde(default)]
+    pub compare: Option<Compare>,
+}
+
+/// What a result ranks (`subject`: the arms, or the custom and judge steps that score them),
+/// what it holds them against, and the metric. A judge study ranks steps: its arms are fixtures,
+/// such as a quality ladder of canned drafts, and each custom step is one judge model under
+/// test.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Compare {
+    pub subject: Subject,
+    /// Which arms or steps to rank; all of them when omitted (every arm but the base, or every
+    /// custom and judge step that answers `score_field`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subjects: Option<Vec<String>>,
+    pub against: Against,
+    pub metric: Metric,
+    /// The answer field a ranked step scores with (default `score`), or the judge metric arms
+    /// are compared on (default the primary metric).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub score_field: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Subject {
+    Arms,
+    Steps,
+}
+
+/// The reference a ranked arm or step is measured against.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Against {
+    /// The plan's first arm.
+    BaseArm {},
+    /// The arms' known order, best first; arms in one inner list tie.
+    KnownOrder { order: Vec<Vec<String>> },
+    /// The correct score in each item's `answers/<id>.json` field: a number for every arm, or an
+    /// object from arm ID to number.
+    Labels { field: String },
+    /// Another custom or judge step's scores, such as a trusted judge or a replicate.
+    Step { step: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Metric {
+    /// Arms: mean per-item difference from the base. Steps: mean distance from the reference.
+    MeanDiff,
+    /// Share of the pairs of arms the reference orders strictly that a step orders the same way.
+    PairwiseOrder,
+    /// Kendall's tau-b between a step's scores and the reference across arms, per item.
+    RankCorrelation,
+    /// Share of scores equal to the reference's.
+    Agreement,
+}
+
+impl Metric {
+    pub fn name(self) -> &'static str {
+        match self {
+            Metric::MeanDiff => "mean_diff",
+            Metric::PairwiseOrder => "pairwise_order",
+            Metric::RankCorrelation => "rank_correlation",
+            Metric::Agreement => "agreement",
+        }
+    }
+}
+
+impl Against {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Against::BaseArm {} => "base_arm",
+            Against::KnownOrder { .. } => "known_order",
+            Against::Labels { .. } => "labels",
+            Against::Step { .. } => "step",
+        }
+    }
+}
+
+/// The subject, reference, and metric combinations a result can compute.
+const COMPARISONS: &str = "arms against base_arm by mean_diff; steps against known_order by \
+                           pairwise_order or rank_correlation; steps against labels or a step by \
+                           any metric";
+
+fn supported(subject: Subject, against: &Against, metric: Metric) -> bool {
+    match (subject, against) {
+        (Subject::Arms, Against::BaseArm {}) => metric == Metric::MeanDiff,
+        (Subject::Steps, Against::KnownOrder { .. }) => {
+            matches!(metric, Metric::PairwiseOrder | Metric::RankCorrelation)
+        }
+        (Subject::Steps, Against::Labels { .. } | Against::Step { .. }) => true,
+        _ => false,
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -182,6 +279,58 @@ impl Plan {
         self.steps.iter().find(|step| step.kind == "judge")
     }
 
+    /// The plan's comparison, or, without one, each arm against the base by mean difference.
+    pub fn comparison(&self) -> Compare {
+        self.compare.clone().unwrap_or(Compare {
+            subject: Subject::Arms,
+            subjects: None,
+            against: Against::BaseArm {},
+            metric: Metric::MeanDiff,
+            score_field: None,
+        })
+    }
+
+    /// The field the comparison scores with: the plan's, else `score` for steps and the primary
+    /// metric for arms.
+    pub fn score_field(&self) -> String {
+        let compare = self.comparison();
+        compare
+            .score_field
+            .unwrap_or_else(|| match compare.subject {
+                Subject::Arms => self.primary_metric.clone(),
+                Subject::Steps => "score".to_string(),
+            })
+    }
+
+    /// The fields a step answers that a comparison can score with: a custom step's schema
+    /// fields, the judge step's metrics; none for the draft step.
+    fn scored_fields(step: &Step) -> Vec<String> {
+        match step.kind.as_str() {
+            "custom" => step.fields(),
+            "judge" => step.metrics.clone(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The arms or steps the comparison ranks, in plan order unless the plan lists them.
+    pub fn compare_subjects(&self) -> Vec<String> {
+        let compare = self.comparison();
+        if let Some(listed) = compare.subjects {
+            return listed;
+        }
+        let field = self.score_field();
+        match compare.subject {
+            Subject::Arms => self.arms.iter().skip(1).map(|arm| arm.id.clone()).collect(),
+            Subject::Steps => self
+                .steps
+                .iter()
+                .filter(|step| Self::scored_fields(step).contains(&field))
+                .filter(|step| !matches!(&compare.against, Against::Step { step: s } if s == &step.name))
+                .map(|step| step.name.clone())
+                .collect(),
+        }
+    }
+
     pub fn dataset_dir(&self) -> PathBuf {
         crate::state::expand_user(&self.dataset)
     }
@@ -213,7 +362,168 @@ impl Plan {
         self.check_arms(&mut problems);
         self.check_steps(&mut problems);
         self.check_exceptions(&mut problems);
+        self.check_compare(&mut problems);
         problems
+    }
+
+    fn check_compare(&self, problems: &mut Vec<Problem>) {
+        let Some(compare) = &self.compare else {
+            return;
+        };
+        if !supported(compare.subject, &compare.against, compare.metric) {
+            problems.push(problem(
+                "compare_mismatch",
+                format!(
+                    "compare ranks {} against {} by {}, which a result can't compute; it \
+                     computes {COMPARISONS}",
+                    match compare.subject {
+                        Subject::Arms => "arms",
+                        Subject::Steps => "steps",
+                    },
+                    compare.against.kind(),
+                    compare.metric.name()
+                ),
+            ));
+        }
+        let field = self.score_field();
+        if !NAME.is_match(&field) {
+            problems.push(problem(
+                "unknown_score_field",
+                format!("compare score_field {field:?} must be a lowercase field name"),
+            ));
+        }
+        let subjects = self.compare_subjects();
+        if subjects.is_empty() {
+            problems.push(problem(
+                "no_compare_subjects",
+                format!(
+                    "compare ranks nothing: list subjects, or set score_field to a field the \
+                     steps answer (it is {field})"
+                ),
+            ));
+        }
+        let mut seen = HashSet::new();
+        for subject in &subjects {
+            if !seen.insert(subject) {
+                problems.push(problem(
+                    "invalid_compare_subject",
+                    format!("compare lists {subject} twice"),
+                ));
+            }
+            match compare.subject {
+                Subject::Arms => self.check_arm_subject(subject, problems),
+                Subject::Steps => self.check_step_subject(subject, &field, problems),
+            }
+        }
+        if compare.subject == Subject::Arms
+            && let Some(judge) = self.judge()
+            && !judge.metrics.contains(&field)
+        {
+            problems.push(problem(
+                "unknown_score_field",
+                format!(
+                    "compare scores arms on {field}, which isn't one of the judge step's \
+                     metrics: {}",
+                    judge.metrics.join(", ")
+                ),
+            ));
+        }
+        match &compare.against {
+            Against::BaseArm {} => {}
+            Against::KnownOrder { order } => self.check_known_order(order, problems),
+            Against::Labels { field } => {
+                if !NAME.is_match(field) {
+                    problems.push(problem(
+                        "invalid_compare_reference",
+                        format!(
+                            "compare against labels needs the answers field holding each \
+                             item's correct score; {field:?} is not a field name"
+                        ),
+                    ));
+                }
+            }
+            Against::Step { step } => {
+                let scores = self
+                    .steps
+                    .iter()
+                    .find(|s| &s.name == step)
+                    .is_some_and(|s| Self::scored_fields(s).contains(&field));
+                if !scores || subjects.contains(step) {
+                    problems.push(problem(
+                        "invalid_compare_reference",
+                        format!(
+                            "compare against step {step} needs a custom or judge step that \
+                             answers {field} and isn't itself ranked"
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+
+    fn check_arm_subject(&self, subject: &str, problems: &mut Vec<Problem>) {
+        let base = self.arms.first().map(|arm| arm.id.as_str());
+        if Some(subject) == base {
+            problems.push(problem(
+                "invalid_compare_subject",
+                format!("compare ranks arms against the base arm {subject}, so it can't rank it"),
+            ));
+        } else if !self.arms.iter().any(|arm| arm.id == subject) {
+            problems.push(problem(
+                "unknown_compare_subject",
+                format!("compare lists {subject}, but there is no arm {subject}"),
+            ));
+        }
+    }
+
+    fn check_step_subject(&self, subject: &str, field: &str, problems: &mut Vec<Problem>) {
+        let Some(step) = self.steps.iter().find(|step| step.name == subject) else {
+            problems.push(problem(
+                "unknown_compare_subject",
+                format!("compare lists {subject}, but there is no step {subject}"),
+            ));
+            return;
+        };
+        if step.kind == "draft" {
+            problems.push(problem(
+                "invalid_compare_subject",
+                format!("compare ranks steps that score arms; {subject} is the draft step"),
+            ));
+        } else if !Self::scored_fields(step).iter().any(|known| known == field) {
+            problems.push(problem(
+                "unknown_score_field",
+                format!(
+                    "compare scores step {subject} on {field}, but it answers only {}",
+                    Self::scored_fields(step).join(", ")
+                ),
+            ));
+        }
+    }
+
+    fn check_known_order(&self, order: &[Vec<String>], problems: &mut Vec<Problem>) {
+        let listed: Vec<&String> = order.iter().flatten().collect();
+        let unique: HashSet<&String> = listed.iter().copied().collect();
+        let arms: HashSet<&String> = self.arms.iter().map(|arm| &arm.id).collect();
+        let reason = if order.len() < 2 || order.iter().any(Vec::is_empty) {
+            Some("needs at least two rungs, none empty".to_string())
+        } else if unique.len() != listed.len() {
+            Some("lists an arm twice".to_string())
+        } else if let Some(unknown) = listed.iter().find(|arm| !arms.contains(*arm)) {
+            Some(format!("lists {unknown}, which is no arm"))
+        } else if unique.len() != arms.len() {
+            Some("must list every arm once".to_string())
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
+            problems.push(problem(
+                "invalid_known_order",
+                format!(
+                    "compare's known order, best first with tied arms in one list such as \
+                     [[\"verbatim\", \"paraphrase\"], [\"partial\"]], {reason}"
+                ),
+            ));
+        }
     }
 
     fn check_arms(&self, problems: &mut Vec<Problem>) {
@@ -765,6 +1075,218 @@ mod tests {
             let found = codes(&plan);
             assert!(found.contains(&code), "expected {code}, found {found:?}");
         }
+    }
+
+    /// A judge study: three fixture arms, a quality ladder, scored by two custom judge steps
+    /// and the judge step, all on `closeness`.
+    fn study(compare: Value) -> Value {
+        let judge_step = |name: &str| {
+            json!({"name": name, "type": "custom", "provider": "devin", "model": name,
+                   "prompt": "Score {{draft.reply}}",
+                   "schema": {"type": "object", "properties": {"closeness": {}, "why": {}}}})
+        };
+        with(&[
+            (
+                "/arms",
+                json!([{"id": "worst"}, {"id": "best"}, {"id": "same"}, {"id": "mid"}]),
+            ),
+            (
+                "/steps",
+                json!([
+                    step("draft", "draft"),
+                    {"name": "judge", "type": "judge", "provider": "devin", "model": "m",
+                     "judges": 1, "metrics": ["closeness"]},
+                    judge_step("j_a"),
+                    judge_step("j_b"),
+                ]),
+            ),
+            ("/primary_metric", json!("closeness")),
+            ("/compare", compare),
+        ])
+    }
+
+    fn ladder() -> Value {
+        json!({"kind": "known_order", "order": [["best", "same"], ["mid"], ["worst"]]})
+    }
+
+    #[test]
+    fn a_plan_without_compare_ranks_arms_against_the_base() {
+        let plan = Plan::parse(&valid()).unwrap();
+        assert_eq!(plan.comparison().subject, Subject::Arms);
+        assert_eq!(plan.comparison().against, Against::BaseArm {});
+        assert_eq!(plan.comparison().metric, Metric::MeanDiff);
+        assert_eq!(plan.score_field(), "reasoning");
+        assert_eq!(plan.compare_subjects(), ["labeled"]);
+    }
+
+    #[test]
+    fn a_judge_study_ranks_every_step_that_answers_the_score_field() {
+        let compare = json!({"subject": "steps", "against": ladder(),
+                             "metric": "pairwise_order", "score_field": "closeness"});
+        let plan = Plan::parse(&study(compare)).unwrap();
+        assert_eq!(plan.check(), Vec::<Problem>::new());
+        assert_eq!(plan.compare_subjects(), ["judge", "j_a", "j_b"]);
+        let against_j_b = json!({"subject": "steps", "against": {"kind": "step", "step": "j_b"},
+                                 "metric": "agreement", "score_field": "closeness"});
+        let plan = Plan::parse(&study(against_j_b)).unwrap();
+        assert_eq!(plan.check(), Vec::<Problem>::new());
+        assert_eq!(plan.compare_subjects(), ["judge", "j_a"]);
+    }
+
+    #[test]
+    fn each_compare_problem_has_its_own_code() {
+        let steps = |against: Value, metric: &str, extra: &[(&str, Value)]| {
+            let mut compare = json!({"subject": "steps", "against": against, "metric": metric,
+                                     "score_field": "closeness"});
+            for (key, value) in extra {
+                compare[key] = value.clone();
+            }
+            study(compare)
+        };
+        let order = |order: Value| json!({"kind": "known_order", "order": order});
+        let cases: Vec<(&str, Value)> = vec![
+            (
+                "compare_mismatch",
+                steps(json!({"kind": "base_arm"}), "mean_diff", &[]),
+            ),
+            ("compare_mismatch", steps(ladder(), "agreement", &[])),
+            (
+                "compare_mismatch",
+                study(json!({"subject": "arms", "against": ladder(), "metric": "pairwise_order"})),
+            ),
+            (
+                "unknown_compare_subject",
+                steps(ladder(), "pairwise_order", &[("subjects", json!(["j_c"]))]),
+            ),
+            (
+                "invalid_compare_subject",
+                steps(
+                    ladder(),
+                    "pairwise_order",
+                    &[("subjects", json!(["draft"]))],
+                ),
+            ),
+            (
+                "invalid_compare_subject",
+                steps(
+                    ladder(),
+                    "pairwise_order",
+                    &[("subjects", json!(["j_a", "j_a"]))],
+                ),
+            ),
+            (
+                "invalid_compare_subject",
+                study(json!({"subject": "arms", "subjects": ["worst"],
+                             "against": {"kind": "base_arm"}, "metric": "mean_diff"})),
+            ),
+            (
+                "unknown_compare_subject",
+                study(json!({"subject": "arms", "subjects": ["nope"],
+                             "against": {"kind": "base_arm"}, "metric": "mean_diff"})),
+            ),
+            (
+                "unknown_score_field",
+                study(json!({"subject": "arms", "against": {"kind": "base_arm"},
+                             "metric": "mean_diff", "score_field": "tone"})),
+            ),
+            (
+                "unknown_score_field",
+                steps(
+                    ladder(),
+                    "pairwise_order",
+                    &[
+                        ("subjects", json!(["j_a"])),
+                        ("score_field", json!("why_not")),
+                    ],
+                ),
+            ),
+            (
+                "no_compare_subjects",
+                steps(
+                    ladder(),
+                    "pairwise_order",
+                    &[("score_field", json!("score"))],
+                ),
+            ),
+            (
+                "invalid_known_order",
+                steps(
+                    order(json!([["best", "same", "mid", "worst"]])),
+                    "pairwise_order",
+                    &[],
+                ),
+            ),
+            (
+                "invalid_known_order",
+                steps(
+                    order(json!([["best"], [], ["same", "mid", "worst"]])),
+                    "pairwise_order",
+                    &[],
+                ),
+            ),
+            (
+                "invalid_known_order",
+                steps(
+                    order(json!([["best", "same"], ["mid", "best"], ["worst"]])),
+                    "pairwise_order",
+                    &[],
+                ),
+            ),
+            (
+                "invalid_known_order",
+                steps(
+                    order(json!([["best", "same"], ["mid"], ["nope"]])),
+                    "pairwise_order",
+                    &[],
+                ),
+            ),
+            (
+                "invalid_known_order",
+                steps(
+                    order(json!([["best", "same"], ["mid"]])),
+                    "pairwise_order",
+                    &[],
+                ),
+            ),
+            (
+                "invalid_compare_reference",
+                steps(
+                    json!({"kind": "labels", "field": "Real Score"}),
+                    "agreement",
+                    &[],
+                ),
+            ),
+            (
+                "invalid_compare_reference",
+                steps(json!({"kind": "step", "step": "draft"}), "agreement", &[]),
+            ),
+            (
+                "invalid_compare_reference",
+                steps(
+                    json!({"kind": "step", "step": "j_b"}),
+                    "agreement",
+                    &[("subjects", json!(["j_a", "j_b"]))],
+                ),
+            ),
+        ];
+        for (code, plan) in cases {
+            let found = codes(&plan);
+            assert!(
+                found.contains(&code),
+                "expected {code}, found {found:?} in {plan}"
+            );
+        }
+        let unknown = study(json!({"subject": "steps", "against": ladder(),
+                                   "metric": "pairwise_order", "by": "x"}));
+        assert_eq!(Plan::parse(&unknown).unwrap_err().code, "invalid_plan");
+        let unknown_kind = steps(json!({"kind": "vibes"}), "agreement", &[]);
+        assert_eq!(Plan::parse(&unknown_kind).unwrap_err().code, "invalid_plan");
+        let extra_key = steps(
+            json!({"kind": "base_arm", "arm": "worst"}),
+            "mean_diff",
+            &[],
+        );
+        assert_eq!(Plan::parse(&extra_key).unwrap_err().code, "invalid_plan");
     }
 
     #[test]
