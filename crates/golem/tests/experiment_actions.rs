@@ -503,3 +503,63 @@ fn an_agent_attaches_a_checked_view_to_a_result_and_removes_it() {
     assert_eq!(again.code, 1);
     assert!(again.err.contains("no attached view"), "{}", again.err);
 }
+
+#[test]
+fn experiment_compare_checks_the_metrics_the_goal_picks() {
+    let plugin = Plugin::bare();
+    plugin.run(&["experiments"]).json();
+    let plan = json!({
+        "question": "Which judge orders the ladder?", "dataset": "/data", "split": "tune",
+        "pilot_items": 1, "arms": [{"id": "bad"}, {"id": "good"}],
+        "steps": [
+            {"name": "draft", "type": "draft", "provider": "devin", "model": "m"},
+            {"name": "judge", "type": "judge", "provider": "devin", "model": "m",
+             "judges": 1, "metrics": ["score"]},
+        ],
+        "primary_metric": "score",
+    });
+    let result = json!({"base": "bad", "primary_metric": "score", "comparison": null,
+                        "rows": [], "calls": {"total": 0, "succeeded": 0, "failed": 0},
+                        "ran_without": []});
+    rusqlite::Connection::open(plugin.db())
+        .unwrap()
+        .execute(
+            "INSERT INTO experiments (experiment_id, status, created_at, plan, pinned_plan, \
+             plan_revision, result) VALUES ('exp-study', 'done', '2026-12-04T00:00:00+00:00', ?, \
+             '{}', 1, ?)",
+            (plan.to_string(), result.to_string()),
+        )
+        .unwrap();
+    let compare = |metrics: Value| {
+        json!({"subject": "steps", "metrics": metrics,
+               "against": {"kind": "known_order", "order": [["good"], ["bad"]]}})
+        .to_string()
+    };
+    let refused = plugin.run(&[
+        "experiment-compare",
+        "--item",
+        "exp-study",
+        &compare(json!(["separation", "correlation"])),
+    ]);
+    assert_eq!(refused.code, 1);
+    assert!(refused.err.contains("compare_mismatch"), "{}", refused.err);
+    assert!(
+        !plugin
+            .state()
+            .join("experiments/exp-study/compare.json")
+            .exists()
+    );
+    let compared = plugin
+        .run(&[
+            "experiment-compare",
+            "--item",
+            "exp-study",
+            &compare(json!(["separation", "pairwise_order"])),
+        ])
+        .json();
+    assert_eq!(
+        compared["compare"]["metrics"],
+        json!(["separation", "pairwise_order"])
+    );
+    assert_eq!(compared["leaderboard"]["metric_default"], "separation");
+}

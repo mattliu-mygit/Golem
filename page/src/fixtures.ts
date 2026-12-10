@@ -934,9 +934,13 @@ export const AGENT_TABLE_VIEW: ExperimentView = {
   },
 };
 
-/** What experiment-results prints for judgeStudyCard: the views Golem builds for this leaderboard
+/** What experiment-results prints for judgeStudyCard: the leaderboard with one metric (a plan
+ * listing `metrics: ["pairwise_order"]`), the views Golem builds for it
  * (crates/golem/src/experiments/views.rs, as its pairwise-order test ranks them), and the
- * agent's table. */
+ * agent's table. Golem now builds `ditto_view` 2 views (a ranking with `metrics` and rows'
+ * `by_metric`, a dist, an agreement matrix, a cost scatter), which solid-ditto 0.2.0 rejects
+ * until Ditto 0.3.0 lands; these fixture views stay in version 1 so the page tests check how the
+ * page draws views with the Ditto it has. */
 export function judgeStudyResults(card: ExperimentCard): VizResults {
   const note = "95% ranges come from resampling items (4,000 resamples); agreement's from the Wilson interval.";
   const metric = { label: "rung pairs ordered right", unit: "share", better: "higher" as const };
@@ -944,15 +948,17 @@ export function judgeStudyResults(card: ExperimentCard): VizResults {
   return {
     ...experimentResults(card),
     accepted: [],
-    compare: { subject: "steps", subjects: ["judge", "j_a", "j_b"], against: { kind: "known_order", order }, metric: "pairwise_order", score_field: "closeness" },
+    compare: { subject: "steps", subjects: ["judge", "j_a", "j_b"], against: { kind: "known_order", order }, metric: "pairwise_order", metrics: ["pairwise_order"], score_field: "closeness" },
     leaderboard: {
       subject: "steps",
       metric: { id: "pairwise_order", ...metric },
+      metrics: [{ id: "pairwise_order", ...metric }],
+      metric_default: "pairwise_order",
       reference: { kind: "known_order", label: "the known order", value: null },
       rows: [
-        { id: "j_a", label: "m (j_a)", provider: "devin", model: "m", value: 0.93, interval: [0.8, 1], n: 2, verdict: "good", words: "best", detail: { right: 9, ties: 1, wrong: 0 } },
-        { id: "j_b", label: "m (j_b)", provider: "devin", model: "m", value: 0.9, interval: [0.8, 1], n: 2, verdict: "good", words: "within noise of the best", detail: { right: 9, ties: 0, wrong: 1 } },
-        { id: "judge", label: "panel", provider: "devin", model: "panel", value: 0, interval: [0, 0], n: 2, verdict: "bad", words: "behind the best", detail: { right: 0, ties: 10, wrong: 0 } },
+        { id: "j_a", label: "m (j_a)", provider: "devin", model: "m", value: 0.93, interval: [0.8, 1], n: 2, verdict: "good", words: "best", detail: { right: 9, ties: 1, wrong: 0 }, by_metric: { pairwise_order: { value: 0.93, interval: [0.8, 1], n: 2, rank_range: [1, 2], tone: "inconclusive" } } },
+        { id: "j_b", label: "m (j_b)", provider: "devin", model: "m", value: 0.9, interval: [0.8, 1], n: 2, verdict: "good", words: "within noise of the best", detail: { right: 9, ties: 0, wrong: 1 }, by_metric: { pairwise_order: { value: 0.9, interval: [0.8, 1], n: 2, rank_range: [1, 2], tone: "inconclusive" } } },
+        { id: "judge", label: "panel", provider: "devin", model: "panel", value: 0, interval: [0, 0], n: 2, verdict: "bad", words: "behind the best", detail: { right: 0, ties: 10, wrong: 0 }, by_metric: { pairwise_order: { value: 0, interval: [0, 0], n: 2, rank_range: [3, 3], tone: "worse" } } },
       ],
     },
     ladder: {

@@ -91,13 +91,15 @@ pub struct Call {
     pub attempt: i64,
 }
 
-/// A succeeded call's step, item, arm (none for a judge call), and recorded result.
+/// A succeeded call's step, item, arm (none for a judge call), recorded result, and how long its
+/// succeeded attempt took.
 #[derive(Debug, Clone)]
 pub struct CallResult {
     pub step: String,
     pub item: String,
     pub arm: Option<String>,
     pub result: Value,
+    pub duration_ms: Option<i64>,
 }
 
 /// What identifies a call's row.
@@ -530,7 +532,7 @@ impl ExperimentStore {
     pub fn succeeded_calls(&self, id: &str) -> StoreResult<Vec<CallResult>> {
         let connection = self.lock();
         let mut statement = connection.prepare(
-            "SELECT step, item_id, arm_id, result_json FROM experiment_calls \
+            "SELECT step, item_id, arm_id, result_json, duration_ms FROM experiment_calls \
              WHERE experiment_id = ? AND status = 'succeeded' ORDER BY call_id",
         )?;
         let rows = statement.query_map(params![id], |row| {
@@ -540,6 +542,7 @@ impl ExperimentStore {
                 item: row.get(1)?,
                 arm: row.get(2)?,
                 result: serde_json::from_str(&text).unwrap_or_default(),
+                duration_ms: row.get(4)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)

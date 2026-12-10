@@ -1,21 +1,28 @@
-//! An experiment's chart views, in the JSON format Ditto's viz components draw (`ditto_view` 1, one
-//! of seven kinds, a title, a one-sentence summary, the metric, and the kind's data). Golem
-//! builds some from the result's leaderboard: `intervals` for arms against the base, `ranking`
-//! for ranked steps, and `ladder` when steps are ranked against a known order. An agent attaches
-//! others with `experiment-view-add`, which checks the envelope and saves them in the experiment's
-//! folder as `views.json`; Ditto checks each kind's data when it draws it.
+//! An experiment's chart views, in the JSON format Ditto's viz components draw (`ditto_view` 2:
+//! one of ten kinds, a title, a one-sentence summary, a `metric` or several `metrics` with a
+//! `metric_default`, and the kind's data). Golem builds some from the result's leaderboard:
+//! `intervals` for arms against the base; for ranked steps, a `ranking` the reader re-sorts by
+//! any metric the comparison computed, the `ladder` against a known order, a `dist` of every
+//! step's item scores per rung, a `heatmap` matrix of how often each pair of steps agree, and a
+//! `scatter` of quality against cost or time per item. Golem computes every statistic, including
+//! rank ranges and tones per metric; Ditto only draws them. An agent attaches other views with
+//! `experiment-view-add`, which checks the envelope and saves them in the experiment's folder as
+//! `views.json`; Ditto checks each kind's data when it draws it. Ditto 0.2.0 draws only
+//! `ditto_view` 1; version 2 needs Ditto 0.3.0.
 
 use std::path::Path;
 
 use serde_json::{Map, Value, json};
 
 use super::actions::{experiment, folder, open};
-use super::compare::Ranked;
+use super::compare::{AGREE_WITHIN, RESAMPLES, Ranked, StepCost, Study};
 use super::plan::{Problem, problem};
 use crate::failure::{Result, refused};
 use crate::runs::store::getrandom;
 
-pub const KINDS: [&str; 8] = [
+/// The view format Golem builds; agents may attach 1 or 2.
+const VERSION: u64 = 2;
+pub const KINDS: [&str; 10] = [
     "experiment",
     "ranking",
     "intervals",
@@ -24,13 +31,19 @@ pub const KINDS: [&str; 8] = [
     "series",
     "scatter",
     "table",
+    "dist",
+    "bump",
 ];
-const FIELDS: [&str; 7] = [
+/// Kinds Ditto draws only from `ditto_view` 2.
+const VERSION_2_KINDS: [&str; 2] = ["dist", "bump"];
+const FIELDS: [&str; 9] = [
     "ditto_view",
     "kind",
     "title",
     "summary",
     "metric",
+    "metrics",
+    "metric_default",
     "data",
     "note",
 ];
@@ -41,6 +54,10 @@ const LABEL_CHARS: usize = 80;
 const SUMMARY_CHARS: usize = 600;
 const LADDER_MEMBERS: usize = 40;
 const LADDER_RUNGS: usize = 12;
+/// The most steps a `dist` view facets; past that the small multiples are unreadable.
+const DIST_MEMBERS: usize = 40;
+/// Thinking levels a model ID may end with, lowest first, which a cost scatter joins in order.
+const LEVELS: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 const FILE: &str = "views.json";
 
 fn clip(text: &str, chars: usize) -> String {
@@ -56,6 +73,34 @@ fn tone(row: &Value) -> &str {
     row["verdict"].as_str().unwrap_or("neutral")
 }
 
+fn text(value: &Value) -> &str {
+    value.as_str().unwrap_or_default()
+}
+
+/// A leaderboard tone in Ditto's words: better is good, worse is bad, the rest neutral.
+fn ditto_tone(tone: &Value) -> &'static str {
+    match tone.as_str() {
+        Some("better") => "good",
+        Some("worse") => "bad",
+        _ => "neutral",
+    }
+}
+
+/// A leaderboard metric as a view's metric: its range for shares and correlations, and how its
+/// interval was made.
+fn view_metric(metric: &Value, items: u64) -> Value {
+    let mut out = json!({"id": metric["id"], "label": metric["label"], "unit": metric["unit"],
+                         "better": metric["better"],
+                         "interval": {"level": 0.95,
+                                      "method": format!("resampling the {items} items")}});
+    match text(&metric["unit"]) {
+        "share" => (out["min"], out["max"]) = (json!(0), json!(1)),
+        "tau-b" | "r" => (out["min"], out["max"]) = (json!(-1), json!(1)),
+        _ => {}
+    }
+    out
+}
+
 /// The views Golem builds from a ranking, each `{id, source: "golem", view}`.
 pub fn built(ranked: &Ranked) -> Vec<Value> {
     let board = &ranked.leaderboard;
@@ -69,34 +114,32 @@ pub fn built(ranked: &Ranked) -> Vec<Value> {
     if rows.is_empty() {
         return Vec::new();
     }
-    let view_rows: Vec<Value> = rows
-        .iter()
-        .map(|row| {
-            let mut out = json!({
-                "id": row["id"], "label": clip(row["label"].as_str().unwrap_or_default(), LABEL_CHARS),
-                "value": row["value"], "n": row["n"], "tone": tone(row), "words": row["words"],
-            });
-            if let Some([lo, hi]) = row["interval"].as_array().map(Vec::as_slice) {
-                out["lo"] = lo.clone();
-                out["hi"] = hi.clone();
-            }
-            out
-        })
-        .collect();
-    let view_metric = json!({"label": metric["label"], "unit": metric["unit"],
-                             "better": metric["better"]});
-    let note = "95% ranges come from resampling items (4,000 resamples); agreement's from the \
-                Wilson interval.";
+    let note = format!(
+        "95% ranges come from resampling items ({} resamples); a rank range spans the ranks a \
+         row could hold among rows whose ranges overlap its own.",
+        thousands(RESAMPLES)
+    );
     let mut views = Vec::new();
     if board["subject"] == "arms" {
-        let reference = board["reference"]["label"]
-            .as_str()
-            .unwrap_or_default()
-            .trim_start_matches("base arm ");
+        let view_rows: Vec<Value> = rows
+            .iter()
+            .map(|row| {
+                let mut out = json!({
+                    "id": row["id"], "label": clip(text(&row["label"]), LABEL_CHARS),
+                    "value": row["value"], "n": row["n"], "tone": tone(row), "words": row["words"],
+                });
+                if let Some([lo, hi]) = row["interval"].as_array().map(Vec::as_slice) {
+                    out["lo"] = lo.clone();
+                    out["hi"] = hi.clone();
+                }
+                out
+            })
+            .collect();
+        let reference = text(&board["reference"]["label"]).trim_start_matches("base arm ");
         let beat: Vec<&str> = rows
             .iter()
             .filter(|row| tone(row) == "good")
-            .filter_map(|row| row["label"].as_str())
+            .map(|row| text(&row["label"]))
             .collect();
         let summary = if beat.is_empty() {
             format!("No arm beats {reference} beyond noise.")
@@ -111,68 +154,368 @@ pub fn built(ranked: &Ranked) -> Vec<Value> {
         views.push(entry(
             "golem-intervals",
             json!({
-                "ditto_view": 1, "kind": "intervals",
+                "ditto_view": VERSION, "kind": "intervals",
                 "title": clip(&format!("Each arm against {reference}"), 120),
-                "summary": clip(&summary, SUMMARY_CHARS), "metric": view_metric, "note": note,
+                "summary": clip(&summary, SUMMARY_CHARS),
+                "metric": {"label": metric["label"], "unit": metric["unit"],
+                           "better": metric["better"]},
+                "note": note,
                 "data": {"reference": {"value": 0, "label": clip(&format!("same as {reference}"), LABEL_CHARS)},
                          "rows": view_rows},
             }),
         ));
         return views;
     }
-    let (best, last) = (rows[0], rows[rows.len() - 1]);
-    let within = rows.iter().filter(|row| tone(row) == "good").count();
-    let value = |row: &Value| format!("{:.2}", row["value"].as_f64().unwrap_or_default());
-    let summary = format!(
-        "{} ranks first at {} and {} last at {}. {within} of {} steps are within noise of the \
-         best, over {} items.",
-        best["label"].as_str().unwrap_or_default(),
-        value(best),
-        last["label"].as_str().unwrap_or_default(),
-        value(last),
-        rows.len(),
-        best["n"],
-    );
-    views.push(entry(
-        "golem-ranking",
-        json!({
-            "ditto_view": 1, "kind": "ranking",
-            "title": clip(&format!("Steps by {}", metric["label"].as_str().unwrap_or_default()), 120),
-            "summary": clip(&summary, SUMMARY_CHARS), "metric": view_metric, "note": note,
-            "data": {"rows": view_rows},
-        }),
-    ));
+    views.push(entry("golem-ranking", ranking(board, &rows, &note)));
+    let (best, label) = (rows[0], text(&metric["label"]));
     let ladder = &ranked.ladder;
     let members = ladder["rows"].as_array().map_or(0, Vec::len);
     let rungs = ladder["order"].as_array().map_or(0, Vec::len);
     if rungs > 0 && members <= LADDER_MEMBERS && rungs <= LADDER_RUNGS {
-        let field = ladder["field"].as_str().unwrap_or_default();
+        let field = text(&ladder["field"]);
         let members: Vec<Value> = ladder["rows"]
             .as_array()
             .into_iter()
             .flatten()
             .map(|row| {
                 json!({"id": row["id"], "values": row["values"],
-                       "label": clip(row["label"].as_str().unwrap_or_default(), LABEL_CHARS)})
+                       "label": clip(text(&row["label"]), LABEL_CHARS)})
             })
             .collect();
         views.push(entry(
             "golem-ladder",
             json!({
-                "ditto_view": 1, "kind": "ladder",
+                "ditto_view": VERSION, "kind": "ladder",
                 "title": clip(&format!("Each step's mean {field} per rung of the known order"), 120),
                 "summary": clip(&format!(
                     "Mean {field} per arm, best rung first; a lower rung scored above a higher one \
-                     is out of order. {} leads by {}.",
-                    best["label"].as_str().unwrap_or_default(),
-                    metric["label"].as_str().unwrap_or_default()
+                     is out of order. {} leads by {label}.",
+                    text(&best["label"]),
                 ), SUMMARY_CHARS),
                 "metric": {"label": field, "better": "higher"},
                 "data": {"order": ladder["order"], "members": members},
             }),
         ));
     }
+    if let Some(study) = &ranked.study {
+        views.extend(dist(study));
+        views.extend(agreement(study));
+        views.extend(cost_scatter(study, metric));
+    }
     views
+}
+
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+/// "4,000"
+fn thousands(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+/// The ranked steps with every metric the comparison computed; the reader picks one, the
+/// default first.
+fn ranking(board: &Value, rows: &[&Value], note: &str) -> Value {
+    let metric = &board["metric"];
+    let items = rows
+        .iter()
+        .filter_map(|row| row["n"].as_u64())
+        .max()
+        .unwrap_or(0);
+    let metrics: Vec<Value> = board["metrics"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|m| view_metric(m, items))
+        .collect();
+    let view_rows: Vec<Value> = rows
+        .iter()
+        .map(|row| {
+            let by_metric: Map<String, Value> = row["by_metric"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .map(|(id, measured)| {
+                    if measured["value"].is_null() {
+                        return (id.clone(), Value::Null);
+                    }
+                    let tone = ditto_tone(&measured["tone"]);
+                    let mut out = json!({
+                        "value": measured["value"], "n": measured["n"], "tone": tone,
+                        "rank_range": measured["rank_range"],
+                        "words": match measured["tone"].as_str() {
+                            Some("better") => "ahead beyond noise",
+                            Some("worse") => "behind the leader beyond noise",
+                            _ => "within noise of the leader",
+                        },
+                    });
+                    if let Some([lo, hi]) = measured["interval"].as_array().map(Vec::as_slice) {
+                        out["lo"] = lo.clone();
+                        out["hi"] = hi.clone();
+                    }
+                    (id.clone(), out)
+                })
+                .collect();
+            json!({"id": row["id"], "label": clip(text(&row["label"]), LABEL_CHARS),
+                   "by_metric": by_metric})
+        })
+        .collect();
+    let (best, last) = (rows[0], rows[rows.len() - 1]);
+    let within = rows.iter().filter(|row| tone(row) == "good").count();
+    let value = |row: &Value| format!("{:.2}", row["value"].as_f64().unwrap_or_default());
+    let summary = format!(
+        "By {}, {} ranks first at {} and {} last at {}. {within} of {} steps are within noise of \
+         the best, over {} items.",
+        text(&metric["label"]),
+        text(&best["label"]),
+        value(best),
+        text(&last["label"]),
+        value(last),
+        rows.len(),
+        best["n"],
+    );
+    json!({
+        "ditto_view": VERSION, "kind": "ranking",
+        "title": "Steps ranked by the metric you pick",
+        "summary": clip(&summary, SUMMARY_CHARS), "metrics": metrics,
+        "metric_default": board["metric_default"], "note": note,
+        "data": {"rows": view_rows},
+    })
+}
+
+/// Every item's score from each step, one row per step and rung, faceted by step in leaderboard
+/// order; only against a known order and for at most `DIST_MEMBERS` steps.
+fn dist(study: &Study) -> Option<Value> {
+    if study.spread.is_empty() || study.spread.len() > DIST_MEMBERS {
+        return None;
+    }
+    let field = &study.field;
+    let rows: Vec<Value> = study
+        .spread
+        .iter()
+        .flat_map(|step| {
+            let facet = clip(&step.label, LABEL_CHARS);
+            step.rungs
+                .iter()
+                .filter(|(_, scores)| !scores.is_empty())
+                .map(move |(arms, scores)| {
+                    json!({"id": format!("{}/{}", step.id, arms.join("+")),
+                           "label": clip(&arms.join(", "), LABEL_CHARS), "facet": facet,
+                           "values": scores})
+                })
+        })
+        .collect();
+    Some(entry(
+        "golem-dist",
+        json!({
+            "ditto_view": VERSION, "kind": "dist",
+            "title": clip(&format!("Every item's {field} from each step, by rung"), 120),
+            "summary": clip(&format!(
+                "Each dot is one item's {field} for one rung, best rung first, so a step that \
+                 separates rungs shows apart clusters; {} first, the leader by the default metric.",
+                study.spread[0].label
+            ), SUMMARY_CHARS),
+            "metric": {"label": field, "better": "higher"},
+            "data": {"mode": "points", "facet_label": "step", "rows": rows},
+        }),
+    ))
+}
+
+/// How often each pair of steps scores the same items and arms within half a point, with the
+/// weighted kappa as a second cell metric, steps ordered so agreeing ones sit together.
+fn agreement(study: &Study) -> Option<Value> {
+    let matrix = study.agreement.as_ref()?;
+    let field = &study.field;
+    let labels: Vec<String> = matrix
+        .labels
+        .iter()
+        .map(|label| clip(label, LABEL_CHARS))
+        .collect();
+    let cells: Vec<Vec<Value>> = matrix
+        .cells
+        .iter()
+        .map(|row| {
+            row.iter()
+                .map(|cell| match cell {
+                    Some(pair) => json!({"by_metric": {"within_half": pair.within,
+                                                       "kappa": pair.kappa},
+                                         "n": pair.n}),
+                    None => Value::Null,
+                })
+                .collect()
+        })
+        .collect();
+    let mut pairs: Vec<(f64, usize, usize)> = Vec::new();
+    for (i, row) in matrix.cells.iter().enumerate() {
+        for (j, cell) in row.iter().enumerate().skip(i + 1) {
+            if let Some(pair) = cell {
+                pairs.push((pair.within, i, j));
+            }
+        }
+    }
+    pairs.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let describe = |(share, i, j): (f64, usize, usize)| {
+        format!("{} and {} ({:.0}%)", labels[i], labels[j], share * 100.0)
+    };
+    let summary = match (pairs.first(), pairs.last()) {
+        (Some(most), Some(least)) if pairs.len() > 1 => format!(
+            "Most alike: {}; least alike: {}, as the share of {field} scores within \
+             {AGREE_WITHIN} of each other.",
+            describe(*most),
+            describe(*least)
+        ),
+        (Some(only), _) => format!(
+            "{} score {field} within {AGREE_WITHIN} of each other on {:.0}% of shared scores.",
+            labels[only.1].clone() + " and " + &labels[only.2],
+            only.0 * 100.0
+        ),
+        _ => format!("No two steps scored the same item and arm on {field}."),
+    };
+    Some(entry(
+        "golem-agreement",
+        json!({
+            "ditto_view": VERSION, "kind": "heatmap",
+            "title": clip(&format!("How often each pair of steps agree on {field}"), 120),
+            "summary": clip(&summary, SUMMARY_CHARS),
+            "metrics": [
+                {"id": "within_half", "label": format!("scores within {AGREE_WITHIN}"),
+                 "unit": "share", "better": "higher", "min": 0, "max": 1},
+                {"id": "kappa", "label": "weighted kappa (quadratic)", "better": "higher",
+                 "min": -1, "max": 1},
+            ],
+            "metric_default": "within_half",
+            "note": "Raw agreement and kappa differ when most scores are the same value; read both.",
+            "data": {"mode": "matrix", "symmetric": true, "rows": labels, "columns": labels,
+                     "row_label": "step", "column_label": "step", "cells": cells},
+        }),
+    ))
+}
+
+/// A model ID's family and thinking level, from a level suffix such as `-medium`.
+fn family(model: &str) -> Option<(&str, usize)> {
+    let (family, level) = model.rsplit_once('-')?;
+    Some((family, LEVELS.iter().position(|l| *l == level)?))
+}
+
+/// Each step's default-metric value against its cost per item (when every step's calls recorded
+/// cost) or time per item, on a log x axis, with the Pareto frontier flagged and each model
+/// family's thinking levels joined in order.
+fn cost_scatter(study: &Study, metric: &Value) -> Option<Value> {
+    let valued: Vec<&StepCost> = study
+        .costs
+        .iter()
+        .filter(|cost| cost.value.is_some())
+        .collect();
+    let by_cost = valued.iter().all(|cost| cost.usd_per_item.is_some());
+    let x_of = |cost: &StepCost| {
+        if by_cost {
+            cost.usd_per_item
+        } else {
+            cost.seconds_per_item
+        }
+        .filter(|x| *x > 0.0)
+    };
+    let mut points: Vec<(&StepCost, f64, f64)> = valued
+        .iter()
+        .filter_map(|cost| Some((*cost, x_of(cost)?, cost.value?)))
+        .collect();
+    if points.len() < 2 {
+        return None;
+    }
+    let higher = metric["better"] != "lower";
+    let beats = |a: (f64, f64), b: (f64, f64)| {
+        let y_ok = if higher { a.1 >= b.1 } else { a.1 <= b.1 };
+        a.0 <= b.0 && y_ok && (a.0 < b.0 || a.1 != b.1)
+    };
+    // A family joins in level order only when it has two or more points. One model under two
+    // providers' steps, or a replicate step, joins the family at the same level.
+    fn key(cost: &StepCost) -> Option<(&str, usize)> {
+        family(&cost.model)
+    }
+    points.sort_by(|a, b| match (key(a.0), key(b.0)) {
+        (Some(x), Some(y)) => x.cmp(&y).then(a.0.id.cmp(&b.0.id)),
+        (x, y) => y.is_some().cmp(&x.is_some()).then(a.0.id.cmp(&b.0.id)),
+    });
+    let family_size = |name: &str| {
+        points
+            .iter()
+            .filter(|(cost, _, _)| key(cost).is_some_and(|(f, _)| f == name))
+            .count()
+    };
+    let view_points: Vec<Value> = points
+        .iter()
+        .map(|(cost, x, y)| {
+            let on = !points.iter().any(|(_, ox, oy)| beats((*ox, *oy), (*x, *y)));
+            let mut point = json!({"id": cost.id, "x": x, "y": y,
+                                   "label": clip(&cost.label, LABEL_CHARS), "frontier": on});
+            if let Some((lo, hi)) = cost.interval {
+                point["y_lo"] = json!(lo);
+                point["y_hi"] = json!(hi);
+            }
+            if let Some((name, _)) = key(cost)
+                && family_size(name) > 1
+            {
+                point["group"] = json!(name);
+            }
+            point
+        })
+        .collect();
+    let connected = view_points.iter().any(|point| point["group"].is_string());
+    let on: Vec<&str> = view_points
+        .iter()
+        .filter(|point| point["frontier"] == true)
+        .map(|point| text(&point["label"]))
+        .collect();
+    let (x_axis, per) = if by_cost {
+        (
+            json!({"label": "cost per item", "unit": "USD", "scale": "log", "better": "lower"}),
+            "cheaper",
+        )
+    } else {
+        (
+            json!({"label": "time per item", "unit": "seconds", "scale": "log", "better": "lower"}),
+            "faster",
+        )
+    };
+    let mut data = json!({
+        "x": x_axis,
+        "y": {"label": metric["label"], "unit": metric["unit"], "better": metric["better"]},
+        "frontier": true, "labels": "frontier", "points": view_points,
+    });
+    if connected {
+        data["connect"] = json!("group");
+    }
+    Some(entry(
+        "golem-cost",
+        json!({
+            "ditto_view": VERSION, "kind": "scatter",
+            "title": clip(&capitalized(&format!("{} against {}", text(&metric["label"]),
+                                               text(&x_axis["label"]))), 120),
+            "summary": clip(&format!(
+                "{} of {} steps are on the frontier, where no other step is both {per} and \
+                 better: {}.",
+                on.len(),
+                view_points.len(),
+                on.join(", ")
+            ), SUMMARY_CHARS),
+            "note": "The frontier uses point values; a step within its range of the frontier is on \
+                     it within noise.",
+            "data": data,
+        }),
+    ))
 }
 
 fn entry(id: &str, view: Value) -> Value {
@@ -212,10 +555,13 @@ pub fn check(text: &str) -> std::result::Result<Value, Vec<Problem>> {
             ),
         ));
     }
-    if view["ditto_view"] != json!(1) {
+    let version = view["ditto_view"]
+        .as_u64()
+        .filter(|v| (1..=VERSION).contains(v));
+    if version.is_none() {
         problems.push(problem(
             "unknown_version",
-            "the view needs \"ditto_view\": 1",
+            "the view needs \"ditto_view\": 1 or 2",
         ));
     }
     let kind = view["kind"].as_str().unwrap_or_default();
@@ -229,6 +575,17 @@ pub fn check(text: &str) -> std::result::Result<Value, Vec<Problem>> {
             ),
         ));
     }
+    if version == Some(1)
+        && (VERSION_2_KINDS.contains(&kind)
+            || fields.contains_key("metrics")
+            || fields.contains_key("metric_default"))
+    {
+        problems.push(problem(
+            "needs_version_2",
+            "dist, bump, metrics, and metric_default need \"ditto_view\": 2",
+        ));
+    }
+    check_metrics(&view, &mut problems);
     let text_field = |name: &str| view[name].as_str().is_some_and(|t| !t.trim().is_empty());
     if !text_field("title") {
         problems.push(problem("missing_title", "the view needs a title"));
@@ -258,6 +615,49 @@ pub fn check(text: &str) -> std::result::Result<Value, Vec<Problem>> {
         Ok(view)
     } else {
         Err(problems)
+    }
+}
+
+/// A view's `metrics`: not beside `metric`, each an object with its own `id`, and
+/// `metric_default` naming one.
+fn check_metrics(view: &Value, problems: &mut Vec<Problem>) {
+    let (metrics, default) = (&view["metrics"], &view["metric_default"]);
+    if metrics.is_null() {
+        if !default.is_null() {
+            problems.push(problem(
+                "invalid_metrics",
+                "metric_default names one of the view's metrics, so it needs metrics",
+            ));
+        }
+        return;
+    }
+    if !view["metric"].is_null() {
+        problems.push(problem(
+            "invalid_metrics",
+            "a view has metric or metrics, not both",
+        ));
+    }
+    let ids: Vec<&str> = metrics
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|metric| metric["id"].as_str())
+        .collect();
+    let all_named = metrics
+        .as_array()
+        .is_some_and(|list| !list.is_empty() && ids.len() == list.len());
+    let unique: std::collections::HashSet<&&str> = ids.iter().collect();
+    if !all_named || unique.len() != ids.len() {
+        problems.push(problem(
+            "invalid_metrics",
+            "the view's metrics must be a list of objects, each with its own text id",
+        ));
+    }
+    if !(default.is_null() || default.as_str().is_some_and(|d| ids.contains(&d))) {
+        problems.push(problem(
+            "invalid_metrics",
+            format!("metric_default {default} must be the id of one of the view's metrics"),
+        ));
     }
 }
 
@@ -349,7 +749,7 @@ mod tests {
         let good = json!({"ditto_view": 1, "kind": "table", "title": "t", "summary": "s",
                           "data": {"columns": [], "rows": []}});
         assert_eq!(codes(&good.to_string()), Vec::<&str>::new());
-        let bad = json!({"ditto_view": 2, "kind": "pie", "title": " ", "data": [], "href": "x",
+        let bad = json!({"ditto_view": 3, "kind": "pie", "title": " ", "data": [], "href": "x",
                          "metric": 3});
         assert_eq!(
             codes(&bad.to_string()),
@@ -367,5 +767,180 @@ mod tests {
         assert_eq!(codes("{"), ["not_json"]);
         let huge = format!("\"{}\"", "x".repeat(MAX_BYTES));
         assert_eq!(codes(&huge), ["too_large"]);
+    }
+
+    #[test]
+    fn version_2_brings_dist_bump_and_metrics() {
+        let view = |version: u64, extra: Value| {
+            let mut view = json!({"ditto_view": version, "kind": "ranking", "title": "t",
+                                  "summary": "s", "data": {"rows": []}});
+            for (key, value) in extra.as_object().unwrap() {
+                view[key] = value.clone();
+            }
+            view.to_string()
+        };
+        let metrics = json!({"metrics": [{"id": "a", "label": "A"}, {"id": "b", "label": "B"}],
+                             "metric_default": "b"});
+        assert_eq!(codes(&view(2, metrics.clone())), Vec::<&str>::new());
+        assert_eq!(codes(&view(1, metrics)), ["needs_version_2"]);
+        assert_eq!(codes(&view(2, json!({"kind": "dist"}))), Vec::<&str>::new());
+        assert_eq!(codes(&view(2, json!({"kind": "bump"}))), Vec::<&str>::new());
+        assert_eq!(
+            codes(&view(1, json!({"kind": "bump"}))),
+            ["needs_version_2"]
+        );
+        assert_eq!(
+            codes(&view(
+                2,
+                json!({"metric": {"label": "x"}, "metrics": [{"id": "a"}, {"id": "a"}],
+                       "metric_default": "z"})
+            )),
+            ["invalid_metrics", "invalid_metrics", "invalid_metrics"]
+        );
+        assert_eq!(
+            codes(&view(2, json!({"metric_default": "a"}))),
+            ["invalid_metrics"]
+        );
+    }
+
+    /// A judge study of four ladder rungs: two custom judges and a panel that scores 3 always.
+    fn study() -> Ranked {
+        use super::super::plan::Plan;
+        use super::super::store::CallResult;
+        let judge = |name: &str, model: &str| {
+            json!({"name": name, "type": "custom", "provider": "devin", "model": model,
+                   "prompt": "Score {{draft.reply}}",
+                   "schema": {"type": "object", "properties": {"closeness": {}}}})
+        };
+        let plan = Plan::parse(&json!({
+            "question": "q", "dataset": "/data", "split": "tune", "pilot_items": 1,
+            "arms": [{"id": "worst"}, {"id": "best"}, {"id": "mid"}],
+            "steps": [
+                {"name": "draft", "type": "draft", "provider": "devin", "model": "m"},
+                {"name": "judge", "type": "judge", "provider": "devin", "model": "panel",
+                 "judges": 1, "metrics": ["closeness"]},
+                judge("j_low", "opus-low"), judge("j_high", "opus-high"),
+                judge("j_slow", "opus-medium"),
+            ],
+            "primary_metric": "closeness",
+            "compare": {"subject": "steps", "metric": "pairwise_order",
+                        "against": {"kind": "known_order", "order": [["best"], ["mid"], ["worst"]]},
+                        "score_field": "closeness"},
+        }))
+        .unwrap();
+        let mut calls = Vec::new();
+        let scores = [
+            ("j_low", 2000, [5.0, 2.0, 3.0]),
+            ("j_high", 8000, [5.0, 3.0, 1.0]),
+            ("j_slow", 9000, [5.0, 2.0, 3.0]),
+        ];
+        for item in ["i1", "i2"] {
+            for (step, ms, by_arm) in scores {
+                for (arm, score) in ["best", "mid", "worst"].iter().zip(by_arm) {
+                    calls.push(CallResult {
+                        step: step.into(),
+                        item: item.into(),
+                        arm: Some((*arm).into()),
+                        result: json!({"answer": {"closeness": score}}),
+                        duration_ms: Some(ms),
+                    });
+                }
+            }
+            calls.push(CallResult {
+                step: "judge".into(),
+                item: item.into(),
+                arm: None,
+                result: json!({"scores": {"best": {"closeness": 3.0}, "mid": {"closeness": 3.0},
+                                          "worst": {"closeness": 3.0}}}),
+                duration_ms: Some(1000),
+            });
+        }
+        super::super::compare::rank(Some(&plan), &json!({}), &calls, &Default::default())
+    }
+
+    fn view<'a>(views: &'a [Value], id: &str) -> &'a Value {
+        &views.iter().find(|entry| entry["id"] == id).unwrap()["view"]
+    }
+
+    #[test]
+    fn a_step_study_builds_a_metric_picking_ranking_a_dist_a_matrix_and_a_cost_scatter() {
+        let views = built(&study());
+        let ids: Vec<&Value> = views.iter().map(|entry| &entry["id"]).collect();
+        assert_eq!(
+            ids,
+            [
+                "golem-ranking",
+                "golem-ladder",
+                "golem-dist",
+                "golem-agreement",
+                "golem-cost"
+            ]
+        );
+        for entry in &views {
+            assert_eq!(entry["view"]["ditto_view"], json!(2));
+            let text = entry["view"].to_string();
+            assert!(check(&text).is_ok(), "{:?}", check(&text).err());
+        }
+        let ranking = view(&views, "golem-ranking");
+        assert_eq!(ranking["metric_default"], "pairwise_order");
+        assert_eq!(ranking["metrics"].as_array().unwrap().len(), 4);
+        assert_eq!(ranking["metrics"][0]["min"], json!(0));
+        assert!(ranking["metric"].is_null());
+        let top = &ranking["data"]["rows"][0];
+        assert_eq!(top["id"], "j_high");
+        assert_eq!(top["by_metric"]["pairwise_order"]["value"], json!(1.0));
+        assert!(top["by_metric"]["separation"]["rank_range"].is_array());
+        assert!(top["by_metric"]["separation"]["tone"].is_string());
+
+        let dist = view(&views, "golem-dist");
+        assert_eq!(dist["data"]["mode"], "points");
+        assert_eq!(dist["data"]["rows"][0]["facet"], "opus-high");
+        assert_eq!(dist["data"]["rows"][0]["values"], json!([5.0, 5.0]));
+
+        let matrix = view(&views, "golem-agreement");
+        assert_eq!(matrix["kind"], "heatmap");
+        assert_eq!(matrix["data"]["mode"], "matrix");
+        assert_eq!(matrix["data"]["symmetric"], true);
+        assert_eq!(matrix["data"]["rows"], matrix["data"]["columns"]);
+        let cells = matrix["data"]["cells"].as_array().unwrap();
+        for (i, row) in cells.iter().enumerate() {
+            assert_eq!(row[i], Value::Null);
+            for (j, cell) in row.as_array().unwrap().iter().enumerate() {
+                assert_eq!(cell, &cells[j][i]);
+            }
+        }
+
+        let scatter = view(&views, "golem-cost");
+        assert_eq!(scatter["data"]["x"]["scale"], "log");
+        assert_eq!(scatter["data"]["x"]["unit"], "seconds");
+        assert_eq!(scatter["data"]["connect"], "group");
+        let points = scatter["data"]["points"].as_array().unwrap();
+        let point = |id: &str| points.iter().find(|p| p["id"] == id).unwrap();
+        // The panel is fastest, so it is on the frontier however badly it orders; j_low is
+        // slower but better, j_high slower still and best. j_slow orders like j_low but is
+        // slower than j_high, which beats it.
+        assert_eq!(point("judge")["frontier"], true);
+        assert_eq!(point("j_low")["frontier"], true);
+        assert_eq!(point("j_high")["frontier"], true);
+        assert_eq!(point("j_slow")["frontier"], false);
+        assert_eq!(point("j_low")["group"], "opus");
+        assert!(point("judge")["group"].is_null());
+        let order: Vec<&Value> = points.iter().map(|p| &p["id"]).collect();
+        assert_eq!(
+            order,
+            ["j_low", "j_slow", "j_high", "judge"],
+            "levels low to high"
+        );
+    }
+
+    #[test]
+    fn a_model_id_names_its_family_and_thinking_level() {
+        assert_eq!(
+            family("claude-opus-5-5-medium"),
+            Some(("claude-opus-5-5", 3))
+        );
+        assert_eq!(family("gpt-6-sol-none"), Some(("gpt-6-sol", 0)));
+        assert_eq!(family("composer-2.5"), None);
+        assert_eq!(family("m"), None);
     }
 }
