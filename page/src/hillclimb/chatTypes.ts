@@ -33,7 +33,7 @@ export interface AgentItem extends ItemBase {
 export type ToolStatus = "pending" | "in_progress" | "completed" | "failed";
 
 /** One tool call, updated in place by its id as the agent reports it. `tool_kind` is ACP's tool
- * kind, such as "read", "edit", or "execute". */
+ * kind, such as "read", "edit", or "execute"; the page leaves ACP's catch-all "other" off. */
 export interface ToolItem extends ItemBase {
   kind: "tool";
   tool_call_id: string;

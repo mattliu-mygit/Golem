@@ -80,12 +80,26 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
   const queued = () => chat().items.flatMap((item) => (item.kind === "queued" ? [{ id: item.queue_id, text: item.text }] : []));
   const lastSeq = () => turnItems().at(-1)?.seq;
   const [editing, setEditing] = createSignal<string | null>(null);
+  // One queue action at a time, with a plain copy as sendingNow has, so a double press sends one.
+  const [queueBusy, setQueueBusy] = createSignal(false);
+  let queueBusyNow = false;
   const queueAction = async (action: "chat-queue-edit" | "chat-queue-remove" | "chat-queue-resume" | "chat-steer", args: string[]) => {
+    if (queueBusyNow) return;
+    queueBusyNow = true;
+    setQueueBusy(true);
     setNotice(null);
     try {
       await props.store.chatAction(action, chat().chat_id, args);
     } catch (failure) {
-      setNotice({ title: "Not changed:", why: message(failure) });
+      // Send now or Remove on a message the daemon sent before the page read the chat again finds
+      // it gone, as the user wanted; chatAction has read the chat by now, so say nothing. A lost
+      // edit still says so.
+      const queueId = args[0] === "--queue" ? args[1] : undefined;
+      const gone = action !== "chat-queue-edit" && queueId !== undefined && !queued().some((entry) => entry.id === queueId);
+      if (!gone) setNotice({ title: "Not changed:", why: message(failure) });
+    } finally {
+      queueBusyNow = false;
+      setQueueBusy(false);
     }
   };
   /** The hill climb shown on the right: the one the user picked while the chat links it, else the newest. */
@@ -251,6 +265,7 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
             queue={{
               items: queued(),
               onSendNow: (id) => void queueAction("chat-steer", ["--queue", String(id)]),
+              sendNowDisabled: queueBusy(),
               onRemove: (id) => void queueAction("chat-queue-remove", ["--queue", String(id)]),
               editing: editing(),
               onEdit: (id) => setEditing(String(id)),
@@ -408,7 +423,7 @@ function ChatEntry(props: { store: PageStore; chatId: string; agent: string; ite
       case "tool":
         return (
           <Steps label={`${props.agent} step`}>
-            <Step title={item.title || "Tool call"} status={TOOL_STATUS_WORDS[item.status]} tone={TOOL_TONES[item.status]} meta={item.tool_kind ?? undefined} />
+            <Step title={item.title || "Tool call"} status={TOOL_STATUS_WORDS[item.status]} tone={TOOL_TONES[item.status]} meta={item.tool_kind === "other" ? undefined : item.tool_kind} />
           </Steps>
         );
       case "permission":

@@ -2,6 +2,7 @@ import { fireEvent as dom, screen, waitFor, within } from "@testing-library/dom"
 import { flush } from "solid-js";
 import { describe, expect, it } from "vitest";
 import { renderWithFakeHost } from "../test/connect";
+import type { ChatItem } from "./chatTypes";
 
 // Solid applies updates in a microtask, so each event is followed by flush() to see its effect.
 const fireEvent = {
@@ -70,6 +71,18 @@ describe("a chat", () => {
     expect(within(climb).getByRole("region", { name: "Progress" })).toHaveTextContent("Full run · 10 of 24 calls succeeded · 1 failed");
     expect(host.calls()).toContainEqual(["experiment-status", "--item", "exp-0000run1"]);
     expect(host.calls()).not.toContainEqual(["experiment-status", "--item", "exp-000draft"]);
+  });
+
+  it("leaves ACP's catch-all tool kind \"other\" off a step, and shows a real kind", async () => {
+    renderWithFakeHost({
+      openOnReady: "/hillclimbs/chat/chat-000ask1",
+      chatItems: { "chat-000ask1": (items) => [...items, { seq: 99, at: "2026-12-04T18:40:00+00:00", kind: "tool", tool_call_id: "call-9", title: "Read shell", tool_kind: "other", status: "failed" }] },
+    });
+    const log = await screen.findByRole("log", { name: "Conversation" });
+    const steps = within(log).getAllByRole("list", { name: "Devin step" });
+    expect(steps.at(-1)).toHaveTextContent("Read shell");
+    expect(within(steps.at(-1)!).queryByText("other")).not.toBeInTheDocument();
+    expect(within(steps[0]).getByText("execute")).toBeInTheDocument();
   });
 
   it("shows a failure the chat recorded", async () => {
@@ -239,6 +252,36 @@ describe("a chat", () => {
     expect(within(screen.getByRole("log", { name: "Conversation" })).queryByText("Also check the Slack replies")).not.toBeInTheDocument();
     dom.click(within(queue).getByRole("button", { name: /Send now/ }));
     await waitFor(() => expect(host.calls()).toContainEqual(["chat-steer", "--item", "chat-000ask1", "--queue", "q-1"]));
+  });
+
+  it("sends one steer for a double-pressed Send now", async () => {
+    const host = renderWithFakeHost({
+      openOnReady: "/hillclimbs/chat/chat-000ask1",
+      chatItems: { "chat-000ask1": (items) => [...items, { seq: 99, at: "2026-12-04T18:40:00+00:00", kind: "queued", status: "queued", queue_id: "q-1", text: "Also check the Slack replies" }] },
+    });
+    const queue = await screen.findByRole("region", { name: "Queued messages" });
+    const sendNow = within(queue).getByRole("button", { name: /Send now/ });
+    dom.click(sendNow);
+    dom.click(sendNow);
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Queued messages" })).not.toBeInTheDocument());
+    expect(host.calls().filter((call) => call[0] === "chat-steer")).toHaveLength(1);
+    expect(screen.queryByText("Not changed:")).not.toBeInTheDocument();
+  });
+
+  it("says nothing when Send now or Remove finds the message already sent, and reads the chat again", async () => {
+    // The daemon sends the queued message after the page's first read, before the user acts on it.
+    let reads = 0;
+    const queuedThenSent = (items: ChatItem[]): ChatItem[] =>
+      reads++ === 0
+        ? [...items, { seq: 99, at: "2026-12-04T18:40:00+00:00", kind: "queued", status: "queued", queue_id: "q-1", text: "Also check the Slack replies" }]
+        : [...items, { seq: 99, at: "2026-12-04T18:40:00+00:00", kind: "user", text: "Also check the Slack replies" }];
+    const host = renderWithFakeHost({ openOnReady: "/hillclimbs/chat/chat-000ask1", chatItems: { "chat-000ask1": queuedThenSent } });
+    const queue = await screen.findByRole("region", { name: "Queued messages" });
+    dom.click(within(queue).getByRole("button", { name: /Remove/ }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Queued messages" })).not.toBeInTheDocument());
+    expect(host.calls()).toContainEqual(["chat-queue-remove", "--item", "chat-000ask1", "--queue", "q-1"]);
+    expect(within(screen.getByRole("log", { name: "Conversation" })).getByText("Also check the Slack replies")).toBeInTheDocument();
+    expect(screen.queryByText("Not changed:")).not.toBeInTheDocument();
   });
 
   it("steers with Enter and queues with ⌘Enter while the agent works", async () => {
