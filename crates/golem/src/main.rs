@@ -190,6 +190,12 @@ enum Action {
         #[arg(long = "item", value_name = "EXPERIMENT_ID")]
         item: String,
     },
+    /// Set how a finished experiment's result is compared: a plan's compare block as one JSON argument
+    ExperimentCompare {
+        #[arg(long = "item", value_name = "EXPERIMENT_ID")]
+        item: String,
+        compare: String,
+    },
     /// Attach a chart view (Ditto's view JSON) to an experiment's result
     ExperimentViewAdd {
         #[arg(long = "item", value_name = "EXPERIMENT_ID")]
@@ -796,6 +802,9 @@ fn run(action: Action) -> Result<()> {
         Action::ExperimentResults { item } => {
             print_json(&experiments::actions::results(&run_db, &item)?)
         }
+        Action::ExperimentCompare { item, compare } => print_json(
+            &experiments::actions::set_compare(&run_db, &item, &compare)?,
+        ),
         Action::ExperimentViewAdd { item, view } => {
             print_json(&experiments::views::add(&run_db, &item, &view)?)
         }
