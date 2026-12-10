@@ -645,13 +645,14 @@ export function createPageStore(link: HostLink) {
     },
     /** Runs a chat action on the chat: chat-send with the text, chat-approve with --request and
      * --option, or chat-cancel. None runs paid work itself: each leaves the chat for the daemon,
-     * which relays it to the agent. Resolves with what the action printed, and reads the chat again
-     * after it. Not held like the other actions, since none opens another item. */
+     * which relays it to the agent. Reads the chat again after it, failed or not, and only then
+     * resolves with what the action printed or rejects, so a caller sees the chat as it is now.
+     * Not held like the other actions, since none opens another item. */
     chatAction: async (action: "chat-send" | "chat-approve" | "chat-cancel" | "chat-queue-edit" | "chat-queue-remove" | "chat-queue-resume" | "chat-steer", chatId: string, args: string[] = []) => {
       try {
         return await call(action, ["--item", chatId, ...args]);
       } finally {
-        void readPlace();
+        await readPlace();
       }
     },
     /** Cancels the run, and the stage it runs, and reads it again. */
