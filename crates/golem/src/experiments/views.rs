@@ -15,7 +15,8 @@ use super::plan::{Problem, problem};
 use crate::failure::{Result, refused};
 use crate::runs::store::getrandom;
 
-pub const KINDS: [&str; 7] = [
+pub const KINDS: [&str; 8] = [
+    "experiment",
     "ranking",
     "intervals",
     "ladder",
