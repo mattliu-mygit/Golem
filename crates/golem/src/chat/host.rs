@@ -41,6 +41,10 @@ use crate::runs::store::StoreError;
 
 /// What a new session's first prompt carries before the user's text.
 const SKILL: &str = include_str!("../../../../skills/hill-climb/SKILL.md");
+/// How to write a chart in a reply, after the skill. A copy of solid-ditto's `AGENT_GUIDE`
+/// (`solid-ditto/viz`), which the page's chat draws with; copy it again when the page moves to
+/// a solid-ditto whose view format changed.
+const VIEW_GUIDE: &str = include_str!("view_guide.md");
 const POLL: Duration = Duration::from_millis(250);
 /// How long a harness stays up without a turn; the next turn starts it again and loads the
 /// session.
@@ -294,7 +298,9 @@ fn prompt(agent: &mut Agent, text: &str) -> Vec<Value> {
         let preamble = format!(
             "You are the agent in the chat on Golem's Hill climbs page, and the user writes to \
              you there. Follow the skill below. Run `golem` as {golem}; the experiments you \
-             create from this chat show beside it.\n\n{SKILL}"
+             create from this chat show beside it.\n\n{SKILL}\n\n# Showing charts\n\nThe \
+             chat draws the charts you write in your replies, and Open larger shows one beside \
+             the chat.\n\n{VIEW_GUIDE}"
         );
         blocks.push(json!({"type": "text", "text": preamble}));
     }
@@ -653,5 +659,6 @@ mod tests {
     #[test]
     fn the_skill_is_embedded() {
         assert!(SKILL.contains("# Hill-climb a skill with Golem"));
+        assert!(VIEW_GUIDE.contains("```ditto-view"));
     }
 }

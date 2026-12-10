@@ -116,7 +116,7 @@ build the dataset, write plans, read results, and choose the next test.
    When steps are ranked, `install_relevant` is false and nothing is accepted: the arms are
    fixtures.
 5. Golem draws the leaderboard as chart `views`. To show the user another chart, attach one with
-   `golem experiment-view-add --item <id> '<view JSON>'` (Ditto's view format: `sc_view` 1, a
+   `golem experiment-view-add --item <id> '<view JSON>'` (Ditto's view format: `ditto_view` 1, a
    `kind` of ranking, intervals, ladder, heatmap, series, scatter, or table, `title`, a one-sentence
    `summary`, `data`, and optional `metric` and `note`). Fix the problems it names and retry;
    `experiment-view-remove --item <id> --view <view_id>` removes one.

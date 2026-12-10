@@ -620,7 +620,7 @@ pub struct ExperimentViewResponse {
     #[ts(type = r#""golem" | "agent""#)]
     pub source: String,
     #[ts(
-        type = r#"{ sc_view: 1; kind: "ranking" | "intervals" | "ladder" | "heatmap" | "series" | "scatter" | "table"; title: string; summary: string; [key: string]: unknown }"#
+        type = r#"{ ditto_view: 1; kind: "ranking" | "intervals" | "ladder" | "heatmap" | "series" | "scatter" | "table"; title: string; summary: string; [key: string]: unknown }"#
     )]
     pub view: HashMap<String, Value>,
 }

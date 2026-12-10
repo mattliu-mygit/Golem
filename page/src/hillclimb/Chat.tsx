@@ -1,7 +1,8 @@
-import { createMemo, createSignal, For, Show, untrack } from "solid-js";
+import { createMemo, createSignal, flush, For, onSettled, Show, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { ApprovalCard, ChatView, EmptyState, ErrorNotice, Message, Step, Steps, StreamingText, type StepTone } from "solid-ditto/chat";
-import { Markdown } from "solid-ditto";
+import { Button, Markdown } from "solid-ditto";
+import { VIEW_FENCE, ViewBlock, ViewFigure, type View } from "solid-ditto/viz";
 import { PageHeader } from "../PageHeader";
 import { plural } from "../run/words";
 import type { ExperimentCard } from "../shared/types";
@@ -66,7 +67,9 @@ export function ChatPage(props: { store: PageStore; chatId: string }) {
  * messages, each tool call as a step with its status in words, each permission request as a card
  * whose options answer it, and failures. Under it, a line says what the agent is doing while it
  * isn't the user's turn, and the composer sends a message, the screen's one primary action, or
- * stops the agent's turn while it waits, works, or asks permission.
+ * stops the agent's turn while it waits, works, or asks permission. The agent's ditto-view blocks
+ * draw as charts, and Open larger on one of them, or on a chart in the shown result, shows it full
+ * size in place of the right side until Back to experiment.
  */
 function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
   const chat = () => props.chat;
@@ -91,6 +94,21 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
     return picked !== null && chat().experiments.includes(picked) ? picked : (chat().experiments[0] ?? null);
   };
   const climb = () => props.store.state.chatClimb;
+  // A chart opened larger, from the chat or the shown result, replaces the right side until Back,
+  // which returns the focus to the Open larger that showed it. The hill climb stays mounted,
+  // hidden, so its folds and that button are still there.
+  const [larger, setLarger] = createSignal<View | null>(null);
+  let opener: HTMLElement | null = null;
+  const openLarger = (view: View) => {
+    opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setLarger(view);
+  };
+  const back = () => {
+    setLarger(null);
+    flush();
+    opener?.focus();
+    opener = null;
+  };
   const points = createMemo(() => climbPoints(climb()));
   const pick = (experimentId: string) => props.store.showChatExperiment(experimentId);
   // The chat column's width, dragged on the divider or moved with the arrow keys, kept per browser.
@@ -214,7 +232,15 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
             items={turnItems()}
             itemKey={(item) => item.seq}
             renderItem={(item) => (
-              <ChatEntry store={props.store} chatId={chat().chat_id} agent={agent()} item={item()} streaming={item().seq === lastSeq() && chat().status === "running"} asking={chat().status === "needs_you"} />
+              <ChatEntry
+                store={props.store}
+                chatId={chat().chat_id}
+                agent={agent()}
+                item={item()}
+                streaming={item().seq === lastSeq() && chat().status === "running"}
+                asking={chat().status === "needs_you"}
+                onOpenLarger={openLarger}
+              />
             )}
             empty={
               <EmptyState title="What do you want agents to do better?">
@@ -268,27 +294,56 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
           }}
         />
         <div class="m-hc-side">
-          <Show when={climb().length > 1}>
-            <section class="m-panel" aria-label="Climb">
-              <h2 class="m-panel-title">Climb · {plural(climb().length, "experiment")}</h2>
-              <ClimbHistory points={points()} picked={shownId()} action="Show it below" onOpen={pick} />
-              <ExperimentPicker cards={climb()} picked={shownId()} onPick={pick} />
-            </section>
-          </Show>
-          <Show
-            when={shownId()}
-            keyed
-            fallback={
-              <section class="m-panel" aria-label="Hill climb">
-                <EmptyState title="No experiment yet; the agent will plan one">Its plan, progress, and result show here as it works.</EmptyState>
+          <Show when={larger()}>{(view) => <LargerView view={view()} onBack={back} />}</Show>
+          <div class="m-hc-side-body" hidden={larger() !== null}>
+            <Show when={climb().length > 1}>
+              <section class="m-panel" aria-label="Climb">
+                <h2 class="m-panel-title">Climb · {plural(climb().length, "experiment")}</h2>
+                <ClimbHistory points={points()} picked={shownId()} action="Show it below" onOpen={pick} />
+                <ExperimentPicker cards={climb()} picked={shownId()} onPick={pick} />
               </section>
-            }
-          >
-            {(id: string) => <ExperimentPage store={props.store} experimentId={id} embedded />}
-          </Show>
+            </Show>
+            <Show
+              when={shownId()}
+              keyed
+              fallback={
+                <section class="m-panel" aria-label="Hill climb">
+                  <EmptyState title="No experiment yet; the agent will plan one">Its plan, progress, and result show here as it works.</EmptyState>
+                </section>
+              }
+            >
+              {(id: string) => <ExperimentPage store={props.store} experimentId={id} embedded onOpenLarger={openLarger} />}
+            </Show>
+          </div>
         </div>
       </div>
     </article>
+  );
+}
+
+/**
+ * A chart opened larger, in the right side: Back to experiment, then the chart drawn full. The
+ * focus moves to Back when it opens, and Esc anywhere in it goes back too.
+ */
+function LargerView(props: { view: View; onBack: () => void }) {
+  let box: HTMLElement | undefined;
+  onSettled(() => box?.querySelector("button")?.focus());
+  return (
+    <section
+      ref={(element: HTMLElement) => (box = element)}
+      class="m-hc-larger"
+      aria-label={`Chart: ${props.view.title}`}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        props.onBack();
+      }}
+    >
+      <div class="m-actions">
+        <Button onClick={props.onBack}>Back to experiment</Button>
+      </div>
+      <ViewFigure view={props.view} mode="full" />
+    </section>
   );
 }
 
@@ -328,8 +383,12 @@ function ExperimentPicker(props: { cards: readonly ExperimentCard[]; picked: str
 
 /** One chat item as solid-chat-ui draws it. An item's kind never changes, so it is read once,
  * untracked; the fields the agent updates, such as a tool call's status, are read in the JSX. */
-function ChatEntry(props: { store: PageStore; chatId: string; agent: string; item: ChatItem; streaming: boolean; asking: boolean }) {
+function ChatEntry(props: { store: PageStore; chatId: string; agent: string; item: ChatItem; streaming: boolean; asking: boolean; onOpenLarger: (view: View) => void }) {
   const item = props.item;
+  // The agent's ditto-view blocks as charts; one still arriving says "Drawing chart…".
+  const fences = {
+    [VIEW_FENCE]: (fence: { code: string; closed: boolean }) => <ViewBlock source={fence.code} streaming={props.streaming && !fence.closed} onOpenLarger={props.onOpenLarger} />,
+  };
   return untrack(() => {
     switch (item.kind) {
       case "user":
@@ -342,7 +401,7 @@ function ChatEntry(props: { store: PageStore; chatId: string; agent: string; ite
         return (
           <Message role="assistant" author={props.agent} time={item.at}>
             <StreamingText streaming={props.streaming}>
-              <Markdown content={item.text} />
+              <Markdown content={item.text} fences={fences} />
             </StreamingText>
           </Message>
         );

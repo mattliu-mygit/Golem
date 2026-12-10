@@ -1052,7 +1052,7 @@ ol {
   overflow: auto;
 }
 
-.m-hc-side > .m-panel {
+.m-hc-side-body > .m-panel {
   margin: var(--s-space-16) var(--s-space-24);
 }
 
@@ -1273,4 +1273,12 @@ ol {
 
 .pt-markdown th {
   white-space: nowrap;
+}
+
+/* A chart opened larger in the chat page's right side, in place of the hill climb. */
+.m-hc-larger {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-space-16);
+  padding: var(--s-space-16) var(--s-space-24) var(--s-space-48);
 }

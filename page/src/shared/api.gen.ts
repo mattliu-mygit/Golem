@@ -99,7 +99,7 @@ export type ExperimentSuggestionResponse = { kind: string, message: string, };
 
 export type ExperimentTimelinePointResponse = { at: string, failed: number, succeeded: number, };
 
-export type ExperimentViewResponse = { id: string, source: "golem" | "agent", view: { sc_view: 1; kind: "ranking" | "intervals" | "ladder" | "heatmap" | "series" | "scatter" | "table"; title: string; summary: string; [key: string]: unknown }, };
+export type ExperimentViewResponse = { id: string, source: "golem" | "agent", view: { ditto_view: 1; kind: "ranking" | "intervals" | "ladder" | "heatmap" | "series" | "scatter" | "table"; title: string; summary: string; [key: string]: unknown }, };
 
 export type ExperimentViewsResponse = { experiment_id: string, format: 1, view_id?: string, views: Array<ExperimentViewResponse>, };
 
