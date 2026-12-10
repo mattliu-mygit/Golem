@@ -551,7 +551,30 @@ pub fn card(found: &Experiment) -> Value {
 pub fn list(path: &Path) -> Result<Value> {
     let store = open(path)?;
     let found = store.list().map_err(refusal)?;
-    Ok(json!({"format": 1, "experiments": found.iter().map(card).collect::<Vec<_>>()}))
+    let cards = found
+        .iter()
+        .map(|experiment| {
+            let mut line = card(experiment);
+            // A study that ranks steps, such as judges, answers with its leader, not the fixture
+            // arms' verdict.
+            if experiment.plan["compare"]["subject"] == "steps"
+                && experiment.result.is_some()
+                && let Some(best) = results_view(&store, experiment)
+                    .ok()
+                    .and_then(|result| result["leaderboard"]["rows"].get(0).cloned())
+            {
+                let value = best["value"]
+                    .as_f64()
+                    .map_or(String::new(), |v| format!(" {v:.2}"));
+                line["verdict"] = json!(format!(
+                    "Best: {}{value}",
+                    best["label"].as_str().unwrap_or("?")
+                ));
+            }
+            line
+        })
+        .collect::<Vec<_>>();
+    Ok(json!({"format": 1, "experiments": cards}))
 }
 
 /// `experiment-cancel`: the daemon stops the experiment's calls within one poll.
