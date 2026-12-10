@@ -493,8 +493,14 @@ pub struct ExperimentCompareResponse {
         type = r#"{ kind: "base_arm" } | { kind: "known_order"; order: string[][] } | { kind: "labels"; field: string } | { kind: "step"; step: string }"#
     )]
     pub against: HashMap<String, Value>,
-    #[ts(type = r#""mean_diff" | "pairwise_order" | "rank_correlation" | "agreement""#)]
+    #[ts(
+        type = r#""mean_diff" | "pairwise_order" | "separation" | "rank_correlation" | "exact_order" | "mean_abs_error" | "agreement" | "correlation""#
+    )]
     pub metric: String,
+    #[ts(
+        type = r#"("mean_diff" | "pairwise_order" | "separation" | "rank_correlation" | "exact_order" | "mean_abs_error" | "agreement" | "correlation")[]"#
+    )]
+    pub metrics: Vec<String>,
     pub score_field: String,
     #[ts(type = r#""arms" | "steps""#)]
     pub subject: String,
@@ -524,7 +530,9 @@ pub struct ExperimentLadderRowResponse {
 pub struct ExperimentLeaderboardMetricResponse {
     #[ts(type = r#""higher" | "lower""#)]
     pub better: String,
-    #[ts(type = r#""mean_diff" | "pairwise_order" | "rank_correlation" | "agreement""#)]
+    #[ts(
+        type = r#""mean_diff" | "pairwise_order" | "separation" | "rank_correlation" | "exact_order" | "mean_abs_error" | "agreement" | "correlation""#
+    )]
     pub id: String,
     pub label: String,
     pub unit: String,
@@ -542,17 +550,40 @@ pub struct ExperimentLeaderboardReferenceResponse {
 #[derive(TS, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExperimentLeaderboardResponse {
+    // The default metric, which rows are sorted by and `value`, `interval`, and `verdict` use.
     pub metric: ExperimentLeaderboardMetricResponse,
+    #[ts(type = r#"ExperimentLeaderboardMetricResponse["id"]"#)]
+    pub metric_default: String,
+    // Every metric the comparison computes, in the order a reader picks from.
+    pub metrics: Vec<ExperimentLeaderboardMetricResponse>,
     pub reference: ExperimentLeaderboardReferenceResponse,
     pub rows: Vec<ExperimentLeaderboardRowResponse>,
     #[ts(type = r#""arms" | "steps""#)]
     pub subject: String,
 }
 
-// One ranked arm or step, best first; `value` is null when nothing scored it.
+// One metric's numbers for one ranked arm or step. `rank_range` is [best, worst], rank 1 the
+// best for the metric's direction, spanning every row whose interval overlaps this one's;
+// `tone` is against the metric's leader (against the base arm when arms are ranked).
+#[derive(TS, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExperimentMetricValueResponse {
+    #[ts(type = "[number, number] | null")]
+    pub interval: Option<Vec<f64>>,
+    pub n: f64,
+    #[ts(type = "[number, number] | null")]
+    pub rank_range: Option<Vec<f64>>,
+    #[ts(type = r#""better" | "worse" | "inconclusive""#)]
+    pub tone: String,
+    pub value: Option<f64>,
+}
+
+// One ranked arm or step, best first by the default metric; `value`, `interval`, `n`, and
+// `verdict` are the default metric's, and `value` is null when nothing scored it.
 #[derive(TS, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExperimentLeaderboardRowResponse {
+    pub by_metric: HashMap<String, ExperimentMetricValueResponse>,
     pub detail: HashMap<String, f64>,
     pub id: String,
     #[ts(type = "[number, number] | null")]
@@ -611,8 +642,9 @@ pub struct ExperimentResultsResponse {
     pub views: Option<Vec<ExperimentViewResponse>>,
 }
 
-// A chart in Ditto's view format, built by Golem from the leaderboard or attached by an agent
-// (`experiment-view-add`). Ditto checks the view when it draws it.
+// A chart in Ditto's view format, built by Golem from the leaderboard (`ditto_view` 2) or attached
+// by an agent (`experiment-view-add`, 1 or 2). Ditto checks the view when it draws it; Ditto
+// 0.2.0 draws only version 1.
 #[derive(TS, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExperimentViewResponse {
@@ -620,7 +652,7 @@ pub struct ExperimentViewResponse {
     #[ts(type = r#""golem" | "agent""#)]
     pub source: String,
     #[ts(
-        type = r#"{ ditto_view: 1; kind: "ranking" | "intervals" | "ladder" | "heatmap" | "series" | "scatter" | "table"; title: string; summary: string; [key: string]: unknown }"#
+        type = r#"{ ditto_view: 1 | 2; kind: "ranking" | "intervals" | "ladder" | "heatmap" | "series" | "scatter" | "table" | "dist" | "bump"; title: string; summary: string; [key: string]: unknown }"#
     )]
     pub view: HashMap<String, Value>,
 }
@@ -1567,6 +1599,7 @@ pub fn render() -> String {
         ExperimentLeaderboardReferenceResponse::decl(&config),
         ExperimentLeaderboardResponse::decl(&config),
         ExperimentLeaderboardRowResponse::decl(&config),
+        ExperimentMetricValueResponse::decl(&config),
         ExperimentListResponse::decl(&config),
         ExperimentPlanResponse::decl(&config),
         ExperimentProblemResponse::decl(&config),
@@ -1864,7 +1897,7 @@ mod tests {
             .iter()
             .map(|view| &view["view"]["kind"])
             .collect();
-        assert_eq!(kinds, [&json!("ranking"), &json!("ladder")]);
+        assert_eq!(kinds, [&json!("ranking"), &json!("ladder"), &json!("dist")]);
     }
 
     #[test]

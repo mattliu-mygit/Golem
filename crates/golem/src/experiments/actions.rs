@@ -491,8 +491,19 @@ pub fn set_compare(path: &Path, id: &str, text: &str) -> Result<Value> {
         .map_err(|error| refused(format!("The compare block isn't JSON: {error}")))?;
     let mut plan = found.plan.clone();
     plan["compare"] = compare.clone();
-    super::plan::Plan::parse(&plan)
+    let parsed = super::plan::Plan::parse(&plan)
         .map_err(|problem| refused(format!("The compare block has a problem: {problem}")))?;
+    let problems = parsed.compare_problems();
+    if !problems.is_empty() {
+        return Err(refused(format!(
+            "The compare block has problems: {}",
+            problems
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("; ")
+        )));
+    }
     crate::state::write_atomic(&folder(id).join(COMPARE_FILE), &compare.to_string())?;
     let _ = crate::notify_runs_changed();
     results_view(&store, &experiment(&store, id)?)

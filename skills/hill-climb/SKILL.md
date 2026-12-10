@@ -73,7 +73,7 @@ build the dataset, write plans, read results, and choose the next test.
   "compare": {
     "subject": "steps",
     "against": {"kind": "known_order", "order": [["verbatim", "paraphrase"], ["partial"], ["plausible"], ["offtopic"]]},
-    "metric": "pairwise_order",
+    "metrics": ["separation", "pairwise_order"],
     "score_field": "closeness"
   }
   ```
@@ -84,11 +84,23 @@ build the dataset, write plans, read results, and choose the next test.
     best first, arms in one list tie; `{"kind": "labels", "field": "<answers field>"}`, each
     item's correct score (a number, or an object from arm to number); or
     `{"kind": "step", "step": "<step>"}`, another step such as a trusted judge or a replicate.
-  - `metric`: `mean_diff` (arms: difference from the base; steps: mean distance from the
-    reference, lower is better), `pairwise_order` (share of strictly ordered pairs of arms a step
-    orders the same way; a tie is not right), `rank_correlation` (Kendall tau-b per item), or
-    `agreement` (share of equal scores). Arms take only `base_arm` with `mean_diff`; a known order
-    takes `pairwise_order` or `rank_correlation`.
+  - `metrics`: the measures the result computes, which the user's goal decides. Put the goal's
+    metric first: it is the default the leaderboard sorts by and verdicts use (or name it in
+    `metric`, which `metrics` must then list). Without `metrics`, the result computes every metric
+    the comparison supports, with `metric` as the default. When the goal doesn't say which
+    measure matters, such as "the best judge" without saying best at what, ask the user. Metrics
+    by comparison:
+    - arms against `base_arm`: `mean_diff`, each arm's mean per-item difference from the base.
+    - steps against `known_order`: `pairwise_order`, the share of pairs of rungs a step orders
+      right (a tie is not right), for "does it rank drafts right"; `separation`, the mean score
+      gap between adjacent rungs, for "how clearly it tells rungs apart" (negative when it scores
+      lower rungs higher); `rank_correlation`, Kendall tau-b against the order per item; and
+      `exact_order`, the share of items whose rungs a step orders exactly right (arms in one rung
+      may score anything).
+    - steps against `labels` or a `step`: `mean_abs_error`, the mean distance from the reference
+      score (lower is better), for "does it score like the reference"; `agreement`, the share of
+      scores within 0.5 of the reference's; and `correlation`, Pearson's correlation with the
+      reference over every item and arm, for "does it move with the reference" even when shifted.
   - `score_field`: the answer field a ranked step scores with (default `score`), or the judge
     metric arms are compared on (default `primary_metric`).
 - Safeguards are on: hidden answers, fixed split, item times, blind judging. Turn one off only
@@ -111,14 +123,20 @@ build the dataset, write plans, read results, and choose the next test.
 4. Read `golem experiment-results --item <id>`: the `verdict`, each arm's `delta` and
    interval against the base, `accepted` (arms whose interval on the primary metric is above
    zero), and `disagreements` (items the judges split on; check their answers). `leaderboard`
-   ranks what `compare` names, best first, each row with its `value`, 95% `interval`, `n`, and
-   `verdict`; `ladder` gives each ranked step's mean score per arm, which shows why a step leads.
+   ranks what `compare` names, best first by the default metric, each row with its `value`, 95%
+   `interval`, `n`, and `verdict` on that metric, and `by_metric`, each metric's `value`,
+   `interval`, `rank_range` (the ranks it could hold given the overlapping intervals; "1–4" means
+   it isn't clearly first), and `tone` against that metric's leader; `ladder` gives each ranked
+   step's mean score per arm, which shows why a step leads.
    When steps are ranked, `install_relevant` is false and nothing is accepted: the arms are
    fixtures.
-5. Golem draws the leaderboard as chart `views`. To show the user another chart, attach one with
-   `golem experiment-view-add --item <id> '<view JSON>'` (Ditto's view format: `ditto_view` 1, a
-   `kind` of ranking, intervals, ladder, heatmap, series, scatter, or table, `title`, a one-sentence
-   `summary`, `data`, and optional `metric` and `note`). Fix the problems it names and retry;
+5. Golem draws the leaderboard as chart `views`: for a step study, a ranking the reader re-sorts by
+   any computed metric, the ladder, each step's raw scores per rung, how often each pair of steps
+   agree, and quality against cost or time per item. To show the user another chart, attach one
+   with `golem experiment-view-add --item <id> '<view JSON>'` (Ditto's view format: `ditto_view` 1
+   or 2, a `kind` of ranking, intervals, ladder, heatmap, series, scatter, table, or, in version
+   2, dist or bump, `title`, a one-sentence `summary`, `data`, and optional `metric` or, in
+   version 2, `metrics` with `metric_default`, and `note`). Fix the problems it names and retry;
    `experiment-view-remove --item <id> --view <view_id>` removes one.
 
 ## 4. Keep iterating on your own judgment

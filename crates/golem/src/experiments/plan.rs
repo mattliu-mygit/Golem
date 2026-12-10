@@ -88,7 +88,14 @@ pub struct Compare {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subjects: Option<Vec<String>>,
     pub against: Against,
-    pub metric: Metric,
+    /// The default metric, which the leaderboard sorts by and verdicts use; the first of
+    /// `metrics` when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metric: Option<Metric>,
+    /// The metrics the result computes, in the order a reader picks from; every metric the
+    /// comparison supports when omitted, the default first. The user's goal decides them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metrics: Option<Vec<Metric>>,
     /// The answer field a ranked step scores with (default `score`), or the judge metric arms
     /// are compared on (default the primary metric).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -117,17 +124,28 @@ pub enum Against {
     Step { step: String },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Metric {
-    /// Arms: mean per-item difference from the base. Steps: mean distance from the reference.
+    /// Arms: mean per-item difference from the base.
     MeanDiff,
-    /// Share of the pairs of arms the reference orders strictly that a step orders the same way.
+    /// Share of the pairs of rungs the known order separates that a step orders the same way;
+    /// a step's tie is not right.
     PairwiseOrder,
-    /// Kendall's tau-b between a step's scores and the reference across arms, per item.
+    /// Mean score gap between adjacent rungs of the known order, per item, then averaged;
+    /// negative when a step scores lower rungs higher.
+    Separation,
+    /// Kendall's tau-b between a step's scores and the known order across arms, per item.
     RankCorrelation,
-    /// Share of scores equal to the reference's.
+    /// Share of items whose every pair of separated rungs a step orders right (arms in one rung
+    /// may score anything).
+    ExactOrder,
+    /// Mean absolute distance from the reference's scores.
+    MeanAbsError,
+    /// Share of scores within 0.5 of the reference's.
     Agreement,
+    /// Pearson's correlation with the reference's scores, over every item and arm.
+    Correlation,
 }
 
 impl Metric {
@@ -135,9 +153,18 @@ impl Metric {
         match self {
             Metric::MeanDiff => "mean_diff",
             Metric::PairwiseOrder => "pairwise_order",
+            Metric::Separation => "separation",
             Metric::RankCorrelation => "rank_correlation",
+            Metric::ExactOrder => "exact_order",
+            Metric::MeanAbsError => "mean_abs_error",
             Metric::Agreement => "agreement",
+            Metric::Correlation => "correlation",
         }
+    }
+
+    /// Whether a higher value is better; only distance is better lower.
+    pub fn higher_is_better(self) -> bool {
+        self != Metric::MeanAbsError
     }
 }
 
@@ -152,19 +179,46 @@ impl Against {
     }
 }
 
+/// The metrics a comparison of `subject` against `against` can compute, in the order a result
+/// lists them when the plan names none.
+pub fn applicable(subject: Subject, against: &Against) -> &'static [Metric] {
+    match (subject, against) {
+        (Subject::Arms, Against::BaseArm {}) => &[Metric::MeanDiff],
+        (Subject::Steps, Against::KnownOrder { .. }) => &[
+            Metric::PairwiseOrder,
+            Metric::Separation,
+            Metric::RankCorrelation,
+            Metric::ExactOrder,
+        ],
+        (Subject::Steps, Against::Labels { .. } | Against::Step { .. }) => {
+            &[Metric::MeanAbsError, Metric::Agreement, Metric::Correlation]
+        }
+        _ => &[],
+    }
+}
+
 /// The subject, reference, and metric combinations a result can compute.
 const COMPARISONS: &str = "arms against base_arm by mean_diff; steps against known_order by \
-                           pairwise_order or rank_correlation; steps against labels or a step by \
-                           any metric";
+                           pairwise_order, separation, rank_correlation, or exact_order; steps \
+                           against labels or a step by mean_abs_error, agreement, or correlation";
 
-fn supported(subject: Subject, against: &Against, metric: Metric) -> bool {
-    match (subject, against) {
-        (Subject::Arms, Against::BaseArm {}) => metric == Metric::MeanDiff,
-        (Subject::Steps, Against::KnownOrder { .. }) => {
-            matches!(metric, Metric::PairwiseOrder | Metric::RankCorrelation)
-        }
-        (Subject::Steps, Against::Labels { .. } | Against::Step { .. }) => true,
-        _ => false,
+impl Compare {
+    /// The metrics the result computes, the plan's list or every applicable one with the default
+    /// first; and the default.
+    pub fn resolved_metrics(&self) -> (Vec<Metric>, Metric) {
+        let all = applicable(self.subject, &self.against);
+        let default = self
+            .metric
+            .or_else(|| self.metrics.as_ref().and_then(|m| m.first().copied()))
+            .or_else(|| all.first().copied())
+            .unwrap_or(Metric::MeanDiff);
+        let list = match &self.metrics {
+            Some(listed) if !listed.is_empty() => listed.clone(),
+            _ => std::iter::once(default)
+                .chain(all.iter().copied().filter(|m| *m != default))
+                .collect(),
+        };
+        (list, default)
     }
 }
 
@@ -285,7 +339,8 @@ impl Plan {
             subject: Subject::Arms,
             subjects: None,
             against: Against::BaseArm {},
-            metric: Metric::MeanDiff,
+            metric: Some(Metric::MeanDiff),
+            metrics: None,
             score_field: None,
         })
     }
@@ -366,24 +421,68 @@ impl Plan {
         problems
     }
 
+    /// The problems with the plan's `compare` block alone, which `experiment-compare` checks a
+    /// finished experiment's new block with.
+    pub fn compare_problems(&self) -> Vec<Problem> {
+        let mut problems = Vec::new();
+        self.check_compare(&mut problems);
+        problems
+    }
+
     fn check_compare(&self, problems: &mut Vec<Problem>) {
         let Some(compare) = &self.compare else {
             return;
         };
-        if !supported(compare.subject, &compare.against, compare.metric) {
+        let subject = match compare.subject {
+            Subject::Arms => "arms",
+            Subject::Steps => "steps",
+        };
+        let all = applicable(compare.subject, &compare.against);
+        let named: Vec<Metric> = compare
+            .metric
+            .iter()
+            .chain(compare.metrics.iter().flatten())
+            .copied()
+            .collect();
+        if named.is_empty() {
             problems.push(problem(
-                "compare_mismatch",
-                format!(
-                    "compare ranks {} against {} by {}, which a result can't compute; it \
-                     computes {COMPARISONS}",
-                    match compare.subject {
-                        Subject::Arms => "arms",
-                        Subject::Steps => "steps",
-                    },
-                    compare.against.kind(),
-                    compare.metric.name()
-                ),
+                "missing_compare_metric",
+                "compare needs metric or metrics: the measure the user's goal asks for",
             ));
+        }
+        let mut reported = HashSet::new();
+        for metric in named.iter().filter(|metric| !all.contains(metric)) {
+            if reported.insert(*metric) {
+                problems.push(problem(
+                    "compare_mismatch",
+                    format!(
+                        "compare ranks {subject} against {} by {}, which a result can't \
+                         compute; it computes {COMPARISONS}",
+                        compare.against.kind(),
+                        metric.name()
+                    ),
+                ));
+            }
+        }
+        if let Some(listed) = &compare.metrics {
+            let unique: HashSet<&Metric> = listed.iter().collect();
+            if listed.is_empty() || unique.len() != listed.len() {
+                problems.push(problem(
+                    "invalid_compare_metrics",
+                    "compare metrics must list at least one metric, each once",
+                ));
+            }
+            if let Some(metric) = compare.metric
+                && !listed.contains(&metric)
+            {
+                problems.push(problem(
+                    "invalid_compare_metrics",
+                    format!(
+                        "compare metric {} is the default, so metrics must list it",
+                        metric.name()
+                    ),
+                ));
+            }
         }
         let field = self.score_field();
         if !NAME.is_match(&field) {
@@ -1114,7 +1213,10 @@ mod tests {
         let plan = Plan::parse(&valid()).unwrap();
         assert_eq!(plan.comparison().subject, Subject::Arms);
         assert_eq!(plan.comparison().against, Against::BaseArm {});
-        assert_eq!(plan.comparison().metric, Metric::MeanDiff);
+        assert_eq!(
+            plan.comparison().resolved_metrics(),
+            (vec![Metric::MeanDiff], Metric::MeanDiff)
+        );
         assert_eq!(plan.score_field(), "reasoning");
         assert_eq!(plan.compare_subjects(), ["labeled"]);
     }
@@ -1134,6 +1236,38 @@ mod tests {
     }
 
     #[test]
+    fn the_goal_picks_the_metrics_and_without_a_list_every_applicable_one_is_computed() {
+        let only = json!({"subject": "steps", "against": ladder(), "metric": "separation",
+                          "score_field": "closeness"});
+        let plan = Plan::parse(&study(only)).unwrap();
+        assert_eq!(plan.check(), Vec::<Problem>::new());
+        assert_eq!(
+            plan.comparison().resolved_metrics(),
+            (
+                vec![
+                    Metric::Separation,
+                    Metric::PairwiseOrder,
+                    Metric::RankCorrelation,
+                    Metric::ExactOrder
+                ],
+                Metric::Separation
+            )
+        );
+        let listed = json!({"subject": "steps", "against": {"kind": "labels", "field": "gold"},
+                            "metrics": ["agreement", "mean_abs_error"],
+                            "score_field": "closeness"});
+        let plan = Plan::parse(&study(listed)).unwrap();
+        assert_eq!(plan.check(), Vec::<Problem>::new());
+        assert_eq!(
+            plan.comparison().resolved_metrics(),
+            (
+                vec![Metric::Agreement, Metric::MeanAbsError],
+                Metric::Agreement
+            )
+        );
+    }
+
+    #[test]
     fn each_compare_problem_has_its_own_code() {
         let steps = |against: Value, metric: &str, extra: &[(&str, Value)]| {
             let mut compare = json!({"subject": "steps", "against": against, "metric": metric,
@@ -1150,6 +1284,38 @@ mod tests {
                 steps(json!({"kind": "base_arm"}), "mean_diff", &[]),
             ),
             ("compare_mismatch", steps(ladder(), "agreement", &[])),
+            (
+                "compare_mismatch",
+                steps(json!({"kind": "labels", "field": "gold"}), "mean_diff", &[]),
+            ),
+            (
+                "compare_mismatch",
+                steps(
+                    ladder(),
+                    "separation",
+                    &[("metrics", json!(["separation", "correlation"]))],
+                ),
+            ),
+            (
+                "missing_compare_metric",
+                study(json!({"subject": "steps", "against": ladder(), "score_field": "closeness"})),
+            ),
+            (
+                "invalid_compare_metrics",
+                steps(
+                    ladder(),
+                    "separation",
+                    &[("metrics", json!(["pairwise_order", "pairwise_order"]))],
+                ),
+            ),
+            (
+                "invalid_compare_metrics",
+                steps(
+                    ladder(),
+                    "separation",
+                    &[("metrics", json!(["pairwise_order"]))],
+                ),
+            ),
             (
                 "compare_mismatch",
                 study(json!({"subject": "arms", "against": ladder(), "metric": "pairwise_order"})),

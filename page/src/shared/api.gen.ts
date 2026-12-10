@@ -49,7 +49,7 @@ export type ExperimentCallsResponse = { failed: number, succeeded: number, total
 
 export type ExperimentCardResponse = { created_at: string, experiment_id: string, question: string, split: string, status: "draft" | "pilot" | "running" | "done" | "failed" | "cancelled", verdict: string | null, };
 
-export type ExperimentCompareResponse = { against: { kind: "base_arm" } | { kind: "known_order"; order: string[][] } | { kind: "labels"; field: string } | { kind: "step"; step: string }, metric: "mean_diff" | "pairwise_order" | "rank_correlation" | "agreement", score_field: string, subject: "arms" | "steps", subjects: Array<string>, };
+export type ExperimentCompareResponse = { against: { kind: "base_arm" } | { kind: "known_order"; order: string[][] } | { kind: "labels"; field: string } | { kind: "step"; step: string }, metric: "mean_diff" | "pairwise_order" | "separation" | "rank_correlation" | "exact_order" | "mean_abs_error" | "agreement" | "correlation", metrics: ("mean_diff" | "pairwise_order" | "separation" | "rank_correlation" | "exact_order" | "mean_abs_error" | "agreement" | "correlation")[], score_field: string, subject: "arms" | "steps", subjects: Array<string>, };
 
 export type ExperimentComparisonResponse = { arms: Array<ExperimentArmDiffResponse>, base: string, by_source: Array<ExperimentSourceComparisonResponse>, metric: string, verdict: string, };
 
@@ -69,13 +69,15 @@ export type ExperimentLadderResponse = { arms: Array<string>, field: string, ord
 
 export type ExperimentLadderRowResponse = { id: string, label: string, values: { [key in string]: number }, };
 
-export type ExperimentLeaderboardMetricResponse = { better: "higher" | "lower", id: "mean_diff" | "pairwise_order" | "rank_correlation" | "agreement", label: string, unit: string, };
+export type ExperimentLeaderboardMetricResponse = { better: "higher" | "lower", id: "mean_diff" | "pairwise_order" | "separation" | "rank_correlation" | "exact_order" | "mean_abs_error" | "agreement" | "correlation", label: string, unit: string, };
 
 export type ExperimentLeaderboardReferenceResponse = { kind: "base_arm" | "known_order" | "labels" | "step", label: string, value: number | null, };
 
-export type ExperimentLeaderboardResponse = { metric: ExperimentLeaderboardMetricResponse, reference: ExperimentLeaderboardReferenceResponse, rows: Array<ExperimentLeaderboardRowResponse>, subject: "arms" | "steps", };
+export type ExperimentLeaderboardResponse = { metric: ExperimentLeaderboardMetricResponse, metric_default: ExperimentLeaderboardMetricResponse["id"], metrics: Array<ExperimentLeaderboardMetricResponse>, reference: ExperimentLeaderboardReferenceResponse, rows: Array<ExperimentLeaderboardRowResponse>, subject: "arms" | "steps", };
 
-export type ExperimentLeaderboardRowResponse = { detail: { [key in string]: number }, id: string, interval: [number, number] | null, label: string, model: string | null, n: number, provider: string | null, value: number | null, verdict: "good" | "bad" | "neutral", words: string, };
+export type ExperimentLeaderboardRowResponse = { by_metric: { [key in string]: ExperimentMetricValueResponse }, detail: { [key in string]: number }, id: string, interval: [number, number] | null, label: string, model: string | null, n: number, provider: string | null, value: number | null, verdict: "good" | "bad" | "neutral", words: string, };
+
+export type ExperimentMetricValueResponse = { interval: [number, number] | null, n: number, rank_range: [number, number] | null, tone: "better" | "worse" | "inconclusive", value: number | null, };
 
 export type ExperimentListResponse = { experiments: Array<ExperimentCardResponse>, format: 1, };
 
@@ -99,7 +101,7 @@ export type ExperimentSuggestionResponse = { kind: string, message: string, };
 
 export type ExperimentTimelinePointResponse = { at: string, failed: number, succeeded: number, };
 
-export type ExperimentViewResponse = { id: string, source: "golem" | "agent", view: { ditto_view: 1; kind: "ranking" | "intervals" | "ladder" | "heatmap" | "series" | "scatter" | "table"; title: string; summary: string; [key: string]: unknown }, };
+export type ExperimentViewResponse = { id: string, source: "golem" | "agent", view: { ditto_view: 1 | 2; kind: "ranking" | "intervals" | "ladder" | "heatmap" | "series" | "scatter" | "table" | "dist" | "bump"; title: string; summary: string; [key: string]: unknown }, };
 
 export type ExperimentViewsResponse = { experiment_id: string, format: 1, view_id?: string, views: Array<ExperimentViewResponse>, };
 
