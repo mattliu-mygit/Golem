@@ -135,7 +135,10 @@ fn define(metric: Metric, field: &str, reference: &str) -> Defined {
     let (label, unit) = match metric {
         Metric::MeanDiff => (format!("{field} difference from {reference}"), "points"),
         Metric::PairwiseOrder => ("rung pairs ordered right".to_string(), "share"),
-        Metric::Separation => ("How clearly it separates rungs".to_string(), "points"),
+        Metric::Separation => (
+            "Smallest gap between neighboring rungs".to_string(),
+            "points",
+        ),
         Metric::RankCorrelation => (
             format!("rank correlation with {reference} (tau-b per item)"),
             "tau-b",
@@ -753,9 +756,11 @@ fn measure(metric: Metric, per_item: &[Vec<(f64, f64)>]) -> Measured {
     }
 }
 
-/// One item's mean score gap between adjacent rungs, best rung first: the rungs are the distinct
-/// reference values; none with fewer than two rungs scored. Scores 5, 3, 1 on three rungs give
-/// 2; a step that scores the lower rung higher gets a negative gap.
+/// One item's smallest score gap between adjacent rungs, best rung first: the rungs are the
+/// distinct reference values; none with fewer than two rungs scored. Scores 5, 3, 1 on three rungs
+/// give 2, and 5, 4.9, 1 give 0.1; a step that scores the lower rung higher gets a negative gap.
+/// The mean gap would reduce to (top − bottom) / steps, the same for every judge that scores the
+/// ends 5 and 1, so the smallest gap is what tells judges apart.
 fn separation(points: &[(f64, f64)]) -> Option<f64> {
     let mut rungs: Vec<(f64, Vec<f64>)> = Vec::new();
     for (score, reference) in points {
@@ -767,7 +772,7 @@ fn separation(points: &[(f64, f64)]) -> Option<f64> {
     rungs.sort_by(|a, b| b.0.total_cmp(&a.0));
     let means: Vec<f64> = rungs.iter().map(|(_, scores)| mean(scores)).collect();
     let gaps: Vec<f64> = means.windows(2).map(|w| w[0] - w[1]).collect();
-    (!gaps.is_empty()).then(|| mean(&gaps))
+    gaps.into_iter().reduce(f64::min)
 }
 
 /// Best first by metric `index`; rows without a value last, each group in its first order.
@@ -1075,7 +1080,7 @@ mod tests {
         assert_eq!(ranked.leaderboard["metric_default"], "separation");
         assert_eq!(
             ranked.leaderboard["metric"]["label"],
-            "How clearly it separates rungs"
+            "Smallest gap between neighboring rungs"
         );
         assert_eq!(
             ranked.compare["metrics"],
@@ -1088,8 +1093,8 @@ mod tests {
         );
         // Separation, rung means best first: j_a i1 5, 3, 1 (gaps 2, 2) and i2 4.5, 4, 1 (0.5,
         // 3), so (2 + 1.75) / 2; j_b i1 4.5, 1, 2 (3.5, -1) and i2 5, 3, 1, so (1.25 + 2) / 2.
-        close(&row(&ranked, "j_a")["value"], 1.875);
-        close(&by_metric(&ranked, "j_b", "separation")["value"], 1.625);
+        close(&row(&ranked, "j_a")["value"], 1.25);
+        close(&by_metric(&ranked, "j_b", "separation")["value"], 0.5);
         close(&by_metric(&ranked, "judge", "separation")["value"], 0.0);
         assert_eq!(row(&ranked, "j_a")["verdict"], "good");
         // Exact order: j_a ties best with mid on i2, j_b reverses mid and worst on i1; arms in
@@ -1106,10 +1111,10 @@ mod tests {
             by_metric(&ranked, "judge", "rank_correlation")["rank_range"],
             Value::Null
         );
-        // The panel's separation range [0, 0] lies below both judges', which overlap.
+        // The panel's separation range [0, 0] overlaps j_b's smallest gaps, which reach 0.
         assert_eq!(
             by_metric(&ranked, "judge", "separation")["rank_range"],
-            json!([3, 3])
+            json!([2, 3])
         );
         assert_eq!(by_metric(&ranked, "judge", "separation")["tone"], "worse");
         assert_eq!(
