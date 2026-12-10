@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import * as fixtures from "../fixtures";
 import type { ExperimentCard } from "../shared/types";
 import { renderWithFakeHost } from "../test/connect";
+import builtViews from "./golem-views.gen.json";
 
 const click = (element: Element) => (dom.click(element), flush());
 const key = (element: Element, name: string) => (dom.keyDown(element, { key: name }), flush());
@@ -47,6 +48,16 @@ describe("a step comparison's result", () => {
 
   it("holds views Ditto accepts", () => {
     for (const entry of fixtures.judgeStudyResults(judgeStudy).views ?? []) expect(validateView(entry.view)).toMatchObject({ ok: true });
+  });
+
+  it("gets views from Golem that Ditto accepts", () => {
+    // What crates/golem/src/experiments/views.rs builds for its step-study test; Golem checks
+    // only a view's envelope, so this is where each kind's data meets Ditto's validator.
+    expect(builtViews.map((entry) => entry.id)).toEqual(["golem-ranking", "golem-ladder", "golem-dist", "golem-agreement", "golem-cost"]);
+    for (const entry of builtViews) {
+      const result = validateView(entry.view);
+      expect({ id: entry.id, problems: result.ok ? [] : result.problems }).toEqual({ id: entry.id, problems: [] });
+    }
   });
 });
 

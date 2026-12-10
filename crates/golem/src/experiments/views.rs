@@ -7,8 +7,9 @@
 //! `scatter` of quality against cost or time per item. Golem computes every statistic, including
 //! rank ranges and tones per metric; Ditto only draws them. An agent attaches other views with
 //! `experiment-view-add`, which checks the envelope and saves them in the experiment's folder as
-//! `views.json`; Ditto checks each kind's data when it draws it. Ditto 0.2.0 draws only
-//! `ditto_view` 1; version 2 needs Ditto 0.3.0.
+//! `views.json`; Ditto checks each kind's data when it draws it, and the page's tests run the
+//! views Golem builds through Ditto's validator (`page/src/hillclimb/golem-views.gen.json`).
+//! Version 2 needs Ditto 0.3.0.
 
 use std::path::Path;
 
@@ -34,6 +35,8 @@ pub const KINDS: [&str; 10] = [
     "dist",
     "bump",
 ];
+/// Kinds Ditto lets carry `metrics`; any other kind with them fails to draw.
+const METRIC_KINDS: [&str; 4] = ["ranking", "intervals", "ladder", "experiment"];
 /// Kinds Ditto draws only from `ditto_view` 2.
 const VERSION_2_KINDS: [&str; 2] = ["dist", "bump"];
 const FIELDS: [&str; 9] = [
@@ -335,7 +338,9 @@ fn dist(study: &Study) -> Option<Value> {
 }
 
 /// How often each pair of steps scores the same items and arms within half a point, with the
-/// weighted kappa as a second cell metric, steps ordered so agreeing ones sit together.
+/// weighted kappa as each cell's extra value, steps ordered so agreeing ones sit together. Ditto
+/// takes `metrics` only on ranking, intervals, ladder, and experiment, so a matrix shows one
+/// metric.
 fn agreement(study: &Study) -> Option<Value> {
     let matrix = study.agreement.as_ref()?;
     let field = &study.field;
@@ -350,9 +355,8 @@ fn agreement(study: &Study) -> Option<Value> {
         .map(|row| {
             row.iter()
                 .map(|cell| match cell {
-                    Some(pair) => json!({"by_metric": {"within_half": pair.within,
-                                                       "kappa": pair.kappa},
-                                         "n": pair.n}),
+                    Some(pair) => json!({"value": pair.within, "n": pair.n,
+                                         "extra": {"weighted kappa": pair.kappa}}),
                     None => Value::Null,
                 })
                 .collect()
@@ -390,14 +394,10 @@ fn agreement(study: &Study) -> Option<Value> {
             "ditto_view": VERSION, "kind": "heatmap",
             "title": clip(&format!("How often each pair of steps agree on {field}"), 120),
             "summary": clip(&summary, SUMMARY_CHARS),
-            "metrics": [
-                {"id": "within_half", "label": format!("scores within {AGREE_WITHIN}"),
-                 "unit": "share", "better": "higher", "min": 0, "max": 1},
-                {"id": "kappa", "label": "weighted kappa (quadratic)", "better": "higher",
-                 "min": -1, "max": 1},
-            ],
-            "metric_default": "within_half",
-            "note": "Raw agreement and kappa differ when most scores are the same value; read both.",
+            "metric": {"label": format!("scores within {AGREE_WITHIN}"), "unit": "share",
+                       "better": "higher", "min": 0, "max": 1},
+            "note": "Each cell also gives the quadratic weighted kappa. Raw agreement and kappa \
+                     differ when most scores are the same value; read both.",
             "data": {"mode": "matrix", "symmetric": true, "rows": labels, "columns": labels,
                      "row_label": "step", "column_label": "step", "cells": cells},
         }),
@@ -455,12 +455,17 @@ fn cost_scatter(study: &Study, metric: &Value) -> Option<Value> {
             .filter(|(cost, _, _)| key(cost).is_some_and(|(f, _)| f == name))
             .count()
     };
+    // Ditto draws the frontier itself (`"frontier": true`); Golem finds it only to name it.
+    let on: Vec<String> = points
+        .iter()
+        .filter(|(_, x, y)| !points.iter().any(|(_, ox, oy)| beats((*ox, *oy), (*x, *y))))
+        .map(|(cost, _, _)| clip(&cost.label, LABEL_CHARS))
+        .collect();
     let view_points: Vec<Value> = points
         .iter()
         .map(|(cost, x, y)| {
-            let on = !points.iter().any(|(_, ox, oy)| beats((*ox, *oy), (*x, *y)));
             let mut point = json!({"id": cost.id, "x": x, "y": y,
-                                   "label": clip(&cost.label, LABEL_CHARS), "frontier": on});
+                                   "label": clip(&cost.label, LABEL_CHARS)});
             if let Some((lo, hi)) = cost.interval {
                 point["y_lo"] = json!(lo);
                 point["y_hi"] = json!(hi);
@@ -474,11 +479,6 @@ fn cost_scatter(study: &Study, metric: &Value) -> Option<Value> {
         })
         .collect();
     let connected = view_points.iter().any(|point| point["group"].is_string());
-    let on: Vec<&str> = view_points
-        .iter()
-        .filter(|point| point["frontier"] == true)
-        .map(|point| text(&point["label"]))
-        .collect();
     let (x_axis, per) = if by_cost {
         (
             json!({"label": "cost per item", "unit": "USD", "scale": "log", "better": "lower"}),
@@ -618,8 +618,8 @@ pub fn check(text: &str) -> std::result::Result<Value, Vec<Problem>> {
     }
 }
 
-/// A view's `metrics`: not beside `metric`, each an object with its own `id`, and
-/// `metric_default` naming one.
+/// A view's `metrics`: only on a kind that takes them, not beside `metric`, each an object with
+/// its own `id`, and `metric_default` naming one.
 fn check_metrics(view: &Value, problems: &mut Vec<Problem>) {
     let (metrics, default) = (&view["metrics"], &view["metric_default"]);
     if metrics.is_null() {
@@ -630,6 +630,17 @@ fn check_metrics(view: &Value, problems: &mut Vec<Problem>) {
             ));
         }
         return;
+    }
+    let kind = view["kind"].as_str().unwrap_or_default();
+    if KINDS.contains(&kind) && !METRIC_KINDS.contains(&kind) {
+        problems.push(problem(
+            "invalid_metrics",
+            format!(
+                "a {kind} view can't have metrics; only {} can. Give it one metric, or one \
+                 view per metric",
+                METRIC_KINDS.join(", ")
+            ),
+        ));
     }
     if !view["metric"].is_null() {
         problems.push(problem(
@@ -801,6 +812,13 @@ mod tests {
             codes(&view(2, json!({"metric_default": "a"}))),
             ["invalid_metrics"]
         );
+        assert_eq!(
+            codes(&view(
+                2,
+                json!({"kind": "heatmap", "metrics": [{"id": "a"}], "metric_default": "a"})
+            )),
+            ["invalid_metrics"]
+        );
     }
 
     /// A judge study of four ladder rungs: two custom judges and a panel that scores 3 always.
@@ -919,10 +937,12 @@ mod tests {
         // The panel is fastest, so it is on the frontier however badly it orders; j_low is
         // slower but better, j_high slower still and best. j_slow orders like j_low but is
         // slower than j_high, which beats it.
-        assert_eq!(point("judge")["frontier"], true);
-        assert_eq!(point("j_low")["frontier"], true);
-        assert_eq!(point("j_high")["frontier"], true);
-        assert_eq!(point("j_slow")["frontier"], false);
+        assert_eq!(scatter["data"]["frontier"], true);
+        assert_eq!(
+            scatter["summary"],
+            "3 of 4 steps are on the frontier, where no other step is both faster and better: \
+             opus-low, opus-high, panel."
+        );
         assert_eq!(point("j_low")["group"], "opus");
         assert!(point("judge")["group"].is_null());
         let order: Vec<&Value> = points.iter().map(|p| &p["id"]).collect();
@@ -930,6 +950,26 @@ mod tests {
             order,
             ["j_low", "j_slow", "j_high", "judge"],
             "levels low to high"
+        );
+    }
+
+    /// The views Golem builds for `study`, in a file the page's tests check with Ditto's own
+    /// validator, since `check` reads only the envelope. `GOLEM_WRITE_PAGE_TYPES=1` rewrites it,
+    /// as the page's `npm run generate:types` does.
+    #[test]
+    fn page_types_built_views_are_current() {
+        const BUILT_VIEWS: &str = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../page/src/hillclimb/golem-views.gen.json"
+        );
+        let fresh = serde_json::to_string_pretty(&built(&study())).unwrap() + "\n";
+        if std::env::var_os("GOLEM_WRITE_PAGE_TYPES").is_some() {
+            std::fs::write(BUILT_VIEWS, &fresh).unwrap();
+        }
+        let current = std::fs::read_to_string(BUILT_VIEWS).unwrap_or_default();
+        assert!(
+            current == fresh,
+            "page/src/hillclimb/golem-views.gen.json is stale; run `npm run generate:types` in page/"
         );
     }
 

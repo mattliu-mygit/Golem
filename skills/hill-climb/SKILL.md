@@ -136,7 +136,9 @@ build the dataset, write plans, read results, and choose the next test.
    with `golem experiment-view-add --item <id> '<view JSON>'` (Ditto's view format: `ditto_view` 1
    or 2, a `kind` of ranking, intervals, ladder, heatmap, series, scatter, table, or, in version
    2, dist or bump, `title`, a one-sentence `summary`, `data`, and optional `metric` or, in
-   version 2, `metrics` with `metric_default`, and `note`). Fix the problems it names and retry;
+   version 2 and only on a ranking, intervals, ladder, or experiment, `metrics` with
+   `metric_default`, and `note`; a heatmap shows one metric, with up to 3 more values per cell in
+   `extra`). Fix the problems it names and retry;
    `experiment-view-remove --item <id> --view <view_id>` removes one.
 
 ## 4. Keep iterating on your own judgment
