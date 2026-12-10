@@ -34,7 +34,7 @@ Golem is one Rust binary, `libexec/golem` (crate `crates/golem`), which
 installs:
 
 ```bash
-cargo build --release --locked && install -m 755 target/release/golem libexec/golem
+cargo build --release --locked && mkdir -p libexec && install -m 755 target/release/golem libexec/golem
 cd page && npm ci
 ```
 
