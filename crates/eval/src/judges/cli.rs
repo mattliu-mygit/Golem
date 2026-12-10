@@ -894,8 +894,20 @@ fn signal_group(pid: u32, signal: i32) {
     }
 }
 
+/// Whether the CLI has exited, without reaping it: until it is reaped, its PID, which is also its
+/// process group's ID, can't be reused, so signalling the group can't reach another process.
+fn exited(pid: u32) -> std::io::Result<bool> {
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    let flags = libc::WEXITED | libc::WNOHANG | libc::WNOWAIT;
+    if unsafe { libc::waitid(libc::P_PID, pid, &mut info, flags) } == -1 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(info.si_signo != 0)
+}
+
 /// Runs one CLI to its end, its timeout, or cancellation; returns stdout, stderr, and the exit
-/// code. The CLI runs in its own process group, which cancellation TERMs, then KILLs after 5 s.
+/// code. The CLI runs in its own process group, which cancellation TERMs, then KILLs after 5 s,
+/// and which is KILLed when the CLI exits, so nothing it started outlives it.
 fn run_process(
     argv: &[String],
     stdin: &str,
@@ -937,8 +949,11 @@ fn run_process(
     let deadline = Instant::now() + Duration::from_secs_f64(timeout);
     let mut timed_out = false;
     let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break status;
+        if exited(pid)? {
+            // Helpers the CLI left running, such as Cursor's worker-server, would otherwise
+            // outlive every call, since each call's own HOME keeps the next from reusing them.
+            signal_group(pid, libc::SIGKILL);
+            break child.wait()?;
         }
         if cancel.load(Ordering::SeqCst) {
             signal_group(pid, libc::SIGTERM);

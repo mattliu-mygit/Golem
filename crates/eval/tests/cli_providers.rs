@@ -329,6 +329,50 @@ fn cancelling_stops_the_cli_and_its_children_at_once() {
     assert!(!alive, "the CLI's background child was stopped with it");
 }
 
+/// Cursor's `agent` leaves a `worker-server` and a TypeScript language server running after it
+/// answers, and each call's own HOME means no later call reuses them.
+#[test]
+fn a_cli_that_exits_leaves_no_background_child_running() {
+    let folder = tempfile::tempdir().unwrap();
+    let (home, bin) = (folder.path().join("home"), folder.path().join("bin"));
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&bin).unwrap();
+    let children = folder.path().join("children");
+    write_executable(
+        &bin.join("claude"),
+        &format!(
+            "#!/bin/sh\nsleep 30 </dev/null >/dev/null 2>&1 &\necho $! >> {}\n",
+            children.display()
+        ),
+    );
+    let mut judge = CliJudge::new(Provider::Claude);
+    judge.paths = Paths::under(&home);
+    judge.retry_base_delay = Duration::ZERO;
+    judge.source_env = source_env(
+        "/tmp",
+        &home.display().to_string(),
+        &bin.display().to_string(),
+    );
+
+    let _ = judge.chat_json(
+        "claude-opus-5",
+        &[Message::new("user", "hi")],
+        None,
+        &|_| {},
+    );
+
+    std::thread::sleep(Duration::from_millis(100));
+    let children = std::fs::read_to_string(children).unwrap();
+    for child in children.lines() {
+        let alive = std::process::Command::new("kill")
+            .args(["-0", child])
+            .status()
+            .unwrap()
+            .success();
+        assert!(!alive, "background child {child} outlived the CLI");
+    }
+}
+
 /// Not in the Python record, which predates Cursor: the same stand-in CLI, installed as `agent`.
 #[test]
 fn a_cursor_call_runs_read_only_in_a_home_and_workspace_of_its_own_and_leaves_nothing() {
