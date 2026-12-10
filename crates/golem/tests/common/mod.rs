@@ -290,15 +290,33 @@ pub fn reflected(challenge: Value, review: Option<&str>) -> Value {
 
 /// Writes executable shell scripts into `<folder>/bin` and returns a PATH that finds them first.
 pub fn fake_bin(folder: &Path, scripts: &[(&str, &str)]) -> String {
-    use std::os::unix::fs::PermissionsExt;
     let bin = folder.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     for (name, text) in scripts {
-        let path = bin.join(name);
-        std::fs::write(&path, text).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_executable(&bin.join(name), text);
     }
     format!("{}:/usr/bin:/bin", bin.display())
+}
+
+/// Writes `text` to `path` as an executable a test then runs, through [`install_executable`].
+pub fn write_executable(path: &Path, text: &str) {
+    let source = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(source.path(), text).unwrap();
+    install_executable(source.path(), path);
+}
+
+/// Copies `source` to `path` as an executable a test then runs. `install`, a child process,
+/// writes the copy, so this process never holds `path` open for writing. A child that another
+/// test thread forks while this process held it open would keep it open until that child execs,
+/// and running `path` meanwhile fails with "Text file busy" (ETXTBSY) on Linux.
+pub fn install_executable(source: &Path, path: &Path) {
+    let installed = Command::new("install")
+        .args(["-m", "755"])
+        .arg(source)
+        .arg(path)
+        .status()
+        .unwrap();
+    assert!(installed.success());
 }
 
 /// A local stand-in for W&B Inference and OpenAI's `GET /models`: each path prefix answers its

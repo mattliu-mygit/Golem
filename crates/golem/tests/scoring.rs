@@ -298,7 +298,7 @@ fn installed(root: &std::path::Path) -> std::path::PathBuf {
     let libexec = root.join("libexec");
     std::fs::create_dir_all(&libexec).unwrap();
     let binary = libexec.join("golem");
-    std::fs::copy(env!("CARGO_BIN_EXE_golem"), &binary).unwrap();
+    common::install_executable(env!("CARGO_BIN_EXE_golem").as_ref(), &binary);
     binary
 }
 

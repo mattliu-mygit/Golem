@@ -451,12 +451,10 @@ fn set_key_ignores_a_held_key_the_page_abandoned() {
 fn lock_holder(plugin: &Plugin) -> std::process::Child {
     let script = plugin.folder.path().join("golem-run");
     let got = plugin.folder.path().join("got");
-    std::fs::write(
+    common::write_executable(
         &script,
         "#!/bin/bash\ntrap 'echo usr1 > \"$1\"; exit 0' USR1\nwhile true; do sleep 0.05; done\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let child = std::process::Command::new(&script)
         .arg(&got)
         .spawn()

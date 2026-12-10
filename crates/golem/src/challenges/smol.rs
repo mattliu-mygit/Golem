@@ -1559,18 +1559,29 @@ pub(crate) mod tests {
     }
 
     /// A stand-in `smol` CLI that records argv and env and answers like Smol 1.6.13.
+    ///
+    /// `install`, a child process, writes the script, so this process never holds it open for
+    /// writing. A child that another test thread forks while this process held it open would keep
+    /// it open until that child execs, and running the script meanwhile fails with "Text file
+    /// busy" (ETXTBSY) on Linux.
     fn stand_in(dir: &Path, script_body: &str) -> String {
-        let path = dir.join("smol");
+        let source = tempfile::NamedTempFile::new().unwrap();
         std::fs::write(
-            &path,
+            source.path(),
             format!(
                 "#!/bin/sh\necho \"$*\" >> {}/argv\n{script_body}\n",
                 dir.display()
             ),
         )
         .unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = dir.join("smol");
+        let installed = std::process::Command::new("install")
+            .args(["-m", "755"])
+            .arg(source.path())
+            .arg(&path)
+            .status()
+            .unwrap();
+        assert!(installed.success());
         path.to_string_lossy().into_owned()
     }
 

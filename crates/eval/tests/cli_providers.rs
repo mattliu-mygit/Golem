@@ -17,6 +17,27 @@ use serde_json::{Value, json};
 
 const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fake-judge-cli");
 
+/// Writes `text` to `path` as an executable a test then runs, through [`install_executable`].
+fn write_executable(path: &Path, text: &str) {
+    let source = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(source.path(), text).unwrap();
+    install_executable(source.path(), path);
+}
+
+/// Copies `source` to `path` as an executable a test then runs. `install`, a child process,
+/// writes the copy, so this process never holds `path` open for writing. A child that another
+/// test thread forks while this process held it open would keep it open until that child execs,
+/// and running `path` meanwhile fails with "Text file busy" (ETXTBSY) on Linux.
+fn install_executable(source: &Path, path: &Path) {
+    let installed = std::process::Command::new("install")
+        .args(["-m", "755"])
+        .arg(source)
+        .arg(path)
+        .status()
+        .unwrap();
+    assert!(installed.success());
+}
+
 fn golden() -> Value {
     serde_json::from_str(include_str!("fixtures/cli-providers-golden.json")).unwrap()
 }
@@ -53,7 +74,7 @@ fn setup(tmp: &Path, answers: &[Value]) {
     .unwrap();
     std::fs::create_dir_all(bin.join("answers")).unwrap();
     for name in ["claude", "codex", "devin"] {
-        std::fs::copy(FAKE, bin.join(name)).unwrap();
+        install_executable(Path::new(FAKE), &bin.join(name));
     }
     for (index, found) in answers.iter().enumerate() {
         let k = index + 1;
@@ -257,23 +278,19 @@ fn every_provider_gets_what_python_gives_it() {
 
 #[test]
 fn cancelling_stops_the_cli_and_its_children_at_once() {
-    use std::os::unix::fs::PermissionsExt;
     use std::sync::atomic::Ordering;
 
     let folder = tempfile::tempdir().unwrap();
     let (home, bin) = (folder.path().join("home"), folder.path().join("bin"));
     std::fs::create_dir_all(&home).unwrap();
     std::fs::create_dir_all(&bin).unwrap();
-    let script = bin.join("claude");
-    std::fs::write(
-        &script,
-        format!(
+    write_executable(
+        &bin.join("claude"),
+        &format!(
             "#!/bin/sh\nsleep 30 &\necho $! > {}\nsleep 30\n",
             folder.path().join("child").display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let mut judge = CliJudge::new(Provider::Claude);
     judge.paths = Paths::under(&home);
     judge.source_env = source_env(
@@ -324,7 +341,7 @@ fn a_cursor_call_runs_read_only_in_a_home_and_workspace_of_its_own_and_leaves_no
         &[json!({"out": answer.to_string(), "err": "", "code": 0})],
     );
     let (home, bin) = (tmp.join("home"), tmp.join("bin"));
-    std::fs::copy(FAKE, bin.join("agent")).unwrap();
+    install_executable(Path::new(FAKE), &bin.join("agent"));
     std::fs::create_dir_all(home.join("Library/Keychains")).unwrap();
     std::fs::create_dir_all(home.join(".cursor")).unwrap();
     std::fs::write(
@@ -437,24 +454,19 @@ fn a_cursor_call_runs_read_only_in_a_home_and_workspace_of_its_own_and_leaves_no
 
 #[test]
 fn a_devin_call_killed_before_its_export_still_deletes_its_session_and_workspace() {
-    use std::os::unix::fs::PermissionsExt;
-
     let folder = tempfile::tempdir().unwrap();
     let tmp = folder.path();
     setup(tmp, &[]);
     let (home, bin) = (tmp.join("home"), tmp.join("bin"));
     // `devin -p` runs past the timeout and writes no export; `devin list` names this call's
     // session and one another call started in another folder; `devin rm` notes what it deletes.
-    let script = bin.join("devin");
-    std::fs::write(
-        &script,
-        format!(
+    write_executable(
+        &bin.join("devin"),
+        &format!(
             "#!/bin/sh\ncase \"$1\" in\n  list) printf '[{{\"id\": \"mine\", \"working_directory\": \"%s\"}}, {{\"id\": \"other\", \"working_directory\": \"%s/workspace/call-other\"}}]' \"$(pwd -P)\" \"$HOME/..\" ;;\n  rm) echo \"$2\" >> {rm} ;;\n  *) exec sleep 30 ;;\nesac\n",
             rm = tmp.join("removed").display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let mut judge = CliJudge::new(Provider::Devin);
     judge.paths = Paths::under(&home);
     judge.timeout = 0.5;
