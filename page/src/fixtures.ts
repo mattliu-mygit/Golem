@@ -937,10 +937,8 @@ export const AGENT_TABLE_VIEW: ExperimentView = {
 /** What experiment-results prints for judgeStudyCard: the leaderboard with one metric (a plan
  * listing `metrics: ["pairwise_order"]`), the views Golem builds for it
  * (crates/golem/src/experiments/views.rs, as its pairwise-order test ranks them), and the
- * agent's table. Golem now builds `ditto_view` 2 views (a ranking with `metrics` and rows'
- * `by_metric`, a dist, an agreement matrix, a cost scatter), which solid-ditto 0.2.0 rejects
- * until Ditto 0.3.0 lands; these fixture views stay in version 1 so the page tests check how the
- * page draws views with the Ditto it has. */
+ * agent's table. These fixture views are `ditto_view` 1; the `ditto_view` 2 views Golem builds now
+ * are in hillclimb/golem-views.gen.json, which views.test.tsx checks with Ditto's validator. */
 export function judgeStudyResults(card: ExperimentCard): VizResults {
   const note = "95% ranges come from resampling items (4,000 resamples); agreement's from the Wilson interval.";
   const metric = { label: "rung pairs ordered right", unit: "share", better: "higher" as const };

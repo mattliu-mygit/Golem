@@ -1,0 +1,662 @@
+[
+  {
+    "id": "golem-ranking",
+    "source": "golem",
+    "view": {
+      "ditto_view": 2,
+      "kind": "ranking",
+      "title": "Steps ranked by the metric you pick",
+      "summary": "By rung pairs ordered right, opus-high ranks first at 1.00 and panel last at 0.00. 1 of 4 steps are within noise of the best, over 2 items.",
+      "metrics": [
+        {
+          "id": "pairwise_order",
+          "label": "rung pairs ordered right",
+          "unit": "share",
+          "better": "higher",
+          "interval": {
+            "level": 0.95,
+            "method": "resampling the 2 items"
+          },
+          "min": 0,
+          "max": 1
+        },
+        {
+          "id": "separation",
+          "label": "Smallest gap between neighboring rungs",
+          "unit": "points",
+          "better": "higher",
+          "interval": {
+            "level": 0.95,
+            "method": "resampling the 2 items"
+          }
+        },
+        {
+          "id": "rank_correlation",
+          "label": "rank correlation with the known order (tau-b per item)",
+          "unit": "tau-b",
+          "better": "higher",
+          "interval": {
+            "level": 0.95,
+            "method": "resampling the 2 items"
+          },
+          "min": -1,
+          "max": 1
+        },
+        {
+          "id": "exact_order",
+          "label": "items ordered exactly right",
+          "unit": "share",
+          "better": "higher",
+          "interval": {
+            "level": 0.95,
+            "method": "resampling the 2 items"
+          },
+          "min": 0,
+          "max": 1
+        }
+      ],
+      "metric_default": "pairwise_order",
+      "note": "95% ranges come from resampling items (4,000 resamples); a rank range spans the ranks a row could hold among rows whose ranges overlap its own.",
+      "data": {
+        "rows": [
+          {
+            "id": "j_high",
+            "label": "opus-high",
+            "by_metric": {
+              "pairwise_order": {
+                "value": 1.0,
+                "n": 2,
+                "tone": "good",
+                "rank_range": [
+                  1,
+                  1
+                ],
+                "words": "ahead beyond noise",
+                "lo": 1.0,
+                "hi": 1.0
+              },
+              "separation": {
+                "value": 2.0,
+                "n": 2,
+                "tone": "good",
+                "rank_range": [
+                  1,
+                  1
+                ],
+                "words": "ahead beyond noise",
+                "lo": 2.0,
+                "hi": 2.0
+              },
+              "rank_correlation": {
+                "value": 1.0,
+                "n": 2,
+                "tone": "good",
+                "rank_range": [
+                  1,
+                  1
+                ],
+                "words": "ahead beyond noise",
+                "lo": 1.0,
+                "hi": 1.0
+              },
+              "exact_order": {
+                "value": 1.0,
+                "n": 2,
+                "tone": "good",
+                "rank_range": [
+                  1,
+                  1
+                ],
+                "words": "ahead beyond noise",
+                "lo": 1.0,
+                "hi": 1.0
+              }
+            }
+          },
+          {
+            "id": "j_low",
+            "label": "opus-low",
+            "by_metric": {
+              "pairwise_order": {
+                "value": 0.6666666666666666,
+                "n": 2,
+                "tone": "bad",
+                "rank_range": [
+                  2,
+                  3
+                ],
+                "words": "behind the leader beyond noise",
+                "lo": 0.6666666666666666,
+                "hi": 0.6666666666666666
+              },
+              "separation": {
+                "value": -1.0,
+                "n": 2,
+                "tone": "bad",
+                "rank_range": [
+                  3,
+                  4
+                ],
+                "words": "behind the leader beyond noise",
+                "lo": -1.0,
+                "hi": -1.0
+              },
+              "rank_correlation": {
+                "value": 0.3333333333333333,
+                "n": 2,
+                "tone": "bad",
+                "rank_range": [
+                  2,
+                  3
+                ],
+                "words": "behind the leader beyond noise",
+                "lo": 0.3333333333333333,
+                "hi": 0.3333333333333333
+              },
+              "exact_order": {
+                "value": 0.0,
+                "n": 2,
+                "tone": "bad",
+                "rank_range": [
+                  2,
+                  4
+                ],
+                "words": "behind the leader beyond noise",
+                "lo": 0.0,
+                "hi": 0.0
+              }
+            }
+          },
+          {
+            "id": "j_slow",
+            "label": "opus-medium",
+            "by_metric": {
+              "pairwise_order": {
+                "value": 0.6666666666666666,
+                "n": 2,
+                "tone": "bad",
+                "rank_range": [
+                  2,
+                  3
+                ],
+                "words": "behind the leader beyond noise",
+                "lo": 0.6666666666666666,
+                "hi": 0.6666666666666666
+              },
+              "separation": {
+                "value": -1.0,
+                "n": 2,
+                "tone": "bad",
+                "rank_range": [
+                  3,
+                  4
+                ],
+                "words": "behind the leader beyond noise",
+                "lo": -1.0,
+                "hi": -1.0
+              },
+              "rank_correlation": {
+                "value": 0.3333333333333333,
+                "n": 2,
+                "tone": "bad",
+                "rank_range": [
+                  2,
+                  3
+                ],
+                "words": "behind the leader beyond noise",
+                "lo": 0.3333333333333333,
+                "hi": 0.3333333333333333
+              },
+              "exact_order": {
+                "value": 0.0,
+                "n": 2,
+                "tone": "bad",
+                "rank_range": [
+                  2,
+                  4
+                ],
+                "words": "behind the leader beyond noise",
+                "lo": 0.0,
+                "hi": 0.0
+              }
+            }
+          },
+          {
+            "id": "judge",
+            "label": "panel",
+            "by_metric": {
+              "pairwise_order": {
+                "value": 0.0,
+                "n": 2,
+                "tone": "bad",
+                "rank_range": [
+                  4,
+                  4
+                ],
+                "words": "behind the leader beyond noise",
+                "lo": 0.0,
+                "hi": 0.0
+              },
+              "separation": {
+                "value": 0.0,
+                "n": 2,
+                "tone": "bad",
+                "rank_range": [
+                  2,
+                  2
+                ],
+                "words": "behind the leader beyond noise",
+                "lo": 0.0,
+                "hi": 0.0
+              },
+              "rank_correlation": null,
+              "exact_order": {
+                "value": 0.0,
+                "n": 2,
+                "tone": "bad",
+                "rank_range": [
+                  2,
+                  4
+                ],
+                "words": "behind the leader beyond noise",
+                "lo": 0.0,
+                "hi": 0.0
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "golem-ladder",
+    "source": "golem",
+    "view": {
+      "ditto_view": 2,
+      "kind": "ladder",
+      "title": "Each step's mean closeness per rung of the known order",
+      "summary": "Mean closeness per arm, best rung first; a lower rung scored above a higher one is out of order. opus-high leads by rung pairs ordered right.",
+      "metric": {
+        "label": "closeness",
+        "better": "higher"
+      },
+      "data": {
+        "order": [
+          [
+            "best"
+          ],
+          [
+            "mid"
+          ],
+          [
+            "worst"
+          ]
+        ],
+        "members": [
+          {
+            "id": "j_high",
+            "values": {
+              "best": 5.0,
+              "mid": 3.0,
+              "worst": 1.0
+            },
+            "label": "opus-high"
+          },
+          {
+            "id": "j_low",
+            "values": {
+              "best": 5.0,
+              "mid": 2.0,
+              "worst": 3.0
+            },
+            "label": "opus-low"
+          },
+          {
+            "id": "j_slow",
+            "values": {
+              "best": 5.0,
+              "mid": 2.0,
+              "worst": 3.0
+            },
+            "label": "opus-medium"
+          },
+          {
+            "id": "judge",
+            "values": {
+              "best": 3.0,
+              "mid": 3.0,
+              "worst": 3.0
+            },
+            "label": "panel"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "golem-dist",
+    "source": "golem",
+    "view": {
+      "ditto_view": 2,
+      "kind": "dist",
+      "title": "Every item's closeness from each step, by rung",
+      "summary": "Each dot is one item's closeness for one rung, best rung first, so a step that separates rungs shows apart clusters; opus-high first, the leader by the default metric.",
+      "metric": {
+        "label": "closeness",
+        "better": "higher"
+      },
+      "data": {
+        "mode": "points",
+        "facet_label": "step",
+        "rows": [
+          {
+            "id": "j_high/best",
+            "label": "best",
+            "facet": "opus-high",
+            "values": [
+              5.0,
+              5.0
+            ]
+          },
+          {
+            "id": "j_high/mid",
+            "label": "mid",
+            "facet": "opus-high",
+            "values": [
+              3.0,
+              3.0
+            ]
+          },
+          {
+            "id": "j_high/worst",
+            "label": "worst",
+            "facet": "opus-high",
+            "values": [
+              1.0,
+              1.0
+            ]
+          },
+          {
+            "id": "j_low/best",
+            "label": "best",
+            "facet": "opus-low",
+            "values": [
+              5.0,
+              5.0
+            ]
+          },
+          {
+            "id": "j_low/mid",
+            "label": "mid",
+            "facet": "opus-low",
+            "values": [
+              2.0,
+              2.0
+            ]
+          },
+          {
+            "id": "j_low/worst",
+            "label": "worst",
+            "facet": "opus-low",
+            "values": [
+              3.0,
+              3.0
+            ]
+          },
+          {
+            "id": "j_slow/best",
+            "label": "best",
+            "facet": "opus-medium",
+            "values": [
+              5.0,
+              5.0
+            ]
+          },
+          {
+            "id": "j_slow/mid",
+            "label": "mid",
+            "facet": "opus-medium",
+            "values": [
+              2.0,
+              2.0
+            ]
+          },
+          {
+            "id": "j_slow/worst",
+            "label": "worst",
+            "facet": "opus-medium",
+            "values": [
+              3.0,
+              3.0
+            ]
+          },
+          {
+            "id": "judge/best",
+            "label": "best",
+            "facet": "panel",
+            "values": [
+              3.0,
+              3.0
+            ]
+          },
+          {
+            "id": "judge/mid",
+            "label": "mid",
+            "facet": "panel",
+            "values": [
+              3.0,
+              3.0
+            ]
+          },
+          {
+            "id": "judge/worst",
+            "label": "worst",
+            "facet": "panel",
+            "values": [
+              3.0,
+              3.0
+            ]
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "golem-agreement",
+    "source": "golem",
+    "view": {
+      "ditto_view": 2,
+      "kind": "heatmap",
+      "title": "How often each pair of steps agree on closeness",
+      "summary": "Most alike: opus-low and opus-medium (100%); least alike: opus-high and panel (33%), as the share of closeness scores within 0.5 of each other.",
+      "metric": {
+        "label": "scores within 0.5",
+        "unit": "share",
+        "better": "higher",
+        "min": 0,
+        "max": 1
+      },
+      "note": "Each cell also gives the quadratic weighted kappa. Raw agreement and kappa differ when most scores are the same value; read both.",
+      "data": {
+        "mode": "matrix",
+        "symmetric": true,
+        "rows": [
+          "opus-low",
+          "opus-medium",
+          "opus-high",
+          "panel"
+        ],
+        "columns": [
+          "opus-low",
+          "opus-medium",
+          "opus-high",
+          "panel"
+        ],
+        "row_label": "step",
+        "column_label": "step",
+        "cells": [
+          [
+            null,
+            {
+              "value": 1.0,
+              "n": 6,
+              "extra": {
+                "weighted kappa": 1.0
+              }
+            },
+            {
+              "value": 0.3333333333333333,
+              "n": 6,
+              "extra": {
+                "weighted kappa": 0.6153846153846154
+              }
+            },
+            {
+              "value": 0.3333333333333333,
+              "n": 6,
+              "extra": {
+                "weighted kappa": 0.0
+              }
+            }
+          ],
+          [
+            {
+              "value": 1.0,
+              "n": 6,
+              "extra": {
+                "weighted kappa": 1.0
+              }
+            },
+            null,
+            {
+              "value": 0.3333333333333333,
+              "n": 6,
+              "extra": {
+                "weighted kappa": 0.6153846153846154
+              }
+            },
+            {
+              "value": 0.3333333333333333,
+              "n": 6,
+              "extra": {
+                "weighted kappa": 0.0
+              }
+            }
+          ],
+          [
+            {
+              "value": 0.3333333333333333,
+              "n": 6,
+              "extra": {
+                "weighted kappa": 0.6153846153846154
+              }
+            },
+            {
+              "value": 0.3333333333333333,
+              "n": 6,
+              "extra": {
+                "weighted kappa": 0.6153846153846154
+              }
+            },
+            null,
+            {
+              "value": 0.3333333333333333,
+              "n": 6,
+              "extra": {
+                "weighted kappa": 0.0
+              }
+            }
+          ],
+          [
+            {
+              "value": 0.3333333333333333,
+              "n": 6,
+              "extra": {
+                "weighted kappa": 0.0
+              }
+            },
+            {
+              "value": 0.3333333333333333,
+              "n": 6,
+              "extra": {
+                "weighted kappa": 0.0
+              }
+            },
+            {
+              "value": 0.3333333333333333,
+              "n": 6,
+              "extra": {
+                "weighted kappa": 0.0
+              }
+            },
+            null
+          ]
+        ]
+      }
+    }
+  },
+  {
+    "id": "golem-cost",
+    "source": "golem",
+    "view": {
+      "ditto_view": 2,
+      "kind": "scatter",
+      "title": "Rung pairs ordered right against time per item",
+      "summary": "3 of 4 steps are on the frontier, where no other step is both faster and better: opus-low, opus-high, panel.",
+      "note": "The frontier uses point values; a step within its range of the frontier is on it within noise.",
+      "data": {
+        "x": {
+          "label": "time per item",
+          "unit": "seconds",
+          "scale": "log",
+          "better": "lower"
+        },
+        "y": {
+          "label": "rung pairs ordered right",
+          "unit": "share",
+          "better": "higher"
+        },
+        "frontier": true,
+        "labels": "frontier",
+        "points": [
+          {
+            "id": "j_low",
+            "x": 6.0,
+            "y": 0.6666666666666666,
+            "label": "opus-low",
+            "y_lo": 0.6666666666666666,
+            "y_hi": 0.6666666666666666,
+            "group": "opus"
+          },
+          {
+            "id": "j_slow",
+            "x": 27.0,
+            "y": 0.6666666666666666,
+            "label": "opus-medium",
+            "y_lo": 0.6666666666666666,
+            "y_hi": 0.6666666666666666,
+            "group": "opus"
+          },
+          {
+            "id": "j_high",
+            "x": 24.0,
+            "y": 1.0,
+            "label": "opus-high",
+            "y_lo": 1.0,
+            "y_hi": 1.0,
+            "group": "opus"
+          },
+          {
+            "id": "judge",
+            "x": 1.0,
+            "y": 0.0,
+            "label": "panel",
+            "y_lo": 0.0,
+            "y_hi": 0.0
+          }
+        ],
+        "connect": "group"
+      }
+    }
+  }
+]

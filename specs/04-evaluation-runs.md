@@ -550,7 +550,7 @@ stop runs. Each tab's header carries its actions as buttons and one ⋯ menu.
   builds them from the leaderboard, including each step's raw scores per
   rung, how often each pair of steps agree, and quality against cost or time
   per item, and the agent may attach more (`experiment-view-add`), which Golem checks for a
-  known kind, known fields, and size and keeps in the experiment's folder, so
+  known kind, known fields, `metrics` only on kinds Ditto lets pick a metric, and size and keeps in the experiment's folder, so
   the page labels them as the agent's. The page draws Golem's views first, as
   the answer: for ranked steps they replace the arms' difference from the base,
   and Install is hidden. A draft's plan
