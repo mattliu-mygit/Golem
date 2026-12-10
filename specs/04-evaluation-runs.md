@@ -530,7 +530,21 @@ stop runs. Each tab's header carries its actions as buttons and one ⋯ menu.
   experiment's page shows its plan, its progress in call counts with the event
   log in a fold, its result (the verdict, each arm's difference from the base
   with its interval, a rough look per source, and the items the judges
-  disagreed on most), and the suggestions waiting on the user. A draft's plan
+  disagreed on most), and the suggestions waiting on the user. A plan's
+  optional `compare` block says what the result ranks, so a hill climb that
+  isn't a skill change still answers its own question: arms against the base
+  (the default), or the custom and judge steps that score fixed arms, held
+  against a known order of the arms (ties allowed), labeled scores in the
+  answers, or another step. The result's leaderboard ranks them best first by
+  the block's metric, each with a 95% range from resampling items and a
+  verdict word, computed when the result is read, so experiments that
+  finished earlier read the same way; a ranking of steps also gives each
+  step's mean score per arm, since a single number hides why a judge leads,
+  and marks the result as having nothing to install. The result carries chart
+  views in Ditto's view format: Golem builds them from the leaderboard, and
+  the agent may attach more (`experiment-view-add`), which Golem checks for a
+  known kind, known fields, and size and keeps in the experiment's folder, so
+  the page labels them as the agent's. A draft's plan
   can be edited there, naming the plan revision the page read, and exits 10
   when the agent saved another first. A valid plan has a cost estimate: a
   low–high range of calls, tokens, and dollars per step, counted from the

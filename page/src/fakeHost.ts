@@ -103,6 +103,8 @@ const DECLARED = new Set([
   "experiment-start",
   "experiment-status",
   "experiment-results",
+  "experiment-view-add",
+  "experiment-view-remove",
   "experiment-cancel",
   "experiment-resume",
   "skill-install",

@@ -1,7 +1,7 @@
 //! The experiment plugin actions through the binary: create an experiment, fix its plan through
 //! the problems `experiment-plan` names, start it through Prompting Time's confirmation, watch,
-//! cancel, and resume it; and `skill-install`'s backup, write, and undo. No daemon runs here, so
-//! no model is called.
+//! cancel, and resume it; `skill-install`'s backup, write, and undo; and attaching and removing
+//! an agent's chart view. No daemon runs here, so no model is called.
 
 mod common;
 
@@ -409,4 +409,97 @@ fn skill_install_backs_up_the_skill_then_writes_the_tested_skill_and_can_be_undo
     ]);
     assert_eq!(base_only.code, 1);
     assert!(base_only.err.contains("has no arm other with a skill"));
+}
+
+#[test]
+fn an_agent_attaches_a_checked_view_to_a_result_and_removes_it() {
+    let plugin = Plugin::bare();
+    finished(&plugin);
+    let view = json!({"sc_view": 1, "kind": "table", "title": "Chair vs members",
+                      "summary": "The chair scores above its best member on 7 of 9 panels.",
+                      "data": {"columns": [{"key": "panel", "label": "Panel"}], "rows": []}});
+    let added = plugin
+        .run(&[
+            "experiment-view-add",
+            "--item",
+            "exp-done",
+            &view.to_string(),
+        ])
+        .json();
+    let view_id = added["view_id"].as_str().unwrap().to_string();
+    assert!(view_id.starts_with("view-"), "{added}");
+    assert_eq!(
+        added["views"],
+        json!([{"id": view_id, "source": "agent", "view": view}])
+    );
+    assert!(
+        plugin
+            .state()
+            .join("experiments/exp-done/views.json")
+            .exists()
+    );
+
+    let bad = json!({"sc_view": 1, "kind": "pie", "title": "t", "summary": "s", "data": {},
+                     "script": "alert(1)"});
+    let refused = plugin.run(&[
+        "experiment-view-add",
+        "--item",
+        "exp-done",
+        &bad.to_string(),
+    ]);
+    assert_eq!(refused.code, 1);
+    assert!(
+        refused.err.contains("unknown_field") && refused.err.contains("unknown_kind"),
+        "{}",
+        refused.err
+    );
+    let missing = plugin.run(&[
+        "experiment-view-add",
+        "--item",
+        "exp-none",
+        &view.to_string(),
+    ]);
+    assert_eq!(missing.code, 1);
+
+    // The result lists Golem's view of arms against the base, then the agent's.
+    let results = plugin
+        .run(&["experiment-results", "--item", "exp-done"])
+        .json();
+    let listed: Vec<(&Value, &Value)> = results["views"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| (&entry["id"], &entry["source"]))
+        .collect();
+    assert_eq!(listed.last().unwrap(), &(&json!(view_id), &json!("agent")));
+    assert_eq!(results["install_relevant"], json!(true));
+
+    let built = plugin.run(&[
+        "experiment-view-remove",
+        "--item",
+        "exp-done",
+        "--view",
+        "golem-intervals",
+    ]);
+    assert_eq!(built.code, 1);
+    assert!(built.err.contains("built from the result"), "{}", built.err);
+    let removed = plugin
+        .run(&[
+            "experiment-view-remove",
+            "--item",
+            "exp-done",
+            "--view",
+            &view_id,
+        ])
+        .json();
+    assert_eq!(removed["views"], json!([]));
+    let again = plugin.run(&[
+        "experiment-view-remove",
+        "--item",
+        "exp-done",
+        "--view",
+        &view_id,
+    ]);
+    assert_eq!(again.code, 1);
+    assert!(again.err.contains("no attached view"), "{}", again.err);
 }

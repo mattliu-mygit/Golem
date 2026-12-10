@@ -184,10 +184,25 @@ enum Action {
         #[arg(long = "item", value_name = "EXPERIMENT_ID")]
         item: String,
     },
-    /// An experiment's comparison, verdict, accepted arms, and most-disagreed items
+    /// An experiment's comparison, verdict, accepted arms, most-disagreed items, leaderboard, and
+    /// chart views
     ExperimentResults {
         #[arg(long = "item", value_name = "EXPERIMENT_ID")]
         item: String,
+    },
+    /// Attach a chart view (Ditto's view JSON) to an experiment's result
+    ExperimentViewAdd {
+        #[arg(long = "item", value_name = "EXPERIMENT_ID")]
+        item: String,
+        /// The view as one JSON argument
+        view: String,
+    },
+    /// Remove a view an agent attached to an experiment's result
+    ExperimentViewRemove {
+        #[arg(long = "item", value_name = "EXPERIMENT_ID")]
+        item: String,
+        #[arg(long = "view", value_name = "VIEW_ID")]
+        view: String,
     },
     /// Cancel an experiment; the daemon stops its calls
     ExperimentCancel {
@@ -780,6 +795,12 @@ fn run(action: Action) -> Result<()> {
         }
         Action::ExperimentResults { item } => {
             print_json(&experiments::actions::results(&run_db, &item)?)
+        }
+        Action::ExperimentViewAdd { item, view } => {
+            print_json(&experiments::views::add(&run_db, &item, &view)?)
+        }
+        Action::ExperimentViewRemove { item, view } => {
+            print_json(&experiments::views::remove(&run_db, &item, &view)?)
         }
         Action::ExperimentCancel { item } => {
             print_json(&experiments::actions::cancel(&run_db, &item)?)

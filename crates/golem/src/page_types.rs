@@ -485,6 +485,88 @@ pub struct ExperimentResponse {
     pub suggestions: Vec<ExperimentSuggestionResponse>,
 }
 
+// What a result ranks: the plan's `compare` block with its defaults filled in.
+#[derive(TS, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExperimentCompareResponse {
+    #[ts(
+        type = r#"{ kind: "base_arm" } | { kind: "known_order"; order: string[][] } | { kind: "labels"; field: string } | { kind: "step"; step: string }"#
+    )]
+    pub against: HashMap<String, Value>,
+    #[ts(type = r#""mean_diff" | "pairwise_order" | "rank_correlation" | "agreement""#)]
+    pub metric: String,
+    pub score_field: String,
+    #[ts(type = r#""arms" | "steps""#)]
+    pub subject: String,
+    pub subjects: Vec<String>,
+}
+
+// Each ranked step's mean score per arm, arms best first when the order is known.
+#[derive(TS, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExperimentLadderResponse {
+    pub arms: Vec<String>,
+    pub field: String,
+    pub order: Option<Vec<Vec<String>>>,
+    pub rows: Vec<ExperimentLadderRowResponse>,
+}
+
+#[derive(TS, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExperimentLadderRowResponse {
+    pub id: String,
+    pub label: String,
+    pub values: HashMap<String, f64>,
+}
+
+#[derive(TS, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExperimentLeaderboardMetricResponse {
+    #[ts(type = r#""higher" | "lower""#)]
+    pub better: String,
+    #[ts(type = r#""mean_diff" | "pairwise_order" | "rank_correlation" | "agreement""#)]
+    pub id: String,
+    pub label: String,
+    pub unit: String,
+}
+
+#[derive(TS, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExperimentLeaderboardReferenceResponse {
+    #[ts(type = r#""base_arm" | "known_order" | "labels" | "step""#)]
+    pub kind: String,
+    pub label: String,
+    pub value: Option<f64>,
+}
+
+#[derive(TS, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExperimentLeaderboardResponse {
+    pub metric: ExperimentLeaderboardMetricResponse,
+    pub reference: ExperimentLeaderboardReferenceResponse,
+    pub rows: Vec<ExperimentLeaderboardRowResponse>,
+    #[ts(type = r#""arms" | "steps""#)]
+    pub subject: String,
+}
+
+// One ranked arm or step, best first; `value` is null when nothing scored it.
+#[derive(TS, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExperimentLeaderboardRowResponse {
+    pub detail: HashMap<String, f64>,
+    pub id: String,
+    #[ts(type = "[number, number] | null")]
+    pub interval: Option<Vec<f64>>,
+    pub label: String,
+    pub model: Option<String>,
+    pub n: f64,
+    pub provider: Option<String>,
+    pub value: Option<f64>,
+    #[ts(type = r#""good" | "bad" | "neutral""#)]
+    pub verdict: String,
+    pub words: String,
+}
+
 #[derive(TS, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExperimentResultsResponse {
@@ -494,6 +576,9 @@ pub struct ExperimentResultsResponse {
     #[ts(optional)]
     #[serde(default)]
     pub calls_detail: Option<Vec<ExperimentCallDetailResponse>>,
+    #[ts(optional)]
+    #[serde(default)]
+    pub compare: Option<ExperimentCompareResponse>,
     pub comparison: Option<ExperimentComparisonResponse>,
     pub disagreements: Vec<ExperimentDisagreementResponse>,
     pub error: Option<String>,
@@ -502,7 +587,16 @@ pub struct ExperimentResultsResponse {
     pub format: f64,
     #[ts(optional)]
     #[serde(default)]
+    pub install_relevant: Option<bool>,
+    #[ts(optional)]
+    #[serde(default)]
     pub item_scores: Option<Vec<ExperimentItemScoresResponse>>,
+    #[ts(optional)]
+    #[serde(default)]
+    pub ladder: Option<ExperimentLadderResponse>,
+    #[ts(optional)]
+    #[serde(default)]
+    pub leaderboard: Option<ExperimentLeaderboardResponse>,
     pub primary_metric: String,
     pub question: String,
     pub ran_without: Vec<SafeguardExceptionResponse>,
@@ -512,6 +606,36 @@ pub struct ExperimentResultsResponse {
     #[ts(optional)]
     #[serde(default)]
     pub timeline: Option<Vec<ExperimentTimelinePointResponse>>,
+    #[ts(optional)]
+    #[serde(default)]
+    pub views: Option<Vec<ExperimentViewResponse>>,
+}
+
+// A chart in Ditto's view format, built by Golem from the leaderboard or attached by an agent
+// (`experiment-view-add`). Ditto checks the view when it draws it.
+#[derive(TS, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExperimentViewResponse {
+    pub id: String,
+    #[ts(type = r#""golem" | "agent""#)]
+    pub source: String,
+    #[ts(
+        type = r#"{ sc_view: 1; kind: "ranking" | "intervals" | "ladder" | "heatmap" | "series" | "scatter" | "table"; title: string; summary: string; [key: string]: unknown }"#
+    )]
+    pub view: HashMap<String, Value>,
+}
+
+// `experiment-view-add` and `experiment-view-remove`: the views agents attached, oldest first.
+#[derive(TS, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExperimentViewsResponse {
+    pub experiment_id: String,
+    #[ts(type = "1")]
+    pub format: f64,
+    #[ts(optional)]
+    #[serde(default)]
+    pub view_id: Option<String>,
+    pub views: Vec<ExperimentViewResponse>,
 }
 
 #[derive(TS, Deserialize)]
@@ -1429,6 +1553,7 @@ pub fn render() -> String {
         ExperimentCallDetailResponse::decl(&config),
         ExperimentCallsResponse::decl(&config),
         ExperimentCardResponse::decl(&config),
+        ExperimentCompareResponse::decl(&config),
         ExperimentComparisonResponse::decl(&config),
         ExperimentCostActualResponse::decl(&config),
         ExperimentCostEstimateResponse::decl(&config),
@@ -1436,6 +1561,12 @@ pub fn render() -> String {
         ExperimentDisagreementResponse::decl(&config),
         ExperimentEventResponse::decl(&config),
         ExperimentItemScoresResponse::decl(&config),
+        ExperimentLadderResponse::decl(&config),
+        ExperimentLadderRowResponse::decl(&config),
+        ExperimentLeaderboardMetricResponse::decl(&config),
+        ExperimentLeaderboardReferenceResponse::decl(&config),
+        ExperimentLeaderboardResponse::decl(&config),
+        ExperimentLeaderboardRowResponse::decl(&config),
         ExperimentListResponse::decl(&config),
         ExperimentPlanResponse::decl(&config),
         ExperimentProblemResponse::decl(&config),
@@ -1447,6 +1578,8 @@ pub fn render() -> String {
         ExperimentStepEstimateResponse::decl(&config),
         ExperimentSuggestionResponse::decl(&config),
         ExperimentTimelinePointResponse::decl(&config),
+        ExperimentViewResponse::decl(&config),
+        ExperimentViewsResponse::decl(&config),
         GenerationAttemptResponse::decl(&config),
         InferenceResponseDiagnosticResponse::decl(&config),
         InferenceStepAuditResponse::decl(&config),
@@ -1680,6 +1813,58 @@ mod tests {
         let list =
             json!({"format": 1, "experiments": [actions::card(&done), actions::card(&draft)]});
         check::<ExperimentListResponse>(&list, "the list");
+
+        // A judge study: two fixture arms in a known order, one custom judge step ranked.
+        let study = json!({
+            "question": "Which judge orders the ladder?", "dataset": "/data", "split": "tune",
+            "pilot_items": 1, "arms": [{"id": "bad"}, {"id": "good"}],
+            "steps": [
+                {"name": "draft", "type": "draft", "provider": "devin", "model": "m"},
+                {"name": "judge", "type": "judge", "provider": "devin", "model": "m",
+                 "judges": 1, "metrics": ["reasoning"]},
+                {"name": "j_a", "type": "custom", "provider": "devin", "model": "m",
+                 "prompt": "Score {{draft.reply}}",
+                 "schema": {"type": "object", "properties": {"score": {}}}},
+            ],
+            "primary_metric": "reasoning",
+            "compare": {"subject": "steps", "metric": "pairwise_order",
+                        "against": {"kind": "known_order", "order": [["good"], ["bad"]]}},
+        });
+        store.create("exp-2", &study).unwrap();
+        store.start("exp-2", 1).unwrap();
+        for (arm, score) in [("bad", 2), ("good", 4)] {
+            let call_id = format!("j_a/i1/{arm}");
+            let row = CallRow {
+                call_id: &call_id,
+                step: "j_a",
+                item_id: "i1",
+                arm_id: Some(arm),
+            };
+            store
+                .record_call(
+                    "exp-2",
+                    &row,
+                    true,
+                    &json!({"answer": {"score": score}}),
+                    10,
+                )
+                .unwrap();
+        }
+        let result = json!({"base": "bad", "primary_metric": "reasoning", "comparison": null,
+                            "rows": [], "calls": {"total": 2, "succeeded": 2, "failed": 0},
+                            "ran_without": []});
+        store.finish("exp-2", &result).unwrap();
+        let ranked = actions::results_view(&store, &store.get("exp-2").unwrap().unwrap()).unwrap();
+        check::<ExperimentResultsResponse>(&ranked, "a judge study's results");
+        assert_eq!(ranked["install_relevant"], json!(false));
+        assert_eq!(ranked["leaderboard"]["rows"][0]["value"], json!(1.0));
+        let kinds: Vec<&Value> = ranked["views"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|view| &view["view"]["kind"])
+            .collect();
+        assert_eq!(kinds, [&json!("ranking"), &json!("ladder")]);
     }
 
     #[test]

@@ -49,6 +49,8 @@ export type ExperimentCallsResponse = { failed: number, succeeded: number, total
 
 export type ExperimentCardResponse = { created_at: string, experiment_id: string, question: string, split: string, status: "draft" | "pilot" | "running" | "done" | "failed" | "cancelled", verdict: string | null, };
 
+export type ExperimentCompareResponse = { against: { kind: "base_arm" } | { kind: "known_order"; order: string[][] } | { kind: "labels"; field: string } | { kind: "step"; step: string }, metric: "mean_diff" | "pairwise_order" | "rank_correlation" | "agreement", score_field: string, subject: "arms" | "steps", subjects: Array<string>, };
+
 export type ExperimentComparisonResponse = { arms: Array<ExperimentArmDiffResponse>, base: string, by_source: Array<ExperimentSourceComparisonResponse>, metric: string, verdict: string, };
 
 export type ExperimentCostActualResponse = { calls: number, input_tokens: number, output_tokens: number, reported: number, steps: Array<ExperimentStepActualResponse>, summary: string, usd: number | null, };
@@ -63,6 +65,18 @@ export type ExperimentEventResponse = { at: string, details?: { [key in string]:
 
 export type ExperimentItemScoresResponse = { item: string, scores: { [key in string]: Array<number> }, source: string, };
 
+export type ExperimentLadderResponse = { arms: Array<string>, field: string, order: Array<Array<string>> | null, rows: Array<ExperimentLadderRowResponse>, };
+
+export type ExperimentLadderRowResponse = { id: string, label: string, values: { [key in string]: number }, };
+
+export type ExperimentLeaderboardMetricResponse = { better: "higher" | "lower", id: "mean_diff" | "pairwise_order" | "rank_correlation" | "agreement", label: string, unit: string, };
+
+export type ExperimentLeaderboardReferenceResponse = { kind: "base_arm" | "known_order" | "labels" | "step", label: string, value: number | null, };
+
+export type ExperimentLeaderboardResponse = { metric: ExperimentLeaderboardMetricResponse, reference: ExperimentLeaderboardReferenceResponse, rows: Array<ExperimentLeaderboardRowResponse>, subject: "arms" | "steps", };
+
+export type ExperimentLeaderboardRowResponse = { detail: { [key in string]: number }, id: string, interval: [number, number] | null, label: string, model: string | null, n: number, provider: string | null, value: number | null, verdict: "good" | "bad" | "neutral", words: string, };
+
 export type ExperimentListResponse = { experiments: Array<ExperimentCardResponse>, format: 1, };
 
 export type ExperimentPlanResponse = { cost_estimate: ExperimentCostEstimateResponse | null, experiment_id: string, folder: string, format: 1, plan: { [key in string]: unknown }, plan_revision: number, problems: Array<ExperimentProblemResponse>, status: "draft" | "pilot" | "running" | "done" | "failed" | "cancelled", valid: boolean, };
@@ -73,7 +87,7 @@ export type ExperimentProgressResponse = { failed: number, phase: string, pilot_
 
 export type ExperimentResponse = { comparison: ExperimentComparisonResponse | null, cost_actual: ExperimentCostActualResponse | null, cost_estimate: ExperimentCostEstimateResponse | null, created_at: string, error: string | null, event_count: number, events: Array<ExperimentEventResponse>, experiment_id: string, format: 1, plan: { [key in string]: unknown }, plan_revision: number, progress: ExperimentProgressResponse | null, question: string, ran_without: Array<SafeguardExceptionResponse>, status: "draft" | "pilot" | "running" | "done" | "failed" | "cancelled", suggestions: Array<ExperimentSuggestionResponse>, };
 
-export type ExperimentResultsResponse = { accepted: Array<string>, base: string, calls: ExperimentCallsResponse, calls_detail?: Array<ExperimentCallDetailResponse>, comparison: ExperimentComparisonResponse | null, disagreements: Array<ExperimentDisagreementResponse>, error: string | null, experiment_id: string, format: 1, item_scores?: Array<ExperimentItemScoresResponse>, primary_metric: string, question: string, ran_without: Array<SafeguardExceptionResponse>, split: string, status: "draft" | "pilot" | "running" | "done" | "failed" | "cancelled", timeline?: Array<ExperimentTimelinePointResponse>, };
+export type ExperimentResultsResponse = { accepted: Array<string>, base: string, calls: ExperimentCallsResponse, calls_detail?: Array<ExperimentCallDetailResponse>, compare?: ExperimentCompareResponse, comparison: ExperimentComparisonResponse | null, disagreements: Array<ExperimentDisagreementResponse>, error: string | null, experiment_id: string, format: 1, install_relevant?: boolean, item_scores?: Array<ExperimentItemScoresResponse>, ladder?: ExperimentLadderResponse, leaderboard?: ExperimentLeaderboardResponse, primary_metric: string, question: string, ran_without: Array<SafeguardExceptionResponse>, split: string, status: "draft" | "pilot" | "running" | "done" | "failed" | "cancelled", timeline?: Array<ExperimentTimelinePointResponse>, views?: Array<ExperimentViewResponse>, };
 
 export type ExperimentSourceComparisonResponse = { arms: Array<ExperimentArmDiffResponse>, source: string, };
 
@@ -84,6 +98,10 @@ export type ExperimentStepEstimateResponse = { billing: string, calls: number, i
 export type ExperimentSuggestionResponse = { kind: string, message: string, };
 
 export type ExperimentTimelinePointResponse = { at: string, failed: number, succeeded: number, };
+
+export type ExperimentViewResponse = { id: string, source: "golem" | "agent", view: { sc_view: 1; kind: "ranking" | "intervals" | "ladder" | "heatmap" | "series" | "scatter" | "table"; title: string; summary: string; [key: string]: unknown }, };
+
+export type ExperimentViewsResponse = { experiment_id: string, format: 1, view_id?: string, views: Array<ExperimentViewResponse>, };
 
 export type GenerationAttemptResponse = { attempt_id: string, candidate_revision: string | null, changed_paths: Array<string>, error: string | null, error_type: string | null, number: number, requested_writer: ModelDescriptor, resolved_backend: string | null, resolved_family: string | null, resolved_model: string | null, response_digest: string | null, response_excerpt: string | null, status: "succeeded" | "failed" | "cancelled", usage: { [key in string]: number }, };
 

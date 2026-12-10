@@ -91,6 +91,15 @@ pub struct Call {
     pub attempt: i64,
 }
 
+/// A succeeded call's step, item, arm (none for a judge call), and recorded result.
+#[derive(Debug, Clone)]
+pub struct CallResult {
+    pub step: String,
+    pub item: String,
+    pub arm: Option<String>,
+    pub result: Value,
+}
+
 /// What identifies a call's row.
 pub struct CallRow<'a> {
     pub call_id: &'a str,
@@ -512,6 +521,26 @@ impl ExperimentStore {
         let rows = statement.query_map(params![id], |row| {
             let text: String = row.get(1)?;
             Ok((row.get(0)?, serde_json::from_str(&text).unwrap_or_default()))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Every succeeded call's result, which a result's leaderboard reads each step's scores
+    /// from.
+    pub fn succeeded_calls(&self, id: &str) -> StoreResult<Vec<CallResult>> {
+        let connection = self.lock();
+        let mut statement = connection.prepare(
+            "SELECT step, item_id, arm_id, result_json FROM experiment_calls \
+             WHERE experiment_id = ? AND status = 'succeeded' ORDER BY call_id",
+        )?;
+        let rows = statement.query_map(params![id], |row| {
+            let text: String = row.get(3)?;
+            Ok(CallResult {
+                step: row.get(0)?,
+                item: row.get(1)?,
+                arm: row.get(2)?,
+                result: serde_json::from_str(&text).unwrap_or_default(),
+            })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }

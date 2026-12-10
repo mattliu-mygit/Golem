@@ -4,12 +4,16 @@
 //! with `"tools": true` runs each call in its own Smol machine (`vm`). Agents and the page drive
 //! experiments through plugin actions (`actions`), which show what an experiment may cost and
 //! what its calls spent (`cost`), and install a winning arm's skill with a backup (`install`).
+//! A result ranks the arms, or the steps that score them, as the plan's `compare` block says
+//! (`compare`), and carries Ditto chart views built from that ranking or attached by an agent
+//! (`views`).
 
 use std::collections::BTreeMap;
 
 use serde_json::Value;
 
 pub mod actions;
+pub mod compare;
 pub mod cost;
 pub mod dataset;
 pub mod execute;
@@ -17,6 +21,7 @@ pub mod install;
 pub mod plan;
 pub mod prompts;
 pub mod store;
+pub mod views;
 pub mod vm;
 
 use dataset::Dataset;

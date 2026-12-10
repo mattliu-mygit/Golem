@@ -1,6 +1,8 @@
 //! Hill-climb scoring: each arm against the base arm on one metric, with a seeded percentile
 //! bootstrap over items (the method of the voice hill-climb's `score6.py`), plus the verdict
-//! sentence and the accept rule. Pure computation; the same rows and seed give the same result.
+//! sentence and the accept rule; and the measures a result's leaderboard ranks scorers by: a
+//! bootstrap range for any mean, how many strictly ordered pairs a scorer orders right, and
+//! Kendall's tau-b. Pure computation; the same rows and seed give the same result.
 
 use std::collections::BTreeMap;
 
@@ -180,17 +182,7 @@ fn arm_diff(arm: &str, pairs: &[(f64, f64)], resamples: usize, seed: u64) -> Opt
     let n = pairs.len();
     let differences: Vec<f64> = pairs.iter().map(|(a, b)| a - b).collect();
     let delta = mean(&differences);
-    let (lo, hi) = if resamples == 0 {
-        (delta, delta)
-    } else {
-        let mut rng = SplitMix64(seed);
-        let mut means: Vec<f64> = (0..resamples)
-            .map(|_| (0..n).map(|_| differences[rng.below(n)]).sum::<f64>() / n as f64)
-            .collect();
-        means.sort_by(f64::total_cmp);
-        let (low, high) = bound_indices(resamples);
-        (means[low], means[high])
-    };
+    let (lo, hi) = bootstrap_mean(&differences, resamples, seed);
     let clears = if lo > 0.0 {
         Clears::Up
     } else if hi < 0.0 {
@@ -207,6 +199,91 @@ fn arm_diff(arm: &str, pairs: &[(f64, f64)], resamples: usize, seed: u64) -> Opt
         hi,
         clears,
     })
+}
+
+/// The 95% range of the mean of `values`: the 2.5th to 97.5th percentile of `resamples`
+/// bootstrap means, drawn from a generator seeded with `seed`; the mean itself with no
+/// resamples. `values` must not be empty.
+pub fn bootstrap_mean(values: &[f64], resamples: usize, seed: u64) -> (f64, f64) {
+    let n = values.len();
+    if resamples == 0 {
+        let point = mean(values);
+        return (point, point);
+    }
+    let mut rng = SplitMix64(seed);
+    let mut means: Vec<f64> = (0..resamples)
+        .map(|_| (0..n).map(|_| values[rng.below(n)]).sum::<f64>() / n as f64)
+        .collect();
+    means.sort_by(f64::total_cmp);
+    let (low, high) = bound_indices(resamples);
+    (means[low], means[high])
+}
+
+/// How one scorer orders the pairs of answers a reference orders strictly.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PairCounts {
+    /// Pairs the scorer orders the same way as the reference.
+    pub right: usize,
+    /// Pairs the scorer scores the same.
+    pub ties: usize,
+    /// Pairs the scorer orders the other way.
+    pub wrong: usize,
+}
+
+impl PairCounts {
+    pub fn total(&self) -> usize {
+        self.right + self.ties + self.wrong
+    }
+}
+
+/// Counts, over every pair of `(score, reference)` points, how the scores order the pairs the
+/// reference orders strictly (higher is better in both). Pairs the reference ties are skipped;
+/// a pair the scores tie is not right.
+pub fn pair_order(points: &[(f64, f64)]) -> PairCounts {
+    let mut counts = PairCounts::default();
+    for (i, (score_a, reference_a)) in points.iter().enumerate() {
+        for (score_b, reference_b) in &points[i + 1..] {
+            let reference = reference_a.total_cmp(reference_b);
+            if reference.is_eq() {
+                continue;
+            }
+            match score_a.total_cmp(score_b) {
+                order if order.is_eq() => counts.ties += 1,
+                order if order == reference => counts.right += 1,
+                _ => counts.wrong += 1,
+            }
+        }
+    }
+    counts
+}
+
+/// Kendall's tau-b between the scores and the reference of `points`, which corrects for ties on
+/// either side; `None` when either side ties every pair, as with fewer than two points.
+pub fn kendall_tau_b(points: &[(f64, f64)]) -> Option<f64> {
+    let (mut concordant, mut discordant) = (0_i64, 0_i64);
+    let (mut tied_scores, mut tied_reference, mut pairs) = (0_i64, 0_i64, 0_i64);
+    for (i, (score_a, reference_a)) in points.iter().enumerate() {
+        for (score_b, reference_b) in &points[i + 1..] {
+            pairs += 1;
+            let scores = score_a.total_cmp(score_b);
+            let reference = reference_a.total_cmp(reference_b);
+            if scores.is_eq() {
+                tied_scores += 1;
+            }
+            if reference.is_eq() {
+                tied_reference += 1;
+            }
+            if scores.is_ne() && reference.is_ne() {
+                if scores == reference {
+                    concordant += 1;
+                } else {
+                    discordant += 1;
+                }
+            }
+        }
+    }
+    let denominator = (((pairs - tied_scores) * (pairs - tied_reference)) as f64).sqrt();
+    (denominator > 0.0).then(|| (concordant - discordant) as f64 / denominator)
 }
 
 /// Indices of the 2.5th and 97.5th percentiles in `resamples` sorted means; for 4,000 these are
@@ -436,6 +513,53 @@ mod tests {
         let rows = [row("i1", "s", "base", &[2.0]), row("i1", "s", "a", &[3.0])];
         let d = compare(&rows, "base", METRIC, 0, 0).arms[0].clone();
         assert_eq!((d.lo, d.hi, d.clears), (1.0, 1.0, Clears::Up));
+    }
+
+    #[test]
+    fn pair_order_skips_reference_ties_and_counts_score_ties_as_not_right() {
+        // A ladder 3 = 3 > 2 > 1 (the first two tied) scored 5, 4, 4, 1: the reference orders
+        // five of the six pairs; the scores tie the second 3 with the 2 and get the other four
+        // right.
+        let points = [(5.0, 3.0), (4.0, 3.0), (4.0, 2.0), (1.0, 1.0)];
+        assert_eq!(
+            pair_order(&points),
+            PairCounts {
+                right: 4,
+                ties: 1,
+                wrong: 0
+            }
+        );
+        let reversed = [(1.0, 3.0), (2.0, 2.0), (3.0, 1.0)];
+        assert_eq!(
+            pair_order(&reversed),
+            PairCounts {
+                right: 0,
+                ties: 0,
+                wrong: 3
+            }
+        );
+        assert_eq!(pair_order(&[(1.0, 2.0), (5.0, 2.0)]).total(), 0);
+    }
+
+    #[test]
+    fn kendall_tau_b_corrects_for_ties_and_is_undefined_without_order() {
+        let order = [(3.0, 3.0), (2.0, 2.0), (1.0, 1.0)];
+        assert_eq!(kendall_tau_b(&order), Some(1.0));
+        let reversed = [(1.0, 3.0), (2.0, 2.0), (3.0, 1.0)];
+        assert_eq!(kendall_tau_b(&reversed), Some(-1.0));
+        // Scores 5, 5, 3, 1 against a strict order 4 > 3 > 2 > 1: 5 concordant pairs, 1 tied
+        // in the scores, so tau-b = 5 / sqrt((6 - 1) * 6).
+        let tied = [(5.0, 4.0), (5.0, 3.0), (3.0, 2.0), (1.0, 1.0)];
+        let tau = kendall_tau_b(&tied).unwrap();
+        assert!(close(tau, 5.0 / 30.0_f64.sqrt()), "{tau}");
+        assert_eq!(kendall_tau_b(&[(2.0, 1.0), (2.0, 2.0)]), None);
+        assert_eq!(kendall_tau_b(&[(2.0, 1.0)]), None);
+    }
+
+    #[test]
+    fn bootstrap_mean_of_a_constant_is_that_constant() {
+        assert_eq!(bootstrap_mean(&[0.5, 0.5, 0.5], 1000, 0), (0.5, 0.5));
+        assert_eq!(bootstrap_mean(&[0.0, 1.0], 0, 0), (0.5, 0.5));
     }
 
     #[test]
