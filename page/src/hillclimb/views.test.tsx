@@ -53,10 +53,14 @@ describe("a step comparison's result", () => {
   it("gets views from Golem that Ditto accepts", () => {
     // What crates/golem/src/experiments/views.rs builds for its step-study test; Golem checks
     // only a view's envelope, so this is where each kind's data meets Ditto's validator.
-    expect(builtViews.map((entry) => entry.id)).toEqual(["golem-ranking", "golem-ladder", "golem-dist", "golem-agreement", "golem-cost"]);
+    // The last two are bump charts an agent saved with metrics before Golem refused them there,
+    // as Golem serves them: drawable, unless the data itself is wrong.
+    expect(builtViews.map((entry) => entry.id)).toEqual(["golem-ranking", "golem-ladder", "golem-dist", "golem-agreement", "golem-cost", "view-saved-bump", "view-saved-bump-short"]);
+    const expected: Record<string, { code: string; path: string }[]> = { "view-saved-bump-short": [{ code: "bad_shape", path: "/data/rows/1/values" }] };
     for (const entry of builtViews) {
       const result = validateView(entry.view);
-      expect({ id: entry.id, problems: result.ok ? [] : result.problems }).toEqual({ id: entry.id, problems: [] });
+      const problems = result.ok ? [] : result.problems.map(({ code, path }) => ({ code, path }));
+      expect({ id: entry.id, problems }).toEqual({ id: entry.id, problems: expected[entry.id] ?? [] });
     }
   });
 });

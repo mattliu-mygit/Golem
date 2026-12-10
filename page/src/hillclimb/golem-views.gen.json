@@ -658,5 +658,98 @@
         "connect": "group"
       }
     }
+  },
+  {
+    "id": "view-saved-bump",
+    "source": "agent",
+    "view": {
+      "ditto_view": 2,
+      "kind": "bump",
+      "title": "Judge ranks: pairwise_order vs separation",
+      "summary": "Lines that cross show judges the two measures disagree on.",
+      "data": {
+        "columns": [
+          "pairwise_order",
+          "separation"
+        ],
+        "show": "rank",
+        "better": [
+          "higher",
+          "higher"
+        ],
+        "rows": [
+          {
+            "id": "j_a",
+            "label": "j_a",
+            "values": [
+              1,
+              3
+            ]
+          },
+          {
+            "id": "j_b",
+            "label": "j_b",
+            "values": [
+              2,
+              1
+            ]
+          },
+          {
+            "id": "j_c",
+            "label": "j_c",
+            "values": [
+              3,
+              2
+            ]
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "view-saved-bump-short",
+    "source": "agent",
+    "view": {
+      "ditto_view": 2,
+      "kind": "bump",
+      "title": "Judge ranks: pairwise_order vs separation",
+      "summary": "Lines that cross show judges the two measures disagree on.",
+      "data": {
+        "columns": [
+          "pairwise_order",
+          "separation"
+        ],
+        "show": "rank",
+        "better": [
+          "higher",
+          "higher"
+        ],
+        "rows": [
+          {
+            "id": "j_a",
+            "label": "j_a",
+            "values": [
+              1,
+              3
+            ]
+          },
+          {
+            "id": "j_b",
+            "label": "j_b",
+            "values": [
+              2
+            ]
+          },
+          {
+            "id": "j_c",
+            "label": "j_c",
+            "values": [
+              3,
+              2
+            ]
+          }
+        ]
+      }
+    }
   }
 ]

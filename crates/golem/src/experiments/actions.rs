@@ -540,7 +540,7 @@ pub fn results_view(store: &ExperimentStore, found: &Experiment) -> Result<Value
         .map(|arm| &arm["arm"])
         .collect();
     let mut views = super::views::built(&ranked);
-    views.extend(super::views::attached(id));
+    views.extend(super::views::served(id));
     let metric = result["primary_metric"].as_str().unwrap_or_default();
     let calls_detail = store.calls_detail(id).map_err(refusal)?;
     let timeline = timeline(&calls_detail);

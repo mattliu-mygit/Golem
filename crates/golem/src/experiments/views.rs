@@ -7,7 +7,8 @@
 //! `scatter` of quality against cost or time per item. Golem computes every statistic, including
 //! rank ranges and tones per metric; Ditto only draws them. An agent attaches other views with
 //! `experiment-view-add`, which checks the envelope and saves them in the experiment's folder as
-//! `views.json`; Ditto checks each kind's data when it draws it, and the page's tests run the
+//! `views.json`; the page gets them without `metrics` saved on a kind Ditto refuses them on
+//! (`repaired`). Ditto checks each kind's data when it draws it, and the page's tests run the
 //! views Golem builds through Ditto's validator (`page/src/hillclimb/golem-views.gen.json`).
 //! Version 2 needs Ditto 0.3.0.
 
@@ -680,6 +681,38 @@ pub fn attached(id: &str) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// The views agents attached to experiment `id`, as the page gets them: each repaired by
+/// `repaired`, the file left as saved.
+pub fn served(id: &str) -> Vec<Value> {
+    attached(id).into_iter().map(repaired).collect()
+}
+
+/// An attached view without the `metrics` and `metric_default` Ditto refuses on its kind. Before
+/// `add` refused them, an agent could save a bump or heatmap with both, so the page couldn't draw
+/// it. A kind outside `METRIC_KINDS` reads neither, so dropping them loses nothing unless its data
+/// names them (`by_metric`); such a view, and any other problem, reaches Ditto as saved.
+fn repaired(mut entry: Value) -> Value {
+    let view = &entry["view"];
+    let kind = view["kind"].as_str().unwrap_or_default();
+    let safe =
+        KINDS.contains(&kind) && !METRIC_KINDS.contains(&kind) && !names_by_metric(&view["data"]);
+    if let (true, Some(fields)) = (safe, entry["view"].as_object_mut()) {
+        fields.remove("metrics");
+        fields.remove("metric_default");
+    }
+    entry
+}
+
+fn names_by_metric(value: &Value) -> bool {
+    match value {
+        Value::Object(fields) => {
+            fields.contains_key("by_metric") || fields.values().any(names_by_metric)
+        }
+        Value::Array(items) => items.iter().any(names_by_metric),
+        _ => false,
+    }
+}
+
 /// Saves the views, replacing the file whole. Two actions writing at once may lose one's change;
 /// views are agent notes, not results, so that is accepted until it happens in practice.
 fn save(id: &str, views: &[Value]) -> Result<()> {
@@ -953,7 +986,44 @@ mod tests {
         );
     }
 
-    /// The views Golem builds for `study`, in a file the page's tests check with Ditto's own
+    /// A bump chart an agent saved before `add` refused `metrics` on it (from a real
+    /// `views.json`, cut to three judges), with `values` per judge.
+    fn legacy_bump(id: &str, values: [Value; 3]) -> Value {
+        let metric = |id: &str, label: &str| json!({"id": id, "label": label, "better": "higher"});
+        let rows: Vec<Value> = ["j_a", "j_b", "j_c"]
+            .iter()
+            .zip(values)
+            .map(|(judge, values)| json!({"id": judge, "label": judge, "values": values}))
+            .collect();
+        json!({"id": id, "source": "agent", "view": {
+            "ditto_view": 2, "kind": "bump", "title": "Judge ranks: pairwise_order vs separation",
+            "summary": "Lines that cross show judges the two measures disagree on.",
+            "metrics": [metric("pairwise_order", "rung pairs ordered right"),
+                        metric("separation", "smallest neighboring-rung gap")],
+            "metric_default": "pairwise_order",
+            "data": {"columns": ["pairwise_order", "separation"], "show": "rank",
+                     "better": ["higher", "higher"], "rows": rows}}})
+    }
+
+    #[test]
+    fn a_saved_view_loses_only_metrics_its_kind_cant_use() {
+        let bump = legacy_bump("view-1", [json!([1, 3]), json!([2, 1]), json!([3, 2])]);
+        let served = repaired(bump.clone());
+        assert!(served["view"].get("metrics").is_none());
+        assert!(served["view"].get("metric_default").is_none());
+        assert_eq!(served["view"]["data"], bump["view"]["data"]);
+        assert!(check(&served["view"].to_string()).is_ok());
+        // Data that names the metrics needs them, so the view stays as saved and Ditto says why.
+        let mut by_metric = bump.clone();
+        by_metric["view"]["data"]["rows"][0]["by_metric"] = json!({"separation": 0.2});
+        assert_eq!(repaired(by_metric.clone()), by_metric);
+        let mut ranking = bump;
+        ranking["view"]["kind"] = json!("ranking");
+        assert_eq!(repaired(ranking.clone()), ranking);
+    }
+
+    /// The views Golem builds for `study`, then saved bump charts as `served` repairs them, the
+    /// last with a row short of a value, in a file the page's tests check with Ditto's own
     /// validator, since `check` reads only the envelope. `GOLEM_WRITE_PAGE_TYPES=1` rewrites it,
     /// as the page's `npm run generate:types` does.
     #[test]
@@ -962,7 +1032,16 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/../../page/src/hillclimb/golem-views.gen.json"
         );
-        let fresh = serde_json::to_string_pretty(&built(&study())).unwrap() + "\n";
+        let mut views = built(&study());
+        views.push(repaired(legacy_bump(
+            "view-saved-bump",
+            [json!([1, 3]), json!([2, 1]), json!([3, 2])],
+        )));
+        views.push(repaired(legacy_bump(
+            "view-saved-bump-short",
+            [json!([1, 3]), json!([2]), json!([3, 2])],
+        )));
+        let fresh = serde_json::to_string_pretty(&views).unwrap() + "\n";
         if std::env::var_os("GOLEM_WRITE_PAGE_TYPES").is_some() {
             std::fs::write(BUILT_VIEWS, &fresh).unwrap();
         }
