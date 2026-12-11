@@ -92,11 +92,11 @@ build the dataset, write plans, read results, and choose the next test.
     by comparison:
     - arms against `base_arm`: `mean_diff`, each arm's mean per-item difference from the base.
     - steps against `known_order`: `pairwise_order`, the share of pairs of rungs a step orders
-      right (a tie is not right), for "does it rank drafts right"; `separation`, the mean score
-      gap between adjacent rungs, for "how clearly it tells rungs apart" (negative when it scores
-      lower rungs higher); `rank_correlation`, Kendall tau-b against the order per item; and
-      `exact_order`, the share of items whose rungs a step orders exactly right (arms in one rung
-      may score anything).
+      right (a tie is not right), for "does it rank drafts right"; `separation`, each item's
+      smallest score gap between adjacent rungs, averaged over items, for "how clearly it tells
+      rungs apart" (negative when it scores a lower rung higher); `rank_correlation`, Kendall
+      tau-b against the order per item; and `exact_order`, the share of items whose rungs a step
+      orders exactly right (arms in one rung may score anything).
     - steps against `labels` or a `step`: `mean_abs_error`, the mean distance from the reference
       score (lower is better), for "does it score like the reference"; `agreement`, the share of
       scores within 0.5 of the reference's; and `correlation`, Pearson's correlation with the

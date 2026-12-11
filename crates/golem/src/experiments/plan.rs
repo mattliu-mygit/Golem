@@ -132,8 +132,8 @@ pub enum Metric {
     /// Share of the pairs of rungs the known order separates that a step orders the same way;
     /// a step's tie is not right.
     PairwiseOrder,
-    /// Mean score gap between adjacent rungs of the known order, per item, then averaged;
-    /// negative when a step scores lower rungs higher.
+    /// Smallest score gap between adjacent rungs of the known order, per item, then averaged;
+    /// negative when a step scores a lower rung higher.
     Separation,
     /// Kendall's tau-b between a step's scores and the known order across arms, per item.
     RankCorrelation,
