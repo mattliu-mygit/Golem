@@ -67,7 +67,7 @@ fi
 
 /// A stand-in for `claude -p --output-format json` that drafts like FAKE_DEVIN, the skill in its
 /// `--system-prompt` and the situation on stdin, and answers in Claude's envelope with the usage
-/// and cost Claude reports.
+/// and cost Claude reports; with unfit-draft-<item>-<arm> beside it, the answer lacks `reply`.
 const FAKE_CLAUDE: &str = r#"#!/bin/sh
 dir=$(cd "$(dirname "$0")" && pwd)
 prev=""
@@ -80,6 +80,10 @@ user=$(cat)
 item=$(printf '%s' "$user" | grep -o 'SITUATION-[a-z0-9]*' | head -n 1 | cut -d- -f2)
 arm=$(printf '%s' "$system" | grep -o 'SKILL-[a-z]*' | head -n 1 | cut -d- -f2)
 echo "draft $item $arm" >>"$dir/calls.log"
+if [ -f "$dir/unfit-draft-$item-$arm" ]; then
+  printf '{"type": "result", "structured_output": {"draft": "no reply"}, "total_cost_usd": 0.0025, "usage": {"input_tokens": 100, "cache_read_input_tokens": 20, "output_tokens": 40}}\n'
+  exit 0
+fi
 printf '{"type": "result", "structured_output": {"reply": "draft for %s %s"}, "total_cost_usd": 0.0025, "usage": {"input_tokens": 100, "cache_read_input_tokens": 20, "output_tokens": 40}}\n' "$item" "$arm"
 "#;
 
@@ -881,5 +885,46 @@ fn claudes_reported_usage_is_recorded_shown_as_the_actual_and_informs_the_next_e
             .unwrap()
             .contains("6 past draft or custom calls"),
         "{draft}"
+    );
+}
+
+#[test]
+fn a_call_whose_answers_never_fit_still_counts_the_usage_its_tries_reported() {
+    let world = World::new();
+    world.touch("unfit-draft-i1-labeled");
+    let daemon = world.daemon();
+    let mut plan = world.plan();
+    plan["steps"][0]["provider"] = json!("claude");
+    plan["steps"][0]["model"] = json!("claude-sonnet-5");
+    world.start_plan(&plan);
+    world.wait_for("the experiment to finish", || world.finished());
+    stop(daemon);
+    assert_eq!(world.status(), "failed");
+    assert_eq!(world.times("draft i1 labeled"), 3);
+    let calls = world.calls();
+    let (_, status, _, result) = calls
+        .iter()
+        .find(|(id, ..)| id == "draft/i1/labeled")
+        .unwrap();
+    assert_eq!(status, "failed");
+    let usage = &result["usage"];
+    assert_eq!(
+        (
+            &usage["input_tokens"],
+            &usage["cache_read_input_tokens"],
+            &usage["output_tokens"]
+        ),
+        (&json!(300), &json!(60), &json!(120)),
+        "{result}"
+    );
+    let spent = world
+        .plugin
+        .run(&["experiment-status", "--item", ID])
+        .json()["cost_actual"]
+        .clone();
+    assert_eq!(
+        (&spent["reported"], &spent["usd"]),
+        (&json!(2), &json!(0.01)),
+        "{spent}"
     );
 }
