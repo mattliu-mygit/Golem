@@ -1,11 +1,12 @@
 import type { ChatCardResponse, ChatResponse } from "../shared/api.gen";
 
 // What the chat actions print, as the page reads it: `chats`, `chat-new`, and `chat-read`
-// (crates/golem/src/chat/actions.rs, Phase 7 of the hill-climb outline).
+// (crates/golem/src/chat/actions.rs).
 //
-// Written by hand from the outline's contract while the Rust page types land in parallel. Once
-// page_types.rs renders the chat types into api.gen.ts, replace these interfaces with aliases in
-// shared/types.ts, as the experiment types are, and fix whatever names differ.
+// api.gen.ts renders these actions' output as ChatResponse and ChatCardResponse, but it gives every
+// chat item one flat type whose kind-specific fields are all optional. These interfaces split the
+// items by `kind`, so the page can tell which fields each kind has. `fitsGenerated` at the bottom
+// fails the typecheck when they stop matching the generated types.
 
 /** Where a chat is: `waiting` for the daemon to hand the user's message to the agent, `running` the
  * agent's turn, `needs_you` while the agent waits for an answer to a permission, a question, or a

@@ -157,19 +157,6 @@ export interface Selection {
   timezone: string | null;
 }
 
-/** What a run asked for: the RunConfig crates/golem/src/runs/config.rs validates. */
-export interface RunConfig {
-  model_catalog_version: string;
-  rubric_catalog_version: string;
-  judge_models: string[];
-  challenge_judge_models: string[];
-  proposal_model: string;
-  proposal_evaluator_model: string;
-  rubrics: string[];
-  candidate_budget: number;
-  force: boolean;
-}
-
 /** `run --item <id>`: the card, a summary of its stages, rubric ratings, and models
  * (crates/golem/src/run_view.rs), and the run's fields from run_page, fitted into about 1 MB, well
  * under the 8 MiB of output Prompting Time passes a page, so the page parses it quickly
