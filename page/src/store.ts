@@ -247,6 +247,24 @@ export function createPageStore(link: HostLink) {
     });
   }
 
+  // Prompting Time runs a page's calls at once, so two reads of one view can reply in either order.
+  // Each read takes the next number, and a reply older than one the page already showed is dropped.
+  function readOrder() {
+    let started = 0;
+    let shown = 0;
+    return {
+      next: () => ++started,
+      /** Whether read `number` is no older than every read shown so far; if so, it counts as shown. */
+      newest(number: number) {
+        if (number < shown) return false;
+        shown = number;
+        return true;
+      },
+    };
+  }
+  const runsReads = readOrder();
+  const placeReads = readOrder();
+
   const failed = (asked: string, error: unknown) => {
     if (route === asked)
       setState((s) => {
@@ -260,10 +278,12 @@ export function createPageStore(link: HostLink) {
     const asked = route;
     const askedSpan = span;
     const since = sinceOf(askedSpan);
+    const number = runsReads.next();
     const reads = [
       (call("runs", since === null ? [] : ["--since", since]) as Promise<RunList>).then(
         (runs) =>
           span === askedSpan &&
+          runsReads.newest(number) &&
           setState((s) => {
             // Reconciled, so cards that didn't change keep their elements and an open ⋯ menu
             // or popover stays open when the runs are read again.
@@ -271,7 +291,7 @@ export function createPageStore(link: HostLink) {
             else s.runs = runs;
             if (placeOf(route).kind === "runs") s.loadError = null;
           }),
-        (error) => span === askedSpan && placeOf(asked).kind === "runs" && failed(asked, error),
+        (error) => span === askedSpan && runsReads.newest(number) && placeOf(asked).kind === "runs" && failed(asked, error),
       ),
       (call("providers") as Promise<ProviderCheck>).then(
         (providers) =>
@@ -307,15 +327,17 @@ export function createPageStore(link: HostLink) {
     }
   }
 
-  /** Reads what the route shows besides the sidebar; a read that lands after the route changed is
-   * dropped. */
+  /** Reads what the route shows besides the sidebar; a read that lands after the route changed, or
+   * after a newer read landed, is dropped. */
   async function readPlace() {
     const asked = route;
     const place = placeOf(asked);
+    const number = placeReads.next();
+    const current = () => route === asked && placeReads.newest(number);
     try {
       if (place.kind === "run") {
         const shown = runIn(await call("run", ["--item", place.runId]), place.runId);
-        if (route === asked)
+        if (current())
           setState((s) => {
             // Reconciled into the shown run, so a fold the user opened stays open while the run
             // writes progress and the page reads it again.
@@ -325,14 +347,14 @@ export function createPageStore(link: HostLink) {
           });
       } else if (place.kind === "compare") {
         const shown = await Promise.all(place.runIds.map((id) => call("run", ["--item", id]).then((printed) => runIn(printed, id))));
-        if (route === asked)
+        if (current())
           setState((s) => {
             s.compare = [shown[0], shown[1]];
             s.loadError = null;
           });
       } else if (place.kind === "hillclimbs") {
         const [experiments, chats] = await Promise.all([call("experiments") as Promise<ExperimentList>, call("chats") as Promise<ChatList>]);
-        if (route === asked)
+        if (current())
           setState((s) => {
             s.experiments = experiments;
             s.chats = chats;
@@ -340,7 +362,7 @@ export function createPageStore(link: HostLink) {
           });
       } else if (place.kind === "hillclimb") {
         const experiment = await readHillClimb(place.experimentId);
-        if (route === asked)
+        if (current())
           setState((s) => {
             s.experiment = experiment;
             s.loadError = null;
@@ -354,7 +376,7 @@ export function createPageStore(link: HostLink) {
         ]);
         const linked = new Set(chat.experiments);
         const climb = (listed?.experiments ?? []).filter((card) => linked.has(card.experiment_id)).reverse();
-        if (route === asked)
+        if (current())
           setState((s) => {
             // Reconciled into the shown chat, so the items that didn't change keep their elements,
             // and a permission card the user is answering stays as it is, while the agent writes.
@@ -371,28 +393,28 @@ export function createPageStore(link: HostLink) {
           call("sessions", ["--limit", "50"]) as Promise<SessionList>,
           place.from ? call("run", ["--item", place.from]).then((printed) => runIn(printed, place.from!)) : null,
         ]);
-        if (route === asked)
+        if (current())
           setState((s) => {
             s.newRun = { catalog, sessions, from };
             s.loadError = null;
           });
       } else if (place.kind === "settings") {
         const settings = await readSettings();
-        if (route === asked)
+        if (current())
           setState((s) => {
             s.settings = settings;
             s.loadError = null;
           });
       } else if (place.kind === "tools") {
         const tools = (await call("tools")) as ToolRuns;
-        if (route === asked)
+        if (current())
           setState((s) => {
             s.tools = tools;
             s.loadError = null;
           });
       }
     } catch (error) {
-      failed(asked, error);
+      if (current()) failed(asked, error);
     }
   }
 
