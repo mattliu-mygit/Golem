@@ -312,7 +312,7 @@ struct Call {
 /// Devin's and Cursor's first line. Their configs deny every tool, and a denied tool request ends
 /// `devin -p`'s turn at once with no answer, so a model that wants to look at a file named in the
 /// prompt (the A/B task author did, in run-60bffe04) returns nothing. Cursor is assumed to act
-/// the same. The line also keeps Cursor's prompt, an argument, from starting with `-`.
+/// the same.
 const NO_TOOLS: &str = "You have no tools in this call. Any tool request is denied and \
 ends the call with no answer. Answer from the text below alone.";
 
@@ -483,10 +483,9 @@ fn attempt(paths: &Paths, provider: Provider, call: &Call) -> std::io::Result<At
             // A home and an empty workspace of the call's own, under one folder that
             // finish_attempt deletes, so the chat `agent` saves under its home goes with them,
             // a call a timeout or cancel kills included. Ask mode is read-only, and the home's
-            // settings deny every tool. The prompt is an argument, as `agent -p` documents it;
-            // a prompt past the system's argument limit fails to start ("Argument list too
-            // long"). `--trust` trusts the empty workspace, which headless runs would otherwise
-            // ask about; the flag is assumed from Cursor's docs, unverified on this CLI version.
+            // settings deny every tool. `--trust` trusts the empty workspace, which headless runs
+            // would otherwise ask about; the flag is assumed from Cursor's docs, unverified on
+            // this CLI version.
             let calls = paths.cursor_root.join("calls");
             std::fs::create_dir_all(&calls)?;
             let folder = tempfile::Builder::new()
