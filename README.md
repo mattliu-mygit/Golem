@@ -216,6 +216,11 @@ Golem drives the Smol CLI rather than its SDK, moves files through bounded, retr
 rather than the CLI's stdin and copy paths, and detaches each deleted machine's disk image on
 macOS. The reasons are in [docs/upstream-smol-issues.md](docs/upstream-smol-issues.md).
 
+Golem names every machine it makes `golem-<owner>-<kind>-<random>`, where `<owner>` is eight hex
+digits standing for the run database the daemon serves. A daemon killed mid-run leaves its
+machines behind, so a daemon that starts with a sandbox runtime set deletes the machines with its
+own owner (branches before the machine they came from) and leaves every other machine alone.
+
 Managed instruction files inside the configured workspace stay under `/workspace`. Managed files
 under the host home, such as `~/.codex/AGENTS.md`, are mirrored to the same relative location under
 the guest home. Dependency and cache directories omitted from the frozen source are also omitted

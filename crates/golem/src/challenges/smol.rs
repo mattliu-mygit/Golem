@@ -11,11 +11,13 @@ use std::collections::BTreeMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::LazyLock;
+use std::sync::{LazyLock, OnceLock};
 use std::time::{Duration, Instant};
 
 use base64::Engine;
 use regex::Regex;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use super::contracts::{
     Arm, ArmResult, ArmStatus, AuthoredTask, Contract, Harness, content_digest,
@@ -144,6 +146,34 @@ fn random_hex() -> String {
     let mut bytes = [0u8; 4];
     crate::runs::store::getrandom(&mut bytes);
     hex::encode(bytes)
+}
+
+/// Every machine Golem creates is named `golem-<owner>-<kind>-<random>`, where `<owner>` stands
+/// for the run database the daemon serves. Smol CLI 1.32.2 accepts `--label` but
+/// `machine ls --json` shows no labels, so the name carries the owner.
+const MACHINE_PREFIX: &str = "golem-";
+static OWNER: OnceLock<String> = OnceLock::new();
+
+/// Eight hex digits of the SHA-256 of `path`'s canonical form.
+fn owner_tag(path: &Path) -> String {
+    let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    hex::encode(&Sha256::digest(path.to_string_lossy().as_bytes())[..4])
+}
+
+/// Names this process's machines after the run database `db`; the daemon calls it before it
+/// creates any machine.
+pub fn own_machines_for(db: &Path) {
+    let _ = OWNER.set(owner_tag(db));
+}
+
+/// This process's owner tag: its run database's, else its state folder's.
+fn owner() -> &'static str {
+    OWNER.get_or_init(|| owner_tag(&crate::state::state_dir()))
+}
+
+/// A new machine's name, `golem-<owner>-<kind>-<random>`.
+pub fn machine_name(kind: &str) -> String {
+    format!("{MACHINE_PREFIX}{}-{kind}-{}", owner(), random_hex())
 }
 
 /// The text the agent is given: prompt, goal, the task package, and the closing instruction.
@@ -519,7 +549,7 @@ impl PairRunner for SmolRunner {
                 "task and execution workspace digests do not match".into(),
             ));
         }
-        let name = format!("preflight-{}-{}", short_id(task), random_hex());
+        let name = machine_name(&format!("preflight-{}", short_id(task)));
         let mut machine: Option<Box<dyn Machine>> = None;
         let outcome = (|| -> Result<(), Failure> {
             active(cancelled)?;
@@ -571,7 +601,7 @@ impl PairRunner for SmolRunner {
                 "task and execution workspace digests do not match".into(),
             ));
         }
-        let name = format!("paired-{}-{}", short_id(pair.task), random_hex());
+        let name = machine_name(&format!("paired-{}", short_id(pair.task)));
         let (baseline, candidate) = std::thread::scope(|scope| {
             let baseline = scope.spawn(|| {
                 self.run_arm(
@@ -1087,6 +1117,52 @@ impl Machine for CliMachine {
     }
 }
 
+/// The machines named for this process's owner, which, when the daemon starts, an earlier
+/// daemon serving the same run database left behind: only one daemon serves a database, and a
+/// kill or crash stops one before it deletes its machines. Branches come first, since Smol
+/// refuses to delete a machine that still has branches.
+pub fn leftover_machines(executable: &str) -> Result<Vec<String>, String> {
+    let listed = run(
+        &[executable, "machine", "ls", "--local", "--json"],
+        None,
+        None,
+        Duration::from_secs(60),
+    )?;
+    if listed.code != Some(0) {
+        return Err(format!(
+            "Smol machine listing failed: {}",
+            process_error(&listed)
+        ));
+    }
+    let Ok(Value::Array(machines)) = serde_json::from_str(listed.stdout.trim()) else {
+        return Err("Smol machine listing is not a JSON list".into());
+    };
+    let prefix = format!("{MACHINE_PREFIX}{}-", owner());
+    let mut ours: Vec<(bool, String)> = machines
+        .iter()
+        .filter_map(|machine| {
+            let name = machine["name"].as_str()?;
+            let source = machine["parent_machine"].is_null();
+            name.starts_with(&prefix)
+                .then(|| (source, name.to_string()))
+        })
+        .collect();
+    ours.sort();
+    Ok(ours.into_iter().map(|(_, name)| name).collect())
+}
+
+/// Deletes the existing machine `name` the way a machine Golem made is deleted, its macOS disk
+/// image and cache folder included.
+pub fn remove_machine(executable: &str, name: &str) -> Result<(), String> {
+    let machine = CliMachine {
+        executable: executable.into(),
+        name: name.into(),
+        data_dir: Default::default(),
+    };
+    *machine.data_dir.lock().unwrap() = machine.resolve_data_dir().ok().flatten();
+    machine.delete()
+}
+
 /// Detaches the deleted machine's disk image, which Smol CLI 1.6.13 leaves mounted on macOS,
 /// then removes its cache folder.
 fn cleanup_macos_data_dir(dir: &Path) -> Result<(), String> {
@@ -1505,7 +1581,7 @@ pub(crate) mod tests {
         let log = fake.log.lock().unwrap();
         let creates: Vec<&String> = log
             .iter()
-            .filter(|l| l.starts_with("create preflight-"))
+            .filter(|l| l.starts_with("create golem-") && l.contains("-preflight-"))
             .collect();
         assert_eq!(creates.len(), 2);
         assert_ne!(creates[0], creates[1]);

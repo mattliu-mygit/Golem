@@ -338,6 +338,42 @@ fn recover(store: &Store, experiment_store: &ExperimentStore, chats: &ChatStore)
     Ok(())
 }
 
+/// Deletes the Smol machines an earlier daemon serving this database left behind, when a
+/// sandbox runtime is set (Golem makes machines only then). The list is read before this daemon
+/// makes any machine, so it never names one of this daemon's; the deletes, seconds each, run
+/// beside serving.
+fn remove_leftover_machines() {
+    use crate::challenges::smol;
+    let configured =
+        std::env::var("SMOLMACHINES_RUNTIME").is_ok_and(|path| !path.trim().is_empty());
+    if !configured {
+        return;
+    }
+    let Ok(executable) = smol::smol_executable() else {
+        return;
+    };
+    let names = match smol::leftover_machines(&executable) {
+        Ok(names) => names,
+        Err(error) => {
+            eprintln!("golem daemon: listing leftover Smol machines: {error}");
+            return;
+        }
+    };
+    if names.is_empty() {
+        return;
+    }
+    std::thread::spawn(move || {
+        for name in names {
+            match smol::remove_machine(&executable, &name) {
+                Ok(()) => eprintln!("golem daemon: deleted leftover Smol machine {name}"),
+                Err(error) => {
+                    eprintln!("golem daemon: deleting leftover Smol machine {name}: {error}")
+                }
+            }
+        }
+    });
+}
+
 /// Re-executes this program with its own arguments, keeping its process ID and so the lock.
 fn reexec() -> Failure {
     use std::os::unix::process::CommandExt;
@@ -377,7 +413,9 @@ fn serve(db: &Path) -> Result<bool> {
     let experiment_store =
         Arc::new(ExperimentStore::open(db).map_err(|e| configuration(e.to_string()))?);
     let chats = Arc::new(ChatStore::open(db).map_err(|e| configuration(e.to_string()))?);
+    crate::challenges::smol::own_machines_for(db);
     recover(&store, &experiment_store, &chats)?;
+    remove_leftover_machines();
     let watcher = Connection::open(db)?;
     watcher.busy_timeout(Duration::from_millis(5000))?;
     let mut daemon = Daemon {

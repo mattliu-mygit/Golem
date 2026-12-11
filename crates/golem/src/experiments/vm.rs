@@ -28,7 +28,7 @@ use crate::challenges::runtime::{self, SandboxRuntime};
 use crate::challenges::safe_error;
 use crate::challenges::smol::{
     Access, Cancelled, CliMachine, ExecError, ExecOptions, ExecResult, Machine, MachineSpec,
-    smol_executable,
+    machine_name, smol_executable,
 };
 
 /// The hosts a machine running Devin may reach.
@@ -268,12 +268,6 @@ fn stage(item: &Item) -> Result<Staging, String> {
     })
 }
 
-fn machine_name() -> String {
-    let mut bytes = [0u8; 4];
-    crate::runs::store::getrandom(&mut bytes);
-    format!("hillclimb-{}", hex::encode(bytes))
-}
-
 /// Runs one call in a fresh machine and returns the JSON object it wrote to /out/answer.json.
 pub fn run(sandbox: &Sandbox, call: &Call) -> Result<Map<String, Value>, VmError> {
     let Some(hosts) = hosts(call.provider) else {
@@ -303,7 +297,7 @@ pub fn run(sandbox: &Sandbox, call: &Call) -> Result<Map<String, Value>, VmError
         volumes,
         allow_hosts: hosts.iter().map(|host| host.to_string()).collect(),
     };
-    let name = machine_name();
+    let name = machine_name("hillclimb");
     let machine = (sandbox.factory)(&name, &sandbox.image, &spec).map_err(|error| {
         VmError::Failed(format!(
             "the Smol machine didn't start: {}",
