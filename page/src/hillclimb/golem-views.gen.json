@@ -5,8 +5,8 @@
     "view": {
       "ditto_view": 2,
       "kind": "ranking",
-      "title": "Steps ranked by the metric you pick",
-      "summary": "By rung pairs ordered right, opus-high ranks first at 1.00 and panel last at 0.00. 1 of 4 steps are within noise of the best, over 2 items.",
+      "title": "opus-high orders the most rung pairs right",
+      "summary": "By rung pairs ordered right, opus-high ranks first at 6 of 6 pairs and panel last at 0 of 6 pairs; no other judge is within noise of first, over 2 items.",
       "metrics": [
         {
           "id": "pairwise_order",
@@ -16,17 +16,19 @@
           "interval": {
             "level": 0.95,
             "method": "resampling the 2 items"
-          }
+          },
+          "summary": "By rung pairs ordered right, opus-high ranks first at 6 of 6 pairs and panel last at 0 of 6 pairs; no other judge is within noise of first, over 2 items."
         },
         {
           "id": "separation",
-          "label": "Smallest gap between neighboring rungs",
+          "label": "smallest gap between neighboring rungs",
           "unit": "points",
           "better": "higher",
           "interval": {
             "level": 0.95,
             "method": "resampling the 2 items"
-          }
+          },
+          "summary": "By smallest gap between neighboring rungs, opus-high ranks first at 2.00 and opus-medium last at -1.00; no other judge is within noise of first, over 2 items."
         },
         {
           "id": "rank_correlation",
@@ -36,7 +38,8 @@
           "interval": {
             "level": 0.95,
             "method": "resampling the 2 items"
-          }
+          },
+          "summary": "By rank correlation with the known order (tau-b per item), opus-high ranks first at 1.00 and opus-medium last at 0.33; no other judge is within noise of first, over 2 items."
         },
         {
           "id": "exact_order",
@@ -46,11 +49,12 @@
           "interval": {
             "level": 0.95,
             "method": "resampling the 2 items"
-          }
+          },
+          "summary": "By items ordered exactly right, opus-high ranks first at 2 of 2 items and panel last at 0 of 2 items; no other judge is within noise of first, over 2 items."
         }
       ],
       "metric_default": "pairwise_order",
-      "note": "95% ranges come from resampling items (4,000 resamples); a rank range spans the ranks a row could hold among rows whose ranges overlap its own.",
+      "note": "95% ranges come from resampling items (4,000 resamples); a rank range spans the ranks a row could hold among rows whose ranges overlap its own. Ahead: first beyond noise; behind: behind the leader beyond noise.",
       "data": {
         "rows": [
           {
@@ -65,9 +69,10 @@
                   1,
                   1
                 ],
-                "words": "ahead beyond noise",
+                "words": "ahead",
                 "lo": 1.0,
-                "hi": 1.0
+                "hi": 1.0,
+                "count": "6 of 6 pairs"
               },
               "separation": {
                 "value": 2.0,
@@ -77,7 +82,7 @@
                   1,
                   1
                 ],
-                "words": "ahead beyond noise",
+                "words": "ahead",
                 "lo": 2.0,
                 "hi": 2.0
               },
@@ -89,7 +94,7 @@
                   1,
                   1
                 ],
-                "words": "ahead beyond noise",
+                "words": "ahead",
                 "lo": 1.0,
                 "hi": 1.0
               },
@@ -101,9 +106,10 @@
                   1,
                   1
                 ],
-                "words": "ahead beyond noise",
+                "words": "ahead",
                 "lo": 1.0,
-                "hi": 1.0
+                "hi": 1.0,
+                "count": "2 of 2 items"
               }
             }
           },
@@ -119,9 +125,10 @@
                   2,
                   3
                 ],
-                "words": "behind the leader beyond noise",
+                "words": "behind",
                 "lo": 0.6666666666666666,
-                "hi": 0.6666666666666666
+                "hi": 0.6666666666666666,
+                "count": "4 of 6 pairs"
               },
               "separation": {
                 "value": -1.0,
@@ -131,7 +138,7 @@
                   3,
                   4
                 ],
-                "words": "behind the leader beyond noise",
+                "words": "behind",
                 "lo": -1.0,
                 "hi": -1.0
               },
@@ -143,7 +150,7 @@
                   2,
                   3
                 ],
-                "words": "behind the leader beyond noise",
+                "words": "behind",
                 "lo": 0.3333333333333333,
                 "hi": 0.3333333333333333
               },
@@ -155,9 +162,10 @@
                   2,
                   4
                 ],
-                "words": "behind the leader beyond noise",
+                "words": "behind",
                 "lo": 0.0,
-                "hi": 0.0
+                "hi": 0.0,
+                "count": "0 of 2 items"
               }
             }
           },
@@ -173,9 +181,10 @@
                   2,
                   3
                 ],
-                "words": "behind the leader beyond noise",
+                "words": "behind",
                 "lo": 0.6666666666666666,
-                "hi": 0.6666666666666666
+                "hi": 0.6666666666666666,
+                "count": "4 of 6 pairs"
               },
               "separation": {
                 "value": -1.0,
@@ -185,7 +194,7 @@
                   3,
                   4
                 ],
-                "words": "behind the leader beyond noise",
+                "words": "behind",
                 "lo": -1.0,
                 "hi": -1.0
               },
@@ -197,7 +206,7 @@
                   2,
                   3
                 ],
-                "words": "behind the leader beyond noise",
+                "words": "behind",
                 "lo": 0.3333333333333333,
                 "hi": 0.3333333333333333
               },
@@ -209,9 +218,10 @@
                   2,
                   4
                 ],
-                "words": "behind the leader beyond noise",
+                "words": "behind",
                 "lo": 0.0,
-                "hi": 0.0
+                "hi": 0.0,
+                "count": "0 of 2 items"
               }
             }
           },
@@ -227,9 +237,10 @@
                   4,
                   4
                 ],
-                "words": "behind the leader beyond noise",
+                "words": "behind",
                 "lo": 0.0,
-                "hi": 0.0
+                "hi": 0.0,
+                "count": "0 of 6 pairs"
               },
               "separation": {
                 "value": 0.0,
@@ -239,7 +250,7 @@
                   2,
                   2
                 ],
-                "words": "behind the leader beyond noise",
+                "words": "behind",
                 "lo": 0.0,
                 "hi": 0.0
               },
@@ -252,9 +263,10 @@
                   2,
                   4
                 ],
-                "words": "behind the leader beyond noise",
+                "words": "behind",
                 "lo": 0.0,
-                "hi": 0.0
+                "hi": 0.0,
+                "count": "0 of 2 items"
               }
             }
           }
@@ -268,8 +280,8 @@
     "view": {
       "ditto_view": 2,
       "kind": "ladder",
-      "title": "Each step's mean closeness per rung of the known order",
-      "summary": "opus-high, first by rung pairs ordered right, in color; the other 3 steps in gray. Pick another step in the list to put it in color.",
+      "title": "Only opus-high's mean closeness keeps the known order",
+      "summary": "Mean closeness per rung, best rung first; opus-high, first by rung pairs ordered right, in color and the other 3 judges in gray.",
       "metric": {
         "label": "closeness",
         "better": "higher"
@@ -336,8 +348,8 @@
     "view": {
       "ditto_view": 2,
       "kind": "dist",
-      "title": "Every item's closeness from each step, by rung",
-      "summary": "One row per step; each dot is one item's closeness on one rung, colored by rung. A step that separates rungs shows its colors apart; opus-high first, the leader by the default metric.",
+      "title": "Only opus-high's scores separate every rung",
+      "summary": "Each dot is one item's closeness on one rung, colored by rung; a judge separates the rungs when every score on a rung is above every score on the next. opus-high first, the leader.",
       "metric": {
         "label": "closeness",
         "better": "higher"
@@ -437,31 +449,32 @@
     "view": {
       "ditto_view": 2,
       "kind": "experiment",
-      "title": "How well the steps agree on closeness",
-      "summary": "Half the pairs of steps agree on 33% of closeness scores or more.",
+      "title": "Pairs of judges give closeness within 0.5 on 16 of 36 shared scores",
+      "summary": "Most alike: opus-low and opus-medium, on 6 of 6 scores; least alike: the other 5 pairs, on 2 of 6 each. Over 2 items.",
       "data": {
-        "question": "Do the steps give the same closeness scores to the same items and arms?",
-        "compared": "4 steps, each pair over the item and arm scores both gave, by the share of scores within 0.5",
-        "verdict": "No step disagrees with the others more than the rest: 67% of scores more than 0.5 apart, on average.",
+        "question": "Do the judges give the same closeness scores to the same items and arms?",
+        "compared": "4 judges, each pair over the item and arm scores both gave, by the share of scores within 0.5",
+        "verdict": "No one judge stands out from the rest to check.",
         "leaderboard": {
           "kind": "ranking",
-          "title": "How often each step disagrees with the other steps",
-          "summary": "opus-high disagrees with the others most (67% of scores more than 0.5 apart, on average); opus-medium least (44%).",
+          "title": "opus-high and panel disagree with the other judges most",
+          "summary": "opus-high and panel are more than 0.5 from another judge on 12 of 18 scores each; opus-low and opus-medium on 8 of 18.",
           "metric": {
-            "label": "mean share of scores more than 0.5 apart",
+            "label": "share of scores more than 0.5 apart",
             "unit": "share",
-            "decimals": 3
+            "decimals": 2
           },
-          "note": "Each step against each of the other 3, over the item and arm scores both gave. The line runs from the step's most alike partner to its least alike one.",
+          "note": "Each judge against each of the other 3, over the item and arm scores both gave. The line runs from the judge's most alike partner to its least alike one.",
           "data": {
             "show_extra": "row",
             "rows": [
               {
                 "id": "j_high",
                 "label": "opus-high",
-                "value": 0.667,
-                "lo": 0.667,
-                "hi": 0.667,
+                "value": 0.6666666666666666,
+                "count": "12 of 18",
+                "lo": 0.6666666666666666,
+                "hi": 0.6666666666666666,
                 "extra": {
                   "Disagrees most with": "panel"
                 }
@@ -469,9 +482,10 @@
               {
                 "id": "judge",
                 "label": "panel",
-                "value": 0.667,
-                "lo": 0.667,
-                "hi": 0.667,
+                "value": 0.6666666666666666,
+                "count": "12 of 18",
+                "lo": 0.6666666666666666,
+                "hi": 0.6666666666666666,
                 "extra": {
                   "Disagrees most with": "opus-high"
                 }
@@ -479,9 +493,10 @@
               {
                 "id": "j_low",
                 "label": "opus-low",
-                "value": 0.444,
+                "value": 0.4444444444444444,
+                "count": "8 of 18",
                 "lo": 0.0,
-                "hi": 0.667,
+                "hi": 0.6666666666666666,
                 "extra": {
                   "Disagrees most with": "panel"
                 }
@@ -489,9 +504,10 @@
               {
                 "id": "j_slow",
                 "label": "opus-medium",
-                "value": 0.444,
+                "value": 0.4444444444444444,
+                "count": "8 of 18",
                 "lo": 0.0,
-                "hi": 0.667,
+                "hi": 0.6666666666666666,
                 "extra": {
                   "Disagrees most with": "panel"
                 }
@@ -502,8 +518,8 @@
         "views": [
           {
             "kind": "heatmap",
-            "title": "How often each pair of steps agree on closeness",
-            "summary": "Most alike: opus-low and opus-medium (100%); least alike: opus-low and opus-high (33%), as the share of closeness scores within 0.5 of each other.",
+            "title": "opus-low and opus-medium agree most often",
+            "summary": "Each cell is the share of the two judges' shared closeness scores within 0.5 of each other.",
             "metric": {
               "label": "scores within 0.5",
               "unit": "share",
@@ -525,9 +541,9 @@
                 "opus-high",
                 "panel"
               ],
-              "row_label": "step",
-              "column_label": "step",
-              "cell_label": "the share of item and arm scores where the row's step and the column's step gave closeness within 0.5 of each other",
+              "row_label": "judge",
+              "column_label": "judge",
+              "cell_label": "the share of item and arm scores where the row's judge and the column's judge gave closeness within 0.5 of each other",
               "scale": "data",
               "numbers": "select",
               "cells": [
@@ -640,8 +656,8 @@
     "view": {
       "ditto_view": 2,
       "kind": "scatter",
-      "title": "Rung pairs ordered right against time per item",
-      "summary": "3 of 4 steps are on the frontier, where no other step is both faster and better: opus-low, opus-high, panel.",
+      "title": "opus-low, opus-high, and panel are the best for their time",
+      "summary": "3 of 4 judges are on the frontier, where no other judge is both faster and better on rung pairs ordered right: opus-low, opus-high, and panel.",
       "note": "The frontier uses point values; a step within its range of the frontier is on it within noise.",
       "data": {
         "x": {

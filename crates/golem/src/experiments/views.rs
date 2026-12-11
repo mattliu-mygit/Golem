@@ -15,7 +15,10 @@
 //! views Golem builds through Ditto's validator (`page/src/hillclimb/golem-views.gen.json`).
 //! Version 2 needs Ditto 0.3.0; the options the built views use (`highlight`, a dist's `stack`,
 //! a heatmap's `scale` and `numbers`, a scatter's `intervals` and `connect: "selected"`) need
-//! 0.4.0.
+//! 0.4.0, and 0.5.0 shows a row's `count` in place of its value. Each title states the view's
+//! finding, a share from few items carries its count, and every sentence of a view comes from the
+//! same numbers, so steps that tie are named together. A study whose steps are all judges calls
+//! them judges.
 
 use std::path::Path;
 
@@ -105,9 +108,23 @@ fn view_metric(metric: &Value, items: u64) -> Value {
            "interval": {"level": 0.95, "method": format!("resampling the {items} items")}})
 }
 
-/// "84%"
-fn percent(share: f64) -> String {
-    format!("{:.0}%", share * 100.0)
+/// "judge" or "judges"
+fn nouns(noun: &str, n: usize) -> String {
+    if n == 1 {
+        noun.to_string()
+    } else {
+        format!("{noun}s")
+    }
+}
+
+/// "a", "a and b", "a, b, and c"
+fn listed(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.to_string(),
+        [a, b] => format!("{a} and {b}"),
+        [rest @ .., last] => format!("{}, and {last}", rest.join(", ")),
+    }
 }
 
 /// The views Golem builds from a ranking, each `{id, source: "golem", view}`.
@@ -175,22 +192,45 @@ pub fn built(ranked: &Ranked) -> Vec<Value> {
         ));
         return views;
     }
-    views.push(entry("golem-ranking", ranking(board, &rows, &note)));
-    let (best, label) = (rows[0], text(&metric["label"]));
+    let noun = ranked.study.as_ref().map_or("step", |study| study.noun);
+    views.push(entry("golem-ranking", ranking(board, &rows, &note, noun)));
+    let best = rows[0];
+    let label = text(&metric["label"]);
     let ladder = &ranked.ladder;
     let members = ladder["rows"].as_array().map_or(0, Vec::len);
     let rungs = ladder["order"].as_array().map_or(0, Vec::len);
     if rungs > 0 && members <= LADDER_MEMBERS && rungs <= LADDER_RUNGS {
         let field = text(&ladder["field"]);
-        let members: Vec<Value> = ladder["rows"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        let rows = ladder["rows"].as_array().map_or(&[][..], Vec::as_slice);
+        let members: Vec<Value> = rows
+            .iter()
             .map(|row| {
                 json!({"id": row["id"], "values": row["values"],
                        "label": clip(text(&row["label"]), LABEL_CHARS)})
             })
             .collect();
+        let kept: Vec<&str> = rows
+            .iter()
+            .filter(|row| keeps_order(&ladder["order"], &row["values"]))
+            .map(|row| text(&row["label"]))
+            .collect();
+        let possessive = |name: &str| format!("{name}'s");
+        let title = match kept.as_slice() {
+            [] => format!("No {noun}'s mean {field} keeps the known order"),
+            [one] if rows.len() > 1 => format!(
+                "Only {} mean {field} keeps the known order",
+                possessive(one)
+            ),
+            _ if kept.len() == rows.len() => {
+                format!("Every {noun}'s mean {field} keeps the known order")
+            }
+            _ => format!(
+                "{} of {} {}' mean {field} keeps the known order",
+                kept.len(),
+                rows.len(),
+                nouns(noun, 2)
+            ),
+        };
         // The leader draws in color with its name at its line's end and the rest in gray, so a
         // ladder of 20 steps reads as one line; picking another step colors that one instead.
         let others = members.len().saturating_sub(1);
@@ -198,12 +238,12 @@ pub fn built(ranked: &Ranked) -> Vec<Value> {
             "golem-ladder",
             json!({
                 "ditto_view": VERSION, "kind": "ladder",
-                "title": clip(&format!("Each step's mean {field} per rung of the known order"), 120),
+                "title": clip(&title, 120),
                 "summary": clip(&format!(
-                    "{}, first by {label}, in color; the other {others} {} in gray. Pick another \
-                     step in the list to put it in color.",
+                    "Mean {field} per rung, best rung first; {}, first by {label}, in color and \
+                     the other {others} {} in gray.",
                     text(&best["label"]),
-                    if others == 1 { "step" } else { "steps" },
+                    nouns(noun, others),
                 ), SUMMARY_CHARS),
                 "metric": {"label": field, "better": "higher"},
                 "highlight": [best["id"]],
@@ -213,18 +253,38 @@ pub fn built(ranked: &Ranked) -> Vec<Value> {
     }
     if let Some(study) = &ranked.study {
         views.extend(dist(study));
-        views.extend(agreement(study));
+        let items = rows
+            .iter()
+            .filter_map(|row| row["n"].as_u64())
+            .max()
+            .unwrap_or(0);
+        views.extend(agreement(study, items));
         views.extend(cost_scatter(study, metric));
     }
     views
 }
 
-fn capitalized(text: &str) -> String {
-    let mut chars = text.chars();
-    match chars.next() {
-        Some(first) => first.to_uppercase().chain(chars).collect(),
-        None => String::new(),
-    }
+/// Whether a ladder member's mean falls from each rung of the known order to the next; a tied
+/// rung's arms count as one rung at their mean, and a rung without a value breaks the order.
+fn keeps_order(order: &Value, values: &Value) -> bool {
+    let means: Vec<Option<f64>> = order
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|arms| {
+            let scores: Vec<f64> = arms
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|arm| values[text(arm)].as_f64())
+                .collect();
+            (!scores.is_empty()).then(|| scores.iter().sum::<f64>() / scores.len() as f64)
+        })
+        .collect();
+    means.len() > 1
+        && means
+            .windows(2)
+            .all(|pair| matches!(pair, [Some(high), Some(low)] if high > low))
 }
 
 /// "4,000"
@@ -240,10 +300,114 @@ fn thousands(n: usize) -> String {
     out
 }
 
-/// The ranked steps with every metric the comparison computed; the reader picks one, the
-/// default first.
-fn ranking(board: &Value, rows: &[&Value], note: &str) -> Value {
+/// A leaderboard value as a count, such as "6 of 6 pairs", when the metric is a share of things
+/// counted: rung pairs in order, items in exact order, scores in agreement. From a few items a
+/// count says more than 0.67. Only when the count gives the value's share: the value is the mean
+/// of each item's share, which differs from the pooled count when items have different numbers
+/// of pairs.
+fn count_of(metric: &str, row: &Value, measured: &Value) -> Option<String> {
+    let value = measured["value"].as_f64()?;
+    let detail = &row["detail"];
+    let (hits, total, what) = match metric {
+        "pairwise_order" => {
+            let right = detail["right"].as_u64()?;
+            let all = right + detail["ties"].as_u64()? + detail["wrong"].as_u64()?;
+            (right, all, "pairs")
+        }
+        "agreement" => (
+            detail["agree"].as_u64()?,
+            detail["scores"].as_u64()?,
+            "scores",
+        ),
+        "exact_order" => {
+            let items = measured["n"].as_u64()?;
+            ((value * items as f64).round() as u64, items, "items")
+        }
+        _ => return None,
+    };
+    (total > 0 && (hits as f64 / total as f64 - value).abs() < 0.005)
+        .then(|| format!("{hits} of {total} {what}"))
+}
+
+/// The ranking's title: the default metric's leader and what it does best, or that no step
+/// clearly leads when the leader's range overlaps another's.
+fn ranking_title(board: &Value, best: &Value, noun: &str, within: usize) -> String {
     let metric = &board["metric"];
+    let (id, label) = (text(&metric["id"]), text(&metric["label"]));
+    let leader = text(&best["label"]);
+    let reference = text(&board["reference"]["label"]);
+    if best["by_metric"][id]["tone"] != "better" && within > 1 {
+        return format!(
+            "No {noun} clearly leads on {label}: {within} are within noise of {leader}"
+        );
+    }
+    match id {
+        "pairwise_order" => format!("{leader} orders the most rung pairs right"),
+        "exact_order" => format!("{leader} orders the most items exactly right"),
+        "separation" => format!("{leader} separates the rungs most"),
+        "rank_correlation" | "correlation" | "agreement" => {
+            format!("{leader} follows {reference} most closely")
+        }
+        "mean_abs_error" => format!("{leader} scores closest to {reference}"),
+        _ => format!("{leader} leads on {label}"),
+    }
+}
+
+/// One metric's summary: who ranks first and last, in counts when the metric has them, and how
+/// many are first or within noise of first, over how many items.
+fn metric_summary(metric: &Value, rows: &[&Value], noun: &str) -> Option<String> {
+    let id = text(&metric["id"]);
+    let mut valued: Vec<(&Value, &Value, f64)> = rows
+        .iter()
+        .filter_map(|row| {
+            let measured = &row["by_metric"][id];
+            Some((*row, measured, measured["value"].as_f64()?))
+        })
+        .collect();
+    if valued.is_empty() {
+        return None;
+    }
+    let higher = metric["better"] != "lower";
+    valued.sort_by(|a, b| {
+        if higher {
+            b.2.total_cmp(&a.2)
+        } else {
+            a.2.total_cmp(&b.2)
+        }
+    });
+    let words = |(row, measured, value): (&Value, &Value, f64)| {
+        count_of(id, row, measured).unwrap_or_else(|| format!("{value:.2}"))
+    };
+    let (best, last) = (valued[0], valued[valued.len() - 1]);
+    let within = valued
+        .iter()
+        .filter(|(_, measured, _)| measured["tone"] != "worse")
+        .count();
+    let items = valued
+        .iter()
+        .filter_map(|(_, measured, _)| measured["n"].as_u64())
+        .max()
+        .unwrap_or(0);
+    let others = match within.saturating_sub(1) {
+        0 => format!("no other {noun} is"),
+        1 => format!("1 other {noun} is"),
+        k => format!("{k} other {noun}s are"),
+    };
+    Some(format!(
+        "By {}, {} ranks first at {} and {} last at {}; {others} within noise of first, over \
+         {items} {}.",
+        text(&metric["label"]),
+        text(&best.0["label"]),
+        words(best),
+        text(&last.0["label"]),
+        words(last),
+        if items == 1 { "item" } else { "items" },
+    ))
+}
+
+/// The ranked steps with every metric the comparison computed; the reader picks one, the
+/// default first. Each metric carries its own summary, so the summary follows the pick.
+fn ranking(board: &Value, rows: &[&Value], note: &str, noun: &str) -> Value {
     let items = rows
         .iter()
         .filter_map(|row| row["n"].as_u64())
@@ -253,7 +417,13 @@ fn ranking(board: &Value, rows: &[&Value], note: &str) -> Value {
         .as_array()
         .into_iter()
         .flatten()
-        .map(|m| view_metric(m, items))
+        .map(|m| {
+            let mut out = view_metric(m, items);
+            if let Some(summary) = metric_summary(m, rows, noun) {
+                out["summary"] = json!(clip(&summary, SUMMARY_CHARS));
+            }
+            out
+        })
         .collect();
     let view_rows: Vec<Value> = rows
         .iter()
@@ -267,18 +437,22 @@ fn ranking(board: &Value, rows: &[&Value], note: &str) -> Value {
                         return (id.clone(), Value::Null);
                     }
                     let tone = ditto_tone(&measured["tone"]);
+                    // Short words fit beside the value in a side panel; the note says what they mean.
                     let mut out = json!({
                         "value": measured["value"], "n": measured["n"], "tone": tone,
                         "rank_range": measured["rank_range"],
                         "words": match measured["tone"].as_str() {
-                            Some("better") => "ahead beyond noise",
-                            Some("worse") => "behind the leader beyond noise",
-                            _ => "within noise of the leader",
+                            Some("better") => "ahead",
+                            Some("worse") => "behind",
+                            _ => "within noise",
                         },
                     });
                     if let Some([lo, hi]) = measured["interval"].as_array().map(Vec::as_slice) {
                         out["lo"] = lo.clone();
                         out["hi"] = hi.clone();
+                    }
+                    if let Some(count) = count_of(id, row, measured) {
+                        out["count"] = json!(count);
                     }
                     (id.clone(), out)
                 })
@@ -287,25 +461,20 @@ fn ranking(board: &Value, rows: &[&Value], note: &str) -> Value {
                    "by_metric": by_metric})
         })
         .collect();
-    let (best, last) = (rows[0], rows[rows.len() - 1]);
+    let default = metrics
+        .iter()
+        .find(|m| m["id"] == board["metric_default"])
+        .or(metrics.first());
+    let summary = default
+        .and_then(|m| m["summary"].as_str())
+        .unwrap_or_default();
     let within = rows.iter().filter(|row| tone(row) == "good").count();
-    let value = |row: &Value| format!("{:.2}", row["value"].as_f64().unwrap_or_default());
-    let summary = format!(
-        "By {}, {} ranks first at {} and {} last at {}. {within} of {} steps are within noise of \
-         the best, over {} items.",
-        text(&metric["label"]),
-        text(&best["label"]),
-        value(best),
-        text(&last["label"]),
-        value(last),
-        rows.len(),
-        best["n"],
-    );
     json!({
         "ditto_view": VERSION, "kind": "ranking",
-        "title": "Steps ranked by the metric you pick",
-        "summary": clip(&summary, SUMMARY_CHARS), "metrics": metrics,
-        "metric_default": board["metric_default"], "note": note,
+        "title": clip(&ranking_title(board, rows[0], noun, within), 120),
+        "summary": summary, "metrics": metrics,
+        "metric_default": board["metric_default"],
+        "note": format!("{note} Ahead: first beyond noise; behind: behind the leader beyond noise."),
         "data": {"rows": view_rows},
     })
 }
@@ -336,15 +505,44 @@ fn dist(study: &Study) -> Option<Value> {
                    "groups": groups})
         })
         .collect();
+    // A step separates the rungs when every score on a rung is above every score on the next.
+    let separated: Vec<&str> = study
+        .spread
+        .iter()
+        .filter(|step| {
+            let rungs: Vec<&Vec<f64>> = step.rungs.iter().map(|(_, scores)| scores).collect();
+            rungs.len() > 1
+                && rungs.windows(2).all(|pair| {
+                    let upper_min = pair[0].iter().copied().fold(f64::INFINITY, f64::min);
+                    let lower_max = pair[1].iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                    !pair[0].is_empty() && !pair[1].is_empty() && upper_min > lower_max
+                })
+        })
+        .map(|step| step.label.as_str())
+        .collect();
+    let noun = study.noun;
+    let title = match separated.as_slice() {
+        [] => format!("No {noun}'s scores separate every rung"),
+        [one] if study.spread.len() > 1 => format!("Only {one}'s scores separate every rung"),
+        _ if separated.len() == study.spread.len() => {
+            format!("Every {noun}'s scores separate every rung")
+        }
+        _ => format!(
+            "{} of {} {}' scores separate every rung",
+            separated.len(),
+            study.spread.len(),
+            nouns(noun, 2)
+        ),
+    };
     Some(entry(
         "golem-dist",
         json!({
             "ditto_view": VERSION, "kind": "dist",
-            "title": clip(&format!("Every item's {field} from each step, by rung"), 120),
+            "title": clip(&title, 120),
             "summary": clip(&format!(
-                "One row per step; each dot is one item's {field} on one rung, colored by rung. A \
-                 step that separates rungs shows its colors apart; {} first, the leader by the \
-                 default metric.",
+                "Each dot is one item's {field} on one rung, colored by rung; a {noun} separates \
+                 the rungs when every score on a rung is above every score on the next. {} first, \
+                 the leader.",
                 study.spread[0].label
             ), SUMMARY_CHARS),
             "metric": {"label": field, "better": "higher"},
@@ -353,17 +551,19 @@ fn dist(study: &Study) -> Option<Value> {
     ))
 }
 
-/// How well the steps agree, as an `experiment`: its leaderboard ranks each step by how often
-/// it disagrees with the others (more than `AGREE_WITHIN` apart on the same item and arm), and
-/// its one view is the matrix of every pair, with the weighted kappa as each cell's extra value
-/// and steps ordered so agreeing ones sit together. Compact draws the verdict and the
-/// leaderboard; full adds the matrix. The matrix colors around its median (`scale: "data"`),
-/// since agreement between judges sits in a narrow band such as 0.92 to 1.0, and writes numbers
-/// only for the picked step so 20 columns fit a panel. None when no two steps scored the same
-/// item and arm.
-fn agreement(study: &Study) -> Option<Value> {
+/// How well the steps agree, as an `experiment` titled with how many shared scores agree: its
+/// leaderboard ranks each step by how often it disagrees with the others (more than
+/// `AGREE_WITHIN` apart on the same item and arm), pooled over every other step's shared scores
+/// and shown as a count such as "12 of 18", and its one view is the matrix of every pair, with the
+/// weighted kappa as each cell's extra value and steps ordered so agreeing ones sit together.
+/// Compact draws the verdict and the leaderboard; full adds the matrix. The matrix colors around
+/// its median (`scale: "data"`), since agreement between judges sits in a narrow band such as
+/// 0.92 to 1.0, and writes numbers only for the picked step so 20 columns fit a panel. Every
+/// sentence comes from the same counts, so steps that tie are named together, never one of them
+/// alone. None when no two steps scored the same item and arm.
+fn agreement(study: &Study, items: u64) -> Option<Value> {
     let matrix = study.agreement.as_ref()?;
-    let field = &study.field;
+    let (field, noun) = (&study.field, study.noun);
     let labels: Vec<String> = matrix
         .labels
         .iter()
@@ -382,130 +582,223 @@ fn agreement(study: &Study) -> Option<Value> {
                 .collect()
         })
         .collect();
+    // A pair's scores within AGREE_WITHIN of each other, as a count of its shared scores.
+    let agreed = |i: usize, j: usize| {
+        matrix.cells[i][j]
+            .as_ref()
+            .map(|pair| ((pair.within * pair.n as f64).round() as usize, pair.n))
+    };
     // Every pair once, least alike first.
-    let mut pairs: Vec<(f64, usize, usize)> = Vec::new();
-    for (i, row) in matrix.cells.iter().enumerate() {
-        for (j, cell) in row.iter().enumerate().skip(i + 1) {
-            if let Some(pair) = cell {
-                pairs.push((pair.within, i, j));
+    #[derive(Clone, Copy)]
+    struct Pair {
+        agree: usize,
+        shared: usize,
+        i: usize,
+        j: usize,
+    }
+    let mut pairs: Vec<Pair> = Vec::new();
+    for i in 0..labels.len() {
+        for j in i + 1..labels.len() {
+            if let Some((agree, shared)) = agreed(i, j) {
+                pairs.push(Pair {
+                    agree,
+                    shared,
+                    i,
+                    j,
+                });
             }
         }
     }
-    pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // Pairs compare as exact fractions, so equal counts tie.
+    let alike = |a: &Pair, b: &Pair| (a.agree * b.shared).cmp(&(b.agree * a.shared));
+    pairs.sort_by(alike);
     let (&least, &most) = (pairs.first()?, pairs.last()?);
-    let describe = |(share, i, j): (f64, usize, usize)| {
-        format!("{} and {} ({})", labels[i], labels[j], percent(share))
+    let tied_pairs = |end: &Pair| pairs.iter().filter(|p| alike(p, end).is_eq()).count();
+    // "opus-low and opus-medium, on 6 of 6 scores", or for tied pairs "the other 5 pairs, on 2
+    // of 6 each" (or "3 pairs, ..."), so a tie never names one pair alone.
+    let pair_words = |end: Pair, others: bool| match tied_pairs(&end) {
+        1 => format!(
+            "{} and {}, on {} of {} scores",
+            labels[end.i], labels[end.j], end.agree, end.shared
+        ),
+        k => format!(
+            "{}{k} pairs, on {} of {} each",
+            if others { "the other " } else { "" },
+            end.agree,
+            end.shared
+        ),
     };
-    let matrix_summary = if pairs.len() > 1 {
+    let ties_all = tied_pairs(&most) == pairs.len();
+    let pairs_summary = if ties_all {
         format!(
-            "Most alike: {}; least alike: {}, as the share of {field} scores within \
-             {AGREE_WITHIN} of each other.",
-            describe(most),
-            describe(least)
+            "Every pair gives {field} within {AGREE_WITHIN} on {} of {} scores.",
+            most.agree, most.shared
         )
     } else {
+        let (top, rest) = (tied_pairs(&most), tied_pairs(&least));
         format!(
-            "{} and {} score {field} within {AGREE_WITHIN} of each other on {} of shared scores.",
-            labels[most.1],
-            labels[most.2],
-            percent(most.0)
+            "Most alike: {}; least alike: {}.",
+            pair_words(most, false),
+            pair_words(least, top + rest == pairs.len() && rest > 1)
         )
     };
+    let matrix_title = match tied_pairs(&most) {
+        _ if ties_all => format!("Every pair of {} agrees equally often", nouns(noun, 2)),
+        1 => format!("{} and {} agree most often", labels[most.i], labels[most.j]),
+        k => format!(
+            "{k} pairs of {} tie for agreeing most often",
+            nouns(noun, 2)
+        ),
+    };
+    let matrix_summary = format!(
+        "Each cell is the share of the two {}' shared {field} scores within {AGREE_WITHIN} of \
+         each other.",
+        nouns(noun, 2)
+    );
     let view_matrix = json!({
         "kind": "heatmap",
-        "title": clip(&format!("How often each pair of steps agree on {field}"), 120),
+        "title": clip(&matrix_title, 120),
         "summary": clip(&matrix_summary, SUMMARY_CHARS),
         "metric": {"label": format!("scores within {AGREE_WITHIN}"), "unit": "share",
                    "better": "higher"},
         "note": "Each cell also gives the quadratic weighted kappa. Raw agreement and kappa \
                  differ when most scores are the same value; read both.",
         "data": {"mode": "matrix", "symmetric": true, "rows": labels, "columns": labels,
-                 "row_label": "step", "column_label": "step",
-                 "cell_label": format!("the share of item and arm scores where the row's step \
-                                        and the column's step gave {field} within \
+                 "row_label": noun, "column_label": noun,
+                 "cell_label": format!("the share of item and arm scores where the row's {noun} \
+                                        and the column's {noun} gave {field} within \
                                         {AGREE_WITHIN} of each other"),
                  "scale": "data", "numbers": "select", "cells": cells},
     });
-    // Each step's mean share of scores apart from each other step, its range over the others,
-    // and the step it disagrees with most; most disagreeing first. Shares round to the 3
-    // decimals the leaderboard shows, so a mean of three 2/3 shares neither falls under its own
-    // range nor breaks a tie by one bit.
-    let round = |share: f64| (share * 1000.0).round() / 1000.0;
-    let mut apart: Vec<(usize, f64, f64, f64, usize)> = (0..labels.len())
+    // Each step's scores more than AGREE_WITHIN from another step's, pooled over every other
+    // step, the range of its share against each one, and the step it disagrees with most.
+    struct Apart {
+        step: usize,
+        apart: usize,
+        shared: usize,
+        lo: f64,
+        hi: f64,
+        worst: usize,
+    }
+    let mut apart: Vec<Apart> = (0..labels.len())
         .filter_map(|i| {
-            let others: Vec<(usize, f64)> = matrix.cells[i]
-                .iter()
-                .enumerate()
-                .filter_map(|(j, cell)| Some((j, 1.0 - cell.as_ref()?.within)))
+            let others: Vec<(usize, usize, usize)> = (0..labels.len())
+                .filter_map(|j| agreed(i, j).map(|(agree, shared)| (j, shared - agree, shared)))
                 .collect();
-            let &(worst, _) = others.iter().max_by(|a, b| a.1.total_cmp(&b.1))?;
-            let shares = others.iter().map(|(_, share)| *share);
-            let mean = shares.clone().sum::<f64>() / others.len() as f64;
-            let lo = shares.clone().fold(f64::INFINITY, f64::min);
-            let hi = shares.fold(f64::NEG_INFINITY, f64::max);
-            Some((i, round(mean), round(lo), round(hi), worst))
+            let off = |(_, apart, shared): &(usize, usize, usize)| *apart as f64 / *shared as f64;
+            let worst = others.iter().max_by(|a, b| off(a).total_cmp(&off(b)))?;
+            Some(Apart {
+                step: i,
+                apart: others.iter().map(|o| o.1).sum(),
+                shared: others.iter().map(|o| o.2).sum(),
+                lo: others.iter().map(off).fold(f64::INFINITY, f64::min),
+                hi: others.iter().map(off).fold(f64::NEG_INFINITY, f64::max),
+                worst: worst.0,
+            })
         })
         .collect();
-    apart.sort_by(|a, b| b.1.total_cmp(&a.1).then(labels[a.0].cmp(&labels[b.0])));
-    let (first, last) = (apart[0], apart[apart.len() - 1]);
+    // Most disagreeing first, compared as exact fractions so equal counts tie.
+    let order = |a: &Apart, b: &Apart| (b.apart * a.shared).cmp(&(a.apart * b.shared));
+    apart.sort_by(|a, b| order(a, b).then(labels[a.step].cmp(&labels[b.step])));
+    let tied = |end: &Apart| -> Vec<&str> {
+        apart
+            .iter()
+            .filter(|other| order(other, end).is_eq())
+            .map(|other| labels[other.step].as_str())
+            .collect()
+    };
+    let (first, last) = (&apart[0], &apart[apart.len() - 1]);
+    let (top, bottom) = (tied(first), tied(last));
+    let counted = |row: &Apart| format!("{} of {}", row.apart, row.shared);
     let leaderboard_rows: Vec<Value> = apart
         .iter()
-        .map(|&(i, mean, lo, hi, worst)| {
-            json!({"id": matrix.ids[i], "label": labels[i], "value": mean, "lo": lo, "hi": hi,
-                   "extra": {"Disagrees most with": labels[worst]}})
+        .map(|row| {
+            json!({"id": matrix.ids[row.step], "label": labels[row.step],
+                   "value": row.apart as f64 / row.shared.max(1) as f64,
+                   "count": counted(row), "lo": row.lo, "hi": row.hi,
+                   "extra": {"Disagrees most with": labels[row.worst]}})
         })
         .collect();
+    let each = if top.len() > 1 { " each" } else { "" };
+    let (leaderboard_title, leaderboard_summary) = if bottom.len() == apart.len() {
+        (
+            format!("Every {noun} disagrees with the others equally often"),
+            format!(
+                "Each is more than {AGREE_WITHIN} from the others on {} scores.",
+                counted(first)
+            ),
+        )
+    } else {
+        (
+            format!(
+                "{} {} with the other {} most",
+                listed(&top),
+                if top.len() == 1 {
+                    "disagrees"
+                } else {
+                    "disagree"
+                },
+                nouns(noun, 2)
+            ),
+            format!(
+                "{} {} more than {AGREE_WITHIN} from another {noun} on {} scores{each}; {} on {}.",
+                listed(&top),
+                if top.len() == 1 { "is" } else { "are" },
+                counted(first),
+                listed(&bottom),
+                counted(last)
+            ),
+        )
+    };
     let leaderboard = json!({
         "kind": "ranking",
-        "title": "How often each step disagrees with the other steps",
-        "summary": clip(&format!(
-            "{} disagrees with the others most ({} of scores more than {AGREE_WITHIN} apart, on \
-             average); {} least ({}).",
-            labels[first.0],
-            percent(first.1),
-            labels[last.0],
-            percent(last.1)
-        ), SUMMARY_CHARS),
-        "metric": {"label": format!("mean share of scores more than {AGREE_WITHIN} apart"),
-                   "unit": "share", "decimals": 3},
+        "title": clip(&leaderboard_title, 120),
+        "summary": clip(&leaderboard_summary, SUMMARY_CHARS),
+        "metric": {"label": format!("share of scores more than {AGREE_WITHIN} apart"),
+                   "unit": "share", "decimals": 2},
         "note": format!(
-            "Each step against each of the other {}, over the item and arm scores both gave. The \
-             line runs from the step's most alike partner to its least alike one.",
+            "Each {noun} against each of the other {}, over the item and arm scores both gave. \
+             The line runs from the {noun}'s most alike partner to its least alike one.",
             labels.len() - 1
         ),
         "data": {"show_extra": "row", "rows": leaderboard_rows},
     });
-    // With two steps, or a tie at the top, no one step stands out to check.
-    let verdict = if apart.len() > 1 && first.1 > apart[1].1 {
+    // What to do, from the same counts as the leaderboard: check one step that stands out, or
+    // say none does.
+    let verdict = if top.len() == 1 && apart.len() > 2 {
+        let worst = agreed(first.step, first.worst).unwrap_or((0, 0));
         format!(
-            "{} is the step to check: it disagrees with the others most, and with {} most of all \
-             ({} of scores more than {AGREE_WITHIN} apart).",
-            labels[first.0],
-            labels[first.4],
-            percent(1.0 - matrix.cells[first.0][first.4].map_or(0.0, |pair| pair.within))
+            "Check {} first: it is furthest from the others, and from {} most of all ({} of {} \
+             scores more than {AGREE_WITHIN} apart).",
+            top[0],
+            labels[first.worst],
+            worst.1 - worst.0,
+            worst.1
         )
     } else {
-        format!(
-            "No step disagrees with the others more than the rest: {} of scores more than \
-             {AGREE_WITHIN} apart, on average.",
-            percent(first.1)
-        )
+        format!("No one {noun} stands out from the rest to check.")
     };
-    let median = pairs[pairs.len() / 2].0;
+    let (agree, shared) = pairs
+        .iter()
+        .fold((0, 0), |(a, n), pair| (a + pair.agree, n + pair.shared));
     Some(entry(
         "golem-agreement",
         json!({
             "ditto_view": VERSION, "kind": "experiment",
-            "title": clip(&format!("How well the steps agree on {field}"), 120),
+            "title": clip(&format!(
+                "Pairs of {} give {field} within {AGREE_WITHIN} on {agree} of {shared} shared scores",
+                nouns(noun, 2)
+            ), 120),
             "summary": clip(&format!(
-                "Half the pairs of steps agree on {} of {field} scores or more.",
-                percent(median)
+                "{pairs_summary} Over {items} {}.",
+                if items == 1 { "item" } else { "items" }
             ), SUMMARY_CHARS),
             "data": {
-                "question": format!("Do the steps give the same {field} scores to the same items \
-                                     and arms?"),
-                "compared": format!("{} steps, each pair over the item and arm scores both gave, \
-                                     by the share of scores within {AGREE_WITHIN}", labels.len()),
+                "question": format!("Do the {} give the same {field} scores to the same items \
+                                     and arms?", nouns(noun, 2)),
+                "compared": format!("{} {}, each pair over the item and arm scores both gave, \
+                                     by the share of scores within {AGREE_WITHIN}", labels.len(),
+                                    nouns(noun, labels.len())),
                 "verdict": clip(&verdict, SUMMARY_CHARS),
                 "leaderboard": leaderboard,
                 "views": [view_matrix],
@@ -610,18 +903,35 @@ fn cost_scatter(study: &Study, metric: &Value) -> Option<Value> {
     if connected {
         data["connect"] = json!("selected");
     }
+    let noun = study.noun;
+    let measure = if by_cost { "cost" } else { "time" };
+    let names: Vec<&str> = on.iter().map(String::as_str).collect();
+    let title = match names.as_slice() {
+        [one] => format!(
+            "{one} is both the {} and the best {noun}",
+            if by_cost { "cheapest" } else { "fastest" }
+        ),
+        few if few.len() <= 3 => format!("{} are the best for their {measure}", listed(few)),
+        _ => format!(
+            "{} of {} {} are the best for their {measure}",
+            names.len(),
+            view_points.len(),
+            nouns(noun, view_points.len())
+        ),
+    };
     Some(entry(
         "golem-cost",
         json!({
             "ditto_view": VERSION, "kind": "scatter",
-            "title": clip(&capitalized(&format!("{} against {}", text(&metric["label"]),
-                                               text(&x_axis["label"]))), 120),
+            "title": clip(&title, 120),
             "summary": clip(&format!(
-                "{} of {} steps are on the frontier, where no other step is both {per} and \
-                 better: {}.",
+                "{} of {} {} are on the frontier, where no other {noun} is both {per} and better \
+                 on {}: {}.",
                 on.len(),
                 view_points.len(),
-                on.join(", ")
+                nouns(noun, view_points.len()),
+                text(&metric["label"]),
+                listed(&on.iter().map(String::as_str).collect::<Vec<_>>())
             ), SUMMARY_CHARS),
             "note": "The frontier uses point values; a step within its range of the frontier is on \
                      it within noise.",
@@ -1066,15 +1376,38 @@ mod tests {
         let top = &ranking["data"]["rows"][0];
         assert_eq!(top["id"], "j_high");
         assert_eq!(top["by_metric"]["pairwise_order"]["value"], json!(1.0));
+        // The title states the finding; from 2 items, values show as counts, and the summary
+        // names the items and calls the steps judges.
+        assert_eq!(
+            ranking["title"],
+            "opus-high orders the most rung pairs right"
+        );
+        assert_eq!(top["by_metric"]["pairwise_order"]["count"], "6 of 6 pairs");
+        assert_eq!(top["by_metric"]["exact_order"]["count"], "2 of 2 items");
+        assert!(top["by_metric"]["separation"].get("count").is_none());
+        assert_eq!(
+            ranking["summary"],
+            "By rung pairs ordered right, opus-high ranks first at 6 of 6 pairs and panel last at \
+             0 of 6 pairs; no other judge is within noise of first, over 2 items."
+        );
+        // Each metric has its own summary, so the summary follows the reader's pick.
+        assert!(
+            ranking["metrics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|m| text(&m["summary"]).starts_with(&format!("By {}, ", text(&m["label"]))))
+        );
         assert!(top["by_metric"]["separation"]["rank_range"].is_array());
         assert!(top["by_metric"]["separation"]["tone"].is_string());
 
         let ladder = view(&views, "golem-ladder");
         assert_eq!(ladder["highlight"], json!(["j_high"]));
-        assert!(
-            text(&ladder["summary"]).starts_with("opus-high, first by "),
-            "{}",
-            ladder["summary"]
+        // opus-high's means fall 5, 3, 1; opus-low and opus-medium score worst above mid, and
+        // the panel ties every rung.
+        assert_eq!(
+            ladder["title"],
+            "Only opus-high's mean closeness keeps the known order"
         );
 
         // One row per step, leader first, every rung's scores in it, best rung first.
@@ -1091,6 +1424,7 @@ mod tests {
             rows[0]["groups"],
             json!(["best", "best", "mid", "mid", "worst", "worst"])
         );
+        assert_eq!(dist["title"], "Only opus-high's scores separate every rung");
 
         // Each step against the rest, the matrix of every pair under it.
         let agreement = view(&views, "golem-agreement");
@@ -1108,16 +1442,42 @@ mod tests {
             apart.windows(2).all(|pair| pair[0].1 >= pair[1].1),
             "most disagreeing first: {apart:?}"
         );
-        // opus-high (5, 3, 1) and the panel (3 always) are each 2 apart from every other step on
-        // two of three arms; opus-low and opus-medium score alike, so they disagree least. The
-        // top two tie, so no one step is named.
+        // opus-high (5, 3, 1) and the panel (3 always) are each more than 0.5 from every other
+        // step on two of three arms, 4 of 6 shared scores per pair and 12 of 18 over the three;
+        // opus-low and opus-medium score alike, so they disagree least, 8 of 18. The top two tie,
+        // so every sentence names both and the verdict names neither.
         let ids: Vec<&str> = apart.iter().map(|(id, _)| *id).collect();
         assert_eq!(ids, ["j_high", "judge", "j_low", "j_slow"]);
         assert_eq!(apart[0].1, apart[1].1);
-        assert!(
-            text(&agreement["data"]["verdict"]).starts_with("No step disagrees"),
-            "{}",
-            agreement["data"]["verdict"]
+        let counts: Vec<&Value> = board["data"]["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| &row["count"])
+            .collect();
+        assert_eq!(counts, ["12 of 18", "12 of 18", "8 of 18", "8 of 18"]);
+        assert_eq!(
+            board["title"],
+            "opus-high and panel disagree with the other judges most"
+        );
+        assert_eq!(
+            board["summary"],
+            "opus-high and panel are more than 0.5 from another judge on 12 of 18 scores each; \
+             opus-low and opus-medium on 8 of 18."
+        );
+        assert_eq!(
+            agreement["data"]["verdict"],
+            "No one judge stands out from the rest to check."
+        );
+        // 6 pairs: opus-low and opus-medium agree on all 6 shared scores, the other five on 2.
+        assert_eq!(
+            agreement["title"],
+            "Pairs of judges give closeness within 0.5 on 16 of 36 shared scores"
+        );
+        assert_eq!(
+            agreement["summary"],
+            "Most alike: opus-low and opus-medium, on 6 of 6 scores; least alike: the other 5 \
+             pairs, on 2 of 6 each. Over 2 items."
         );
         let matrix = &agreement["data"]["views"][0];
         assert_eq!(matrix["kind"], "heatmap");
@@ -1147,8 +1507,12 @@ mod tests {
         assert_eq!(scatter["data"]["frontier"], true);
         assert_eq!(
             scatter["summary"],
-            "3 of 4 steps are on the frontier, where no other step is both faster and better: \
-             opus-low, opus-high, panel."
+            "3 of 4 judges are on the frontier, where no other judge is both faster and better \
+             on rung pairs ordered right: opus-low, opus-high, and panel."
+        );
+        assert_eq!(
+            scatter["title"],
+            "opus-low, opus-high, and panel are the best for their time"
         );
         assert_eq!(point("j_low")["group"], "opus");
         assert!(point("judge")["group"].is_null());
@@ -1157,6 +1521,49 @@ mod tests {
             order,
             ["j_low", "j_slow", "j_high", "judge"],
             "levels low to high"
+        );
+    }
+
+    /// Three judges over 6 shared scores: a and b agree on all 6, c agrees with a on 3 and with
+    /// b on 1, so c stands out and the verdict names it.
+    #[test]
+    fn one_judge_that_stands_out_is_the_one_to_check() {
+        use super::super::compare::{Agreement, PairAgreement};
+        let pair = |agree: f64| {
+            Some(PairAgreement {
+                within: agree / 6.0,
+                kappa: None,
+                n: 6,
+            })
+        };
+        let study = Study {
+            noun: "judge",
+            field: "closeness".into(),
+            agreement: Some(Agreement {
+                ids: vec!["a".into(), "b".into(), "c".into()],
+                labels: vec!["a".into(), "b".into(), "c".into()],
+                cells: vec![
+                    vec![None, pair(6.0), pair(3.0)],
+                    vec![pair(6.0), None, pair(1.0)],
+                    vec![pair(3.0), pair(1.0), None],
+                ],
+            }),
+            spread: Vec::new(),
+            costs: Vec::new(),
+        };
+        let view = agreement(&study, 2).unwrap()["view"].clone();
+        let board = &view["data"]["leaderboard"];
+        assert_eq!(board["title"], "c disagrees with the other judges most");
+        assert_eq!(board["data"]["rows"][0]["count"], "8 of 12");
+        assert_eq!(
+            view["data"]["verdict"],
+            "Check c first: it is furthest from the others, and from b most of all (5 of 6 scores \
+             more than 0.5 apart)."
+        );
+        assert_eq!(
+            view["summary"],
+            "Most alike: a and b, on 6 of 6 scores; least alike: b and c, on 1 of 6 scores. Over 2 \
+             items."
         );
     }
 

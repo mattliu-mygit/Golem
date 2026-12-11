@@ -8,7 +8,6 @@ import type { ArmDiff, Experiment, ExperimentComparison, ExperimentResults, Expe
 import type { PageStore } from "../store";
 import { Fold } from "./Fold";
 import { ResultCharts } from "./ResultCharts";
-import { VizSwitcher } from "./vizVariant";
 import type { VizResults } from "./vizTypes";
 import { folderName, readPlan, safeguardWords } from "./words";
 
@@ -168,10 +167,9 @@ function Views(props: { views: ExperimentView[]; onOpenLarger?: (view: View) => 
  * leaderboard (the ranking, and the ladder against a known order), in place of the arms'
  * difference from the base, whose arms are then fixtures. When it compares arms, the verdict in
  * words comes first, what it was measured on, then each arm's difference from the base (Golem's
- * intervals view when the result has it), a rough look per source, and the charts in the
- * prototype's chosen layout. Then the views the agent attached, the items the judges disagreed
- * on most in a fold, and, for a finished experiment whose arms could be installed, Install for an
- * arm the accept rule took.
+ * intervals view when the result has it), a rough look per source, and the charts. Then the
+ * views the agent attached, the items the judges disagreed on most in a fold, and, for a finished
+ * experiment whose arms could be installed, Install for an arm the accept rule took.
  */
 export function ResultSection(props: { store: PageStore; detail: Experiment; results: ExperimentResults; onOpenLarger?: (view: View) => void }) {
   const results = () => props.results;
@@ -233,7 +231,6 @@ export function ResultSection(props: { store: PageStore; detail: Experiment; res
           <Views views={views("agent")} onOpenLarger={props.onOpenLarger} />
         </section>
       </Show>
-      <VizSwitcher />
       <Show when={results().disagreements.length > 0}>
         <Fold label={`Most disagreed items · ${results().disagreements.length}`}>
           <ul class="m-list">

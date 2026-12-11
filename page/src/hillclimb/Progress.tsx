@@ -46,7 +46,7 @@ function Log(props: { detail: Experiment }) {
 /**
  * The run's progress in counts, not a spinner: what it does now, how many of its calls succeeded
  * and failed (red when any did), a bar, and the log in a fold. Once the experiment is done, the
- * section folds to one line with its counts.
+ * section folds to one dim line with its counts.
  */
 export function ProgressSection(props: { detail: Experiment }) {
   const active = () => props.detail.status === "pilot" || props.detail.status === "running";
@@ -84,10 +84,20 @@ export function ProgressSection(props: { detail: Experiment }) {
     </>
   );
   return (
-    <section class="m-panel" aria-label="Progress">
-      <Show when={props.detail.status === "done" ? props.detail.progress : null} fallback={<><h3>Progress</h3>{body()}</>}>
-        {(progress) => <Fold label={`Progress · ${counts(progress())}, ${progress().failed} failed`}>{body()}</Fold>}
-      </Show>
-    </section>
+    <Show
+      when={props.detail.status === "done" ? props.detail.progress : null}
+      fallback={
+        <section class="m-panel" aria-label="Progress">
+          <h3>Progress</h3>
+          {body()}
+        </section>
+      }
+    >
+      {(progress) => (
+        <section class="m-hc-line" aria-label="Progress">
+          <Fold label={`Progress · ${counts(progress())}, ${progress().failed} failed`}>{body()}</Fold>
+        </section>
+      )}
+    </Show>
   );
 }

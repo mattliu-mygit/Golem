@@ -33,9 +33,12 @@ describe("a hill climb's cost", () => {
     expect(within(panel).getByRole("list", { name: "Assumptions" })).toHaveTextContent("bills that plan instead");
   });
 
-  it("shows a finished hill climb's actual beside the estimate its start confirmed, and the fold stays open across a refresh", async () => {
+  it("folds a started hill climb's cost to one line of what it spent, with the actual beside the estimate its start confirmed inside, open across a refresh", async () => {
     const host = renderWithFakeHost({ openOnReady: "/hillclimbs/exp-0000done" });
     const panel = await screen.findByRole("region", { name: "Cost" });
+    const line = within(panel).getByRole("button", { name: /^Cost · / });
+    expect(line).toHaveTextContent("Cost · $0.58 for the 24 of 40 calls that reported it · estimate");
+    click(line);
     expect(panel).toHaveTextContent("Estimate, not a quote: 40 model calls");
     expect(panel).toHaveTextContent(
       "Actual: $0.58 (Claude Code's figure at API prices) and 50k tokens for the 24 of 40 finished calls that reported usage; only Claude reports it to Golem.",
@@ -53,6 +56,7 @@ describe("a hill climb's cost", () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     flush();
     expect(fold(screen.getByRole("region", { name: "Cost" }))).toHaveAttribute("aria-expanded", "true");
+    expect(within(screen.getByRole("region", { name: "Cost" })).getByRole("button", { name: /^Cost · / })).toHaveAttribute("aria-expanded", "true");
   });
 
   it("writes tokens and dollars as Golem's summaries do", () => {

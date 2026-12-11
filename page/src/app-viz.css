@@ -1,4 +1,4 @@
-/* Prototype: the hill-climb charts (hillclimb/charts/) and their layouts. Marks are neutral; green
+/* The hill-climb charts (hillclimb/charts/). Marks are neutral; green
    beats the base, red is worse than the base or failed, and each sits beside its word. Nothing
    opens on hover; hover only changes the cursor. */
 .m-chart-panel {
@@ -28,47 +28,6 @@
   border: 1px solid var(--s-border-muted);
   border-radius: 6px;
   background: var(--s-surface-sunken);
-}
-
-/* B: every chart in a grid of panels. */
-.m-chart-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
-  gap: var(--s-space-16);
-}
-
-.m-chart-grid > .m-chart-panel {
-  padding: var(--s-space-12);
-  border: 1px solid var(--s-border-muted);
-  border-radius: 8px;
-  background: var(--s-background);
-}
-
-/* B's Summary and Charts switch, and C's row of chart names. */
-.m-viz-views {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-self: flex-start;
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--s-border-muted);
-  border-radius: 6px;
-}
-
-.m-viz-views button {
-  padding: 2px var(--s-space-8);
-  border: 0;
-  border-radius: 4px;
-  background: none;
-  color: var(--s-text-secondary);
-  font: inherit;
-  cursor: pointer;
-}
-
-.m-viz-views button[aria-pressed="true"] {
-  background: var(--s-surface-sunken);
-  color: var(--s-text);
-  font-weight: var(--s-weight-medium);
 }
 
 /* Items × arms. */
@@ -347,53 +306,4 @@ rect.m-viz-down {
   block-size: 10px;
   border-radius: 50%;
   background: currentColor;
-}
-
-/* The dev-only layout switcher: a small tab at the foot of the sidebar that opens on click. */
-.m-viz-switch {
-  position: fixed;
-  inset-block-end: var(--s-space-8);
-  inset-inline-start: var(--s-space-8);
-  z-index: 20;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--s-space-4);
-}
-
-.m-viz-switch-tab {
-  padding: 2px var(--s-space-8);
-  border: 1px dashed var(--s-border-muted);
-  border-radius: 6px;
-  background: var(--s-surface-sunken);
-  color: var(--s-text-secondary);
-  font: inherit;
-  font-size: var(--s-size-xs);
-  cursor: pointer;
-}
-
-.m-viz-switch-menu {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-space-4);
-  inline-size: min(380px, 90vw);
-  margin: 0;
-  padding: var(--s-space-8) var(--s-space-12);
-  border: 1px solid var(--s-border);
-  border-radius: 8px;
-  background: var(--s-surface-elevated);
-}
-
-.m-viz-switch-menu legend {
-  padding: 0;
-  color: var(--s-text-secondary);
-  font-size: var(--s-size-xs);
-}
-
-.m-viz-switch-menu label {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: var(--s-space-8);
-  align-items: baseline;
-  cursor: pointer;
 }

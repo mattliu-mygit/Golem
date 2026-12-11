@@ -704,6 +704,7 @@ const ARMS: Record<string, [string, string][]> = {
  * judges on reasoning and wording. */
 export function experimentPlan(card: ExperimentCard): Record<string, unknown> {
   const folder = `${EXPERIMENTS}/${card.experiment_id}`;
+  if (card.experiment_id === "exp-think001") return thinkingStudyPlan(card, folder);
   const arms = ARMS[card.experiment_id] ?? [
     ["labeled", "matt-voice"],
     ["terse", "terse"],
@@ -1102,6 +1103,28 @@ export function thinkingStudyCard(): ExperimentCard {
   };
 }
 
+/** thinkingStudyCard's plan: Opus at three thinking levels and the panel judge the rung ladder,
+ * ranked against its known order; the arms are the rungs they score. */
+function thinkingStudyPlan(card: ExperimentCard, folder: string): Record<string, unknown> {
+  const judge = (name: string, level: string) => ({ name, type: "custom", provider: "devin", model: `opus-${level}`, prompt: "Score {{draft.reply}}", schema: { type: "object", properties: { closeness: {} } } });
+  return {
+    question: card.question,
+    dataset: `${folder}/data`,
+    split: card.split,
+    arms: ["best", "mid", "worst"].map((id) => ({ id })),
+    steps: [
+      { name: "draft", type: "draft", provider: "devin", model: "m" },
+      { name: "judge", type: "judge", provider: "devin", model: "panel", judges: 1, metrics: ["closeness"] },
+      judge("j_low", "low"),
+      judge("j_medium", "medium"),
+      judge("j_high", "high"),
+    ],
+    primary_metric: "closeness",
+    pilot_items: 1,
+    compare: { subject: "steps", subjects: ["j_low", "j_medium", "j_high", "judge"], metric: "pairwise_order", against: { kind: "known_order", order: [["best"], ["mid"], ["worst"]] }, score_field: "closeness" },
+  };
+}
+
 /** What experiment-results prints for thinkingStudyCard: judgeStudyResults' step comparison, over
  * these four steps, with Golem's ditto_view 2 views. */
 export function thinkingStudyResults(card: ExperimentCard): VizResults {
@@ -1109,6 +1132,7 @@ export function thinkingStudyResults(card: ExperimentCard): VizResults {
   const steps = ["j_low", "j_medium", "j_high", "judge"];
   return {
     ...study,
+    primary_metric: "closeness",
     compare: { ...study.compare!, subjects: steps },
     leaderboard: undefined,
     ladder: undefined,

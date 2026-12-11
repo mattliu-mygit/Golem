@@ -1,21 +1,15 @@
 import { fireEvent as dom, screen, waitFor, within } from "@testing-library/dom";
 import { flush } from "solid-js";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { renderWithFakeHost } from "../test/connect";
-import { setViz } from "./vizVariant";
 
 // Solid applies updates in a microtask, so each event is followed by flush() to see its effect.
 const click = (element: Element) => (dom.click(element), flush());
 
 const result = () => screen.findByRole("region", { name: "Result" });
 
-afterEach(() => {
-  setViz("A");
-  flush();
-  history.replaceState(null, "", "/");
-});
 
-describe("the result's charts, layout A", () => {
+describe("the result's charts", () => {
   it("shows scores per arm and items × arms under the arm ranges, and folds the judges and the run with their counts", async () => {
     renderWithFakeHost({ openOnReady: "/hillclimbs/exp-0000done" });
     const shown = await result();
@@ -37,62 +31,6 @@ describe("the result's charts, layout A", () => {
     expect(within(n08.closest("tr")!).getAllByRole("cell").map((cell) => cell.textContent)).toEqual(["3.0", "—"]);
     click(n08);
     expect(within(items).getByRole("region", { name: "Answers for n08" })).toHaveTextContent("checklist no score");
-  });
-});
-
-describe("the result's charts, layout B", () => {
-  it("switches between the summary and a grid of every chart", async () => {
-    setViz("B");
-    flush();
-    renderWithFakeHost({ openOnReady: "/hillclimbs/exp-00noise1" });
-    const shown = await result();
-    const summary = within(shown).getByRole("button", { name: "Summary" });
-    expect(summary).toHaveAttribute("aria-pressed", "true");
-    expect(within(shown).getByRole("list", { name: "Each arm against base" })).toBeInTheDocument();
-    expect(within(shown).queryByRole("region", { name: "Scores per arm" })).not.toBeInTheDocument();
-
-    click(within(shown).getByRole("button", { name: "Charts · 4" }));
-    expect(within(shown).queryByRole("list", { name: "Each arm against base" })).not.toBeInTheDocument();
-    for (const name of ["Scores per arm", "Items × arms", "Judge 1 vs judge 2", "Run"]) expect(within(shown).getByRole("region", { name })).toBeInTheDocument();
-    expect(within(shown).getByText("1 failed")).toHaveClass("m-failed");
-    // Install's line stays outside the switch, so nothing to act on lives only in one view.
-    expect(within(shown).getByText(/No arm cleared the accept rule/)).toBeInTheDocument();
-  });
-});
-
-describe("the result's charts, layout C", () => {
-  it("shows one chart at a time, picked from a row of names", async () => {
-    setViz("C");
-    flush();
-    renderWithFakeHost({ openOnReady: "/hillclimbs/exp-0000done" });
-    const charts = within(await result()).getByRole("region", { name: "Charts" });
-    const picker = within(charts).getByRole("group", { name: "Chart" });
-    expect(within(picker).getAllByRole("button").map((button) => button.textContent)).toEqual(["Scores per arm", "Items × arms", "Judge 1 vs judge 2", "Run"]);
-    expect(within(picker).getByRole("button", { name: "Scores per arm" })).toHaveAttribute("aria-pressed", "true");
-    expect(within(charts).getByRole("group", { name: "Each item's score per arm against base" })).toBeInTheDocument();
-
-    click(within(picker).getByRole("button", { name: "Judge 1 vs judge 2" }));
-    expect(within(charts).queryByRole("group", { name: "Each item's score per arm against base" })).not.toBeInTheDocument();
-    expect(within(charts).getByText(/same score on 21 of 36 answers/)).toBeInTheDocument();
-  });
-});
-
-describe("the dev layout switcher", () => {
-  it("opens on click, changes the layout and the URL, and closes on Esc", async () => {
-    renderWithFakeHost({ openOnReady: "/hillclimbs/exp-0000done" });
-    await result();
-    const tab = screen.getByRole("button", { name: "Layout A" });
-    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
-    click(tab);
-    expect(tab).toHaveAttribute("aria-expanded", "true");
-    click(screen.getByRole("radio", { name: /^B · Charts view/ }));
-    expect(await screen.findByRole("button", { name: "Charts · 4" })).toBeInTheDocument();
-    expect(new URLSearchParams(location.search).get("viz")).toBe("B");
-    expect(screen.getByRole("button", { name: "Layout B" })).toBeInTheDocument();
-
-    dom.keyDown(document, { key: "Escape" });
-    flush();
-    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
   });
 });
 

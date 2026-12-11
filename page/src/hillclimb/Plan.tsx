@@ -33,26 +33,49 @@ function Facts(props: { facts: PlanFacts; ranWithout: Experiment["ran_without"] 
       <dd>
         <span class="m-mono m-break">{props.facts.dataset || "no dataset yet"}</span> · {props.facts.split || "no"} split
       </dd>
-      <dt>Try</dt>
-      <dd>
-        <For each={props.facts.arms.slice(1)} fallback={<span class="m-quiet">no arm to compare yet</span>}>
-          {(arm) => (
-            <div>
-              <span class="m-mono">{arm.id}</span> <span class="m-quiet m-break">{arm.skill_dir ?? "no skill"}</span>
-            </div>
-          )}
-        </For>
-      </dd>
-      <dt>Compare with</dt>
-      <dd>
-        <Show when={base()} fallback={<span class="m-quiet">no base arm yet</span>}>
-          {(arm) => (
-            <>
-              <span class="m-mono">{arm().id}</span> <span class="m-quiet m-break">{arm().skill_dir ?? "no skill"}</span>
-            </>
-          )}
-        </Show>
-      </dd>
+      {/* A study of steps compares them on every arm, so no arm is tried against a base. */}
+      <Show
+        when={props.facts.compared_steps}
+        fallback={
+          <>
+            <dt>Try</dt>
+            <dd>
+              <For each={props.facts.arms.slice(1)} fallback={<span class="m-quiet">no arm to compare yet</span>}>
+                {(arm) => (
+                  <div>
+                    <span class="m-mono">{arm.id}</span> <span class="m-quiet m-break">{arm.skill_dir ?? "no skill"}</span>
+                  </div>
+                )}
+              </For>
+            </dd>
+            <dt>Compare with</dt>
+            <dd>
+              <Show when={base()} fallback={<span class="m-quiet">no base arm yet</span>}>
+                {(arm) => (
+                  <>
+                    <span class="m-mono">{arm().id}</span> <span class="m-quiet m-break">{arm().skill_dir ?? "no skill"}</span>
+                  </>
+                )}
+              </Show>
+            </dd>
+          </>
+        }
+      >
+        {(compared) => (
+          <>
+            <dt>Compare</dt>
+            <dd>
+              <Show when={compared().length} fallback={<span class="m-quiet">the steps that give the scored field</span>}>
+                <span class="m-mono">{compared().join(", ")}</span>
+              </Show>
+            </dd>
+            <dt>On arms</dt>
+            <dd>
+              <span class="m-mono">{props.facts.arms.map((arm) => arm.id).join(", ") || "no arms yet"}</span>
+            </dd>
+          </>
+        )}
+      </Show>
       <dt>Steps</dt>
       <dd>
         <For each={props.facts.steps} fallback={<span class="m-quiet">no steps yet</span>}>
@@ -109,10 +132,17 @@ export function PlanSection(props: { store: PageStore; detail: Experiment; plan:
   const [form, setForm] = createSignal<PlanForm | null>(null);
   const [saving, setSaving] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
+  // A study of judges says how many it compares; its arms are only the fixtures they score.
   const summary = () => {
-    const { arms, split, steps } = facts();
+    const { arms, split, steps, compared_steps: compared } = facts();
+    const where = `${split || "no"} split`;
+    if (compared) {
+      // As Golem's views name them: judges, unless a draft step is among them.
+      const noun = compared.some((name) => steps.find((step) => step.name === name)?.type === "draft") ? "step" : "judge";
+      return `Plan · ${compared.length ? plural(compared.length, noun) : `${noun}s`} compared · ${where}`;
+    }
     const tried = arms.slice(1).map((arm) => arm.id).join(", ") || "no arm";
-    return `Plan · ${tried} vs ${arms[0]?.id ?? "no base"} · ${split || "no"} split · ${plural(steps.length, "step")}`;
+    return `Plan · ${tried} vs ${arms[0]?.id ?? "no base"} · ${where} · ${plural(steps.length, "step")}`;
   };
   const startEditing = () => {
     const now = facts();
@@ -150,15 +180,17 @@ export function PlanSection(props: { store: PageStore; detail: Experiment; plan:
   const problems = () => props.plan?.problems ?? [];
 
   return (
-    <section class="m-panel" aria-label="Plan">
-      <Show
-        when={draft()}
-        fallback={
+    <Show
+      when={draft()}
+      fallback={
+        <section class="m-hc-line" aria-label="Plan">
           <Fold label={summary()}>
             <Facts facts={facts()} ranWithout={props.detail.ran_without} />
           </Fold>
-        }
-      >
+        </section>
+      }
+    >
+      <section class="m-panel" aria-label="Plan">
         <h3>Plan</h3>
         <Show when={error()}>
           {(message) => (
@@ -226,7 +258,7 @@ export function PlanSection(props: { store: PageStore; detail: Experiment; plan:
             </div>
           )}
         </Show>
-      </Show>
-    </section>
+      </section>
+    </Show>
   );
 }

@@ -5,8 +5,7 @@ import type { ExperimentCard } from "../src/shared/types";
 // Shows the page as Prompting Time will: in an iframe sandboxed to scripts only, so the page talks to
 // this window through postMessage alone, here with the fake host. ?route=/runs/<run id> or
 // ?route=/providers opens that route once the page is ready, and ?runs=many starts with 150
-// invented runs instead of four. The frame gets this page's query, so the page's prototype chart
-// switch (?viz=) works from the address bar.
+// invented runs instead of four. The frame gets this page's query.
 const frame = document.createElement("iframe");
 frame.title = "Golem";
 frame.sandbox.add("allow-scripts");

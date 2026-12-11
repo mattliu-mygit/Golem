@@ -14,7 +14,8 @@ Every view has:
 
 - `"ditto_view": 2` and a `kind` (below). (Views with 1 still draw.)
 - `title` (up to 200 characters) and `summary`: the finding in one sentence, shown above the chart.
-- Views are often drawn compact, in a side panel: the first 5 rows and "and N more", without `note`, with "Maximize" for the rest. Keep titles short and put the finding in `summary`; the rows that matter most go first, by the sort or by your order.
+- Views are often drawn compact, in a side panel: the first 5 rows and "and N more", without `note`, with "Maximize" for the rest. Make the title a short sentence that states the finding ("opus-high orders the rungs best", not "Judges by metric"), and put the numbers behind it in `summary`; the rows that matter most go first, by the sort or by your order.
+- From fewer than about 20 values, give counts, not decimals: `"count": "4 of 6"` on a row (shown in place of the value), and "over 2 items" in the summary.
 - `metric` (optional): `{ "label", "unit", "better": "higher" | "lower" | "target", "target", "min", "max", "decimals", "scale": "log", "interval": { "level": 0.95, "method": "resampling the 5 items" } }`. `better: "target"` needs `target` (the best value, such as 0 for a bias).
 - `metrics` (optional, on ranking, intervals, ladder, experiment) instead of `metric`: a list of metrics, each with an `id` and the fields of `metric` (and an optional `summary` for when it is picked), plus `metric_default`. The reader picks the metric and the order (best first or worst first). Each row then gives `by_metric`: `{ "<metric id>": number | null | { "value", "lo", "hi", "n", "count": "41/45", "rank_range": [1, 4], "tone", "words" } }`, not `value`. Compute rank ranges and tones yourself, per metric. A ladder may have both: `metric` is its rung axis, `metrics` sort its members.
 - `highlight` (optional): ids drawn highlighted at first.
