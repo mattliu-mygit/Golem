@@ -102,6 +102,21 @@ pub struct CallResult {
     pub duration_ms: Option<i64>,
 }
 
+/// A recorded call with its last attempt: its ID, step, item, arm (none for a judge call),
+/// status, attempts, recorded result, how long that attempt took, and when it finished.
+#[derive(Debug, Clone)]
+pub struct FinishedCall {
+    pub call_id: String,
+    pub step: String,
+    pub item: String,
+    pub arm: Option<String>,
+    pub status: String,
+    pub attempt: i64,
+    pub result: Value,
+    pub duration_ms: Option<i64>,
+    pub finished_at: Option<String>,
+}
+
 /// What identifies a call's row.
 pub struct CallRow<'a> {
     pub call_id: &'a str,
@@ -484,6 +499,30 @@ impl ExperimentStore {
                 "duration_ms": row.get::<_, Option<i64>>(6)?,
                 "finished_at": row.get::<_, Option<String>>(7)?,
             }))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Every recorded call, in call ID order.
+    pub fn finished_calls(&self, id: &str) -> StoreResult<Vec<FinishedCall>> {
+        let connection = self.lock();
+        let mut statement = connection.prepare(
+            "SELECT call_id, step, item_id, arm_id, status, attempt, result_json, duration_ms, \
+             finished_at FROM experiment_calls WHERE experiment_id = ? ORDER BY call_id",
+        )?;
+        let rows = statement.query_map(params![id], |row| {
+            let text: String = row.get(6)?;
+            Ok(FinishedCall {
+                call_id: row.get(0)?,
+                step: row.get(1)?,
+                item: row.get(2)?,
+                arm: row.get(3)?,
+                status: row.get(4)?,
+                attempt: row.get(5)?,
+                result: serde_json::from_str(&text).unwrap_or_default(),
+                duration_ms: row.get(7)?,
+                finished_at: row.get(8)?,
+            })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }

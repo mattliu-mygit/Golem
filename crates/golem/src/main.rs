@@ -29,6 +29,7 @@ mod state;
 mod status;
 mod store;
 mod targets;
+mod telemetry;
 mod text;
 mod tools;
 
@@ -856,6 +857,7 @@ fn run(action: Action) -> Result<()> {
         } => print_json(&chat::actions::approve(&run_db, &item, &request, &option)?),
         Action::ChatCancel { item } => print_json(&chat::actions::cancel(&run_db, &item)?),
         Action::Daemon => {
+            telemetry::init(&settings);
             let code = runs::daemon::run(&run_db)?;
             if code != 0 {
                 return Err(Failure::Silent(code));

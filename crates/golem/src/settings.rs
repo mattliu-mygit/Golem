@@ -27,6 +27,7 @@ fn defaults() -> Value {
         "target_registry": "",
         "sandbox_runtime": "",
         "alert_webhook": "",
+        "otel_export": "off",
         "port": DEFAULT_PORT,
         "ces": {"url": "", "scope_ref": "", "dataset_id": ""},
         "models": {"judges": [], "ab_judges": [], "proposal_writer": "", "proposal_evaluator": ""},
@@ -66,6 +67,13 @@ fn merge(mut settings: Value, changes: &Value, source: &str) -> Result<Value> {
                 return Err(configuration(format!("{key} must be text")));
             };
             merged.insert(key.clone(), json!(strip(text)));
+        } else if key == "otel_export" {
+            match value.as_str() {
+                Some(choice @ ("off" | "on")) => {
+                    merged.insert(key.clone(), json!(choice));
+                }
+                _ => return Err(configuration("otel_export must be off or on")),
+            }
         } else if key == "alert_webhook" {
             match value.as_str().map(strip) {
                 Some(text) if text.is_empty() || text.starts_with("https://") => {
