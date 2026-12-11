@@ -267,6 +267,9 @@ process arguments, file transfer avoids the CLI's unreliable stdin and copy
 paths, and cancellation stops a transfer between steps. On macOS, deleting a
 machine also detaches its disk image and removes its exact cache directory
 ([upstream observations](../docs/upstream-smol-issues.md)).
+Machine names carry a tag for the run database the daemon serves; since only one
+daemon serves a database, a starting daemon deletes the machines carrying its tag,
+which a killed predecessor left, and no others.
 Managed paths beneath the configured workspace remain in `/workspace`;
 managed paths beneath the host home are mirrored at the corresponding guest
 home path. Materialization proves that these declared Markdown paths are the

@@ -793,6 +793,51 @@ fn a_tool_using_draft_shares_the_copy_of_the_skill_folder_taken_at_start() {
     }
 }
 
+/// A stand-in for the Smol CLI whose `machine ls` lists machines.json beside it and which
+/// appends every other command to smol.log.
+const LISTING_SMOL: &str = r#"#!/bin/sh
+dir=$(cd "$(dirname "$0")" && pwd)
+[ "$1" = --version ] && echo "smol 1.32.2" && exit 0
+[ "$1 $2" = "machine ls" ] && cat "$dir/machines.json" && exit 0
+echo "$*" >>"$dir/smol.log"
+exit 0
+"#;
+
+#[test]
+fn a_starting_daemon_deletes_only_the_machines_an_earlier_daemon_of_its_database_left() {
+    let world = World::new();
+    let root = world.plugin.folder.path();
+    common::fake_bin(root, &[("smol", LISTING_SMOL)]);
+    let db = root.canonicalize().unwrap().join("runs.db");
+    let owner = hex::encode(&Sha256::digest(db.to_string_lossy().as_bytes())[..4]);
+    let ours = format!("golem-{owner}-warm-0a0b0c0d");
+    let branch = format!("golem-{owner}-hillclimb-01020304");
+    let machines = json!([
+        {"name": ours, "parent_machine": null},
+        {"name": branch, "parent_machine": ours},
+        {"name": "golem-ffffffff-warm-0a0b0c0d", "parent_machine": null},
+        {"name": "hillclimb-0a0b0c0d", "parent_machine": null},
+        {"name": "devbox"},
+    ]);
+    write(world.bin.join("machines.json"), &machines);
+    let runtime = root.join("runtime.json");
+    std::fs::write(&runtime, "{}").unwrap();
+    let daemon = world.daemon_with(&[("SMOLMACHINES_RUNTIME", runtime.to_str().unwrap())]);
+    let log = world.bin.join("smol.log");
+    let removed = || {
+        std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| line.strip_prefix("machine rm --name ")?.split(' ').next())
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+    world.wait_for("both leftovers to be deleted", || removed().len() == 2);
+    stop(daemon);
+    // The branch goes first: Smol refuses to delete a machine that still has branches.
+    assert_eq!(removed(), [branch, ours]);
+}
+
 #[test]
 fn resuming_refuses_when_the_copy_of_a_skill_folder_is_gone() {
     let world = World::new();
