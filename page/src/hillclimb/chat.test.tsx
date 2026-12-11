@@ -94,6 +94,45 @@ describe("a chat", () => {
     expect(await screen.findByRole("article", { name: "Hill climb" })).toHaveTextContent("labeled vs base: +0.22");
   });
 
+  it("shows the chat and its updates when the hill climb beside it can't be read, and the panel says why", async () => {
+    let failing = false;
+    let added: ChatItem[] = [];
+    const host = renderWithFakeHost({
+      openOnReady: "/hillclimbs/chat/chat-000ask1",
+      chatItems: { "chat-000ask1": (items) => [...items, ...added] },
+      wait: (action) => (failing && action === "experiment-status" ? Promise.reject(new Error("The run database is busy.")) : undefined),
+    });
+    const climb = await screen.findByRole("article", { name: "Hill climb" });
+    expect(within(climb).getByRole("heading", { name: "Does stating the point first help drafts?" })).toBeInTheDocument();
+
+    // The agent writes while the hill climb can't be read: the chat shows the new message, and the
+    // panel says why it couldn't read the hill climb.
+    failing = true;
+    added = [{ seq: 99, at: "2026-12-04T18:40:00+00:00", kind: "agent", text: "The second hill climb is planned." }];
+    host.changed(["runs-changed"]);
+    const log = screen.getByRole("log", { name: "Conversation" });
+    expect(await within(log).findByText("The second hill climb is planned.")).toBeInTheDocument();
+    const panel = screen.getByRole("complementary", { name: "Experiment" });
+    expect(await within(panel).findByRole("alert")).toHaveTextContent("The run database is busy.");
+
+    // The next read that works clears it.
+    failing = false;
+    host.changed(["runs-changed"]);
+    await waitFor(() => expect(within(panel).queryByRole("alert")).not.toBeInTheDocument());
+  });
+
+  it("shows a chat whose hill climb can't be read at all, with the panel's error in place of it", async () => {
+    renderWithFakeHost({
+      openOnReady: "/hillclimbs/chat/chat-000ask1",
+      wait: (action) => (action === "experiment-status" ? Promise.reject(new Error("The run database is busy.")) : undefined),
+    });
+    const log = await screen.findByRole("log", { name: "Conversation" });
+    expect(within(log).getByRole("article", { name: "Your message" })).toBeInTheDocument();
+    const panel = screen.getByRole("complementary", { name: "Experiment" });
+    expect(await within(panel).findByRole("alert")).toHaveTextContent("The run database is busy.");
+    expect(within(panel).queryByText("Reading the hill climb…")).not.toBeInTheDocument();
+  });
+
   it("picks a past hill climb from its list or the climb chart, shows it below, and keeps it picked across a refresh", async () => {
     const host = renderWithFakeHost({ openOnReady: "/hillclimbs/chat/chat-000done" });
     const climb = await screen.findByRole("region", { name: "Climb" });

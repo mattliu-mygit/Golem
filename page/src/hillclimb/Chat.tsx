@@ -241,6 +241,13 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
     <>
       <Show when={larger()}>{(shown) => <LargerView view={shown()} onBack={back} backLabel="Back to experiment" />}</Show>
       <div class="m-hc-side-body" hidden={larger() !== null}>
+        <Show when={props.store.state.chatPanelError}>
+          {(error) => (
+            <p class="m-error" role="alert">
+              {error()}
+            </p>
+          )}
+        </Show>
         <Show when={climb().length > 1}>
           <section class="m-panel" aria-label="Climb">
             <h2 class="m-panel-title">Climb · {plural(climb().length, "experiment")}</h2>

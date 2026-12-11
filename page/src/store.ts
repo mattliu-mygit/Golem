@@ -138,6 +138,9 @@ export interface PageState {
   /** The hill climb of the open chat the user picked to show beside it, kept while the agent writes
    * and the chat is read again; null, or one the chat doesn't link, shows its newest. */
   chatShown: string | null;
+  /** Why the last read of the open chat's hill climb or climb failed, or null; the panel beside the
+   * chat shows it. */
+  chatPanelError: string | null;
   providers: ProviderCheck | null;
   newRun: NewRunData | null;
   tools: ToolRuns | null;
@@ -226,6 +229,7 @@ export function createPageStore(link: HostLink) {
     chat: null,
     chatClimb: [],
     chatShown: null,
+    chatPanelError: null,
   });
   const waiting = new Map<number, { resolve: (json: unknown) => void; reject: (error: Error) => void }>();
   let lastId = 0;
@@ -367,25 +371,38 @@ export function createPageStore(link: HostLink) {
             s.loadError = null;
           });
       } else if (place.kind === "chat") {
+        // The chat shows as soon as chat-read replies; the hill climb beside it is read after, and
+        // a failure there shows in the panel, so it doesn't hold back the conversation.
         const chat = (await call("chat-read", ["--item", place.chatId])) as ChatDetail;
+        if (!current()) return;
+        setState((s) => {
+          // Reconciled into the shown chat, so the items that didn't change keep their elements,
+          // and a permission card the user is answering stays as it is, while the agent writes.
+          if (s.chat?.chat_id === chat.chat_id) reconcile(chat, "seq")(s.chat);
+          else s.chat = chat;
+          s.loadError = null;
+        });
         const shown = shownIn(chat);
-        const [experiment, listed] = await Promise.all([
-          shown === null ? null : readHillClimb(shown),
-          chat.experiments.length > 1 ? (call("experiments") as Promise<ExperimentList>) : null,
-        ]);
-        const linked = new Set(chat.experiments);
-        const climb = (listed?.experiments ?? []).filter((card) => linked.has(card.experiment_id)).reverse();
-        if (current())
-          setState((s) => {
-            // Reconciled into the shown chat, so the items that didn't change keep their elements,
-            // and a permission card the user is answering stays as it is, while the agent writes.
-            if (s.chat?.chat_id === chat.chat_id) reconcile(chat, "seq")(s.chat);
-            else s.chat = chat;
-            // Dropped when the user picked another hill climb while this one was read.
-            if (shownIn(chat) === shown) s.experiment = experiment;
-            s.chatClimb = climb;
-            s.loadError = null;
-          });
+        try {
+          const [experiment, listed] = await Promise.all([
+            shown === null ? null : readHillClimb(shown),
+            chat.experiments.length > 1 ? (call("experiments") as Promise<ExperimentList>) : null,
+          ]);
+          const linked = new Set(chat.experiments);
+          const climb = (listed?.experiments ?? []).filter((card) => linked.has(card.experiment_id)).reverse();
+          if (current())
+            setState((s) => {
+              // Dropped when the user picked another hill climb while this one was read.
+              if (shownIn(chat) === shown) s.experiment = experiment;
+              s.chatClimb = climb;
+              s.chatPanelError = null;
+            });
+        } catch (error) {
+          if (current())
+            setState((s) => {
+              s.chatPanelError = message(error);
+            });
+        }
       } else if (place.kind === "new") {
         const [catalog, sessions, from] = await Promise.all([
           call("catalog") as Promise<Catalog>,
@@ -497,6 +514,7 @@ export function createPageStore(link: HostLink) {
         s.compare = null;
         s.experiment = null;
         s.chat = null;
+        s.chatPanelError = null;
         s.newRun = null;
         s.loadError = null;
       });
