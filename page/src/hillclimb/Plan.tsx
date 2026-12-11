@@ -144,8 +144,12 @@ export function PlanSection(props: { store: PageStore; detail: Experiment; plan:
     const tried = arms.slice(1).map((arm) => arm.id).join(", ") || "no arm";
     return `Plan · ${tried} vs ${arms[0]?.id ?? "no base"} · ${where} · ${plural(steps.length, "step")}`;
   };
+  // The plan and revision the form opened on, which Save sends, so a plan the agent saved since is
+  // refused rather than overwritten.
+  let opened: { plan: Experiment["plan"]; revision: number } | null = null;
   const startEditing = () => {
     const now = facts();
+    opened = { plan: props.detail.plan, revision: props.detail.plan_revision };
     setError(null);
     setForm({ question: now.question, split: now.split, pilot: String(now.pilot_items ?? ""), judges: String(judge()?.judges ?? ""), metric: now.primary_metric });
   };
@@ -156,8 +160,8 @@ export function PlanSection(props: { store: PageStore; detail: Experiment; plan:
   };
   const save = async () => {
     const now = form();
-    if (!now || props.store.heldNow()) return;
-    const plan = props.detail.plan;
+    if (!now || !opened || props.store.heldNow()) return;
+    const { plan, revision } = opened;
     // Only the fields the form shows change; the rest of the plan stays as the agent saved it.
     const steps = Array.isArray(plan.steps)
       ? plan.steps.map((step) => (typeof step === "object" && step !== null && (step as { type?: unknown }).type === "judge" ? { ...step, judges: Number(now.judges) } : step))
@@ -166,7 +170,7 @@ export function PlanSection(props: { store: PageStore; detail: Experiment; plan:
     setSaving(true);
     setError(null);
     try {
-      await props.store.experimentAction("experiment-plan", props.detail.experiment_id, ["--revision", String(props.detail.plan_revision), JSON.stringify(next)]);
+      await props.store.experimentAction("experiment-plan", props.detail.experiment_id, ["--revision", String(revision), JSON.stringify(next)]);
       setForm(null);
     } catch (failure) {
       if (failure instanceof CallError && failure.failure.exit_code === 10) {

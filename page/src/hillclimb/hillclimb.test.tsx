@@ -118,6 +118,23 @@ describe("a draft hill climb", () => {
     expect(within(region("Plan")).queryByRole("button", { name: "Save plan" })).not.toBeInTheDocument();
     await waitFor(() => expect(reads()).toBeGreaterThan(before));
   });
+
+  it("refuses to save over a plan the agent saved while the user edited", async () => {
+    const host = renderWithFakeHost({ openOnReady: "/hillclimbs/exp-000draft" });
+    await screen.findByRole("heading", { name: "Do labeled examples help drafts reach your point?" });
+    fireEvent.click(within(region("Plan")).getByRole("button", { name: "Edit plan" }));
+    fireEvent.input(within(region("Plan")).getByRole("spinbutton", { name: "Pilot items" }), "3");
+    host.agentSavesPlan("exp-000draft", { ...fixtures.experimentPlan(fixtures.experimentCards()[1]), question: "Does a shorter skill help?" });
+    await waitFor(() => expect(host.calls().filter(([action]) => action === "experiment-status")).toHaveLength(2));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    flush();
+
+    fireEvent.click(within(region("Plan")).getByRole("button", { name: "Save plan" }));
+    expect(await within(region("Plan")).findByRole("alert")).toHaveTextContent("The plan changed since you opened it, so nothing was saved.");
+    const saved = host.calls().find((call) => call[0] === "experiment-plan" && call.includes("--revision"))!;
+    expect(saved.slice(0, 5)).toEqual(["experiment-plan", "--item", "exp-000draft", "--revision", "1"]);
+    expect(await within(region("Plan")).findByText("Does a shorter skill help?")).toBeInTheDocument();
+  });
 });
 
 describe("a running hill climb", () => {

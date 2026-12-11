@@ -587,6 +587,12 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     },
     open: (route: string) => post({ type: "open", route }),
     changed: (files: string[] | null) => post({ type: "changed", files }),
+    /** Saves a hill climb's plan at its next revision, as the chat's agent does with experiment-plan. */
+    agentSavesPlan: (experimentId: string, plan: Record<string, unknown>) => {
+      const card = experimentOf(experimentId);
+      plans.set(experimentId, { plan, revision: planOf(card).revision + 1 });
+      changed("runs-changed");
+    },
     /** Ends a held sign-in as the browser sign-in finishing would. */
     finishSignIn: () => finishSignIn?.("signed_in"),
     /** The calls the page made, as action and arguments. */
