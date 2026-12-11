@@ -151,7 +151,9 @@ The entry point is `bin/golem` (the binary `libexec/golem`). Use command
   set, so `experiment-new` links the experiments it creates to the chat. A
   message sent during a turn is queued (`chat-queue-edit`, `chat-queue-remove`)
   and the daemon sends it when the turn ends; `chat-steer` cancels the turn and
-  sends its message next. Chat tests use the stand-in ACP agent
+  sends its message next. `chat-delete` (confirmed) deletes an unhosted chat at
+  once and marks a hosted one deleting, and the daemon stops its turn and
+  harness before deleting it; experiments stay, unlinked. Chat tests use the stand-in ACP agent
   `crates/golem/tests/fixtures/fake-acp-harness`
 
 `score`, `backfill`, and `monitor` are plugin actions too: with `--print` or

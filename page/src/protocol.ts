@@ -72,6 +72,7 @@
 //   chat-send --item <id> <text>, chat-approve --item <id> --request <id> --option <id>,
 //   chat-cancel --item <id>    sends a message, answers the agent's request, or stops its turn;
 //                              the daemon relays each to the agent
+//   chat-delete* --item <id>   deletes a chat; its hill climbs stay, no longer linked to it
 //   chat-queue-edit --item <id> --queue <id> <text>, chat-queue-remove --item <id> --queue <id>,
 //   chat-queue-resume --item <id>, chat-steer --item <id> (--queue <id> | <text>)
 //                              changes the messages queued during a turn; chat-steer stops the

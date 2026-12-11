@@ -72,3 +72,18 @@ fn the_view_actions_write_local_files_without_confirmation() {
         );
     }
 }
+
+#[test]
+fn chat_delete_confirms_since_it_deletes_and_writes_only_local_state() {
+    let manifest = manifest();
+    let action = manifest["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|action| action["name"] == "chat-delete")
+        .expect("chat-delete is declared");
+    assert_eq!(
+        (&action["confirm"], &action["timeout_seconds"]),
+        (&serde_json::json!(true), &serde_json::json!(120))
+    );
+}

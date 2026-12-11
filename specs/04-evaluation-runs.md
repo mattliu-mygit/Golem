@@ -608,7 +608,14 @@ and the browser remembers the choice. Each tab's header carries its actions as b
   sent while the agent answers waits in the chat's queue, where it can be
   edited or removed, and goes as the next turn once this one ends; Send now
   steers instead: the daemon stops the turn (ACP 1 has no way to add to a
-  running turn) and sends that message next.
+  running turn) and sends that message next. Delete chat, in the chat's ⋯
+  menu, confirms in Prompting Time with how many messages go and how many
+  experiments stay, then goes to the Hill climbs list. The chat's messages,
+  queue, and folder are deleted; the experiments its agent created stay and
+  list under no chat. A chat the daemon hosts leaves the page at once, and the
+  daemon cancels its turn as Stop does and stops its harness before it deletes
+  the chat's rows and folder; a daemon that starts finishes deletes an earlier
+  one left.
 - **Trends** shows Golem's analysis, from the server's analysis route:
   recent score changes, every scorer's summary, scores by instruction
   configuration, and coaching. It reads CES, which can take minutes, so it reads
@@ -663,7 +670,7 @@ catalogs and runs the stages on its executor.
   Golem's server. It can only ask Prompting Time to run actions the plugin's
   manifest declares, which run as local commands.
 - Paid, CES-writing, file-writing, and destructive actions (Rerun, Continue,
-  New run, Delete, Promote, Sign in, and the scoring, backfill, and regression tools) run only after the
+  New run, Delete, Delete chat, Promote, Sign in, and the scoring, backfill, and regression tools) run only after the
   user confirms a preview of the request in Prompting Time. The action rebuilds
   the request and refuses when it no longer matches what the user confirmed;
   Prompting Time then shows the new request and asks again. A request that

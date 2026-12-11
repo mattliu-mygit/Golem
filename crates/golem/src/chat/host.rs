@@ -12,6 +12,8 @@
 //!        passes it on; cancelling (chat-cancel or chat-steer) sends session/cancel and answers
 //!        waiting requests cancelled; the prompt's answer: idle, or
 //!        waiting again with the front queued message as the next turn, which runs at once
+//! delete: deleting (chat-delete) cancels a turn as cancelling does; once it ends, the harness
+//!        stops and the chat's rows and folder are deleted
 //! ```
 //!
 //! The harness stays up between turns and stops after IDLE_LIMIT without one, or with the
@@ -36,7 +38,7 @@ use serde_json::{Value, json};
 
 use super::acp::{self, Client, Incoming, Recv, Update};
 use super::harness::Harness;
-use super::{Chat, ChatStore, folder};
+use super::{Chat, ChatStore, finish_delete, folder};
 use crate::runs::store::StoreError;
 
 /// What a new session's first prompt carries before the user's text.
@@ -554,7 +556,7 @@ fn turn(store: &ChatStore, id: &str, agent: &mut Agent, stop: &AtomicBool) -> Re
         if status == "needs_you" && pending.is_empty() {
             store.move_status(id, "needs_you", "running")?;
         }
-        if status == "cancelling" && cancelled.is_none() {
+        if matches!(status.as_str(), "cancelling" | "deleting") && cancelled.is_none() {
             let _ = agent
                 .client
                 .notify("session/cancel", json!({"sessionId": agent.session_id}));
@@ -604,8 +606,8 @@ fn run_turn(
 }
 
 /// Hosts chat `id`, which this daemon claimed as `claim`: runs each turn the chat waits for,
-/// until the harness has had no turn for IDLE_LIMIT or `stop`; then stops the harness and
-/// releases the claim.
+/// until the harness has had no turn for IDLE_LIMIT, `stop`, or chat-delete; then stops the
+/// harness, deletes a chat being deleted, and releases the claim.
 pub fn serve(store: &ChatStore, id: &str, claim: &str, stop: &AtomicBool) {
     let mut agent: Option<Agent> = None;
     let mut active = Instant::now();
@@ -618,6 +620,9 @@ pub fn serve(store: &ChatStore, id: &str, claim: &str, stop: &AtomicBool) {
                 break;
             }
         };
+        if chat.status == "deleting" {
+            break;
+        }
         if chat.status == "waiting" {
             if let Err(Halt(error)) = run_turn(store, &chat, &mut agent, stop) {
                 eprintln!("golem daemon: chat {id}: {error}");
@@ -636,6 +641,12 @@ pub fn serve(store: &ChatStore, id: &str, claim: &str, stop: &AtomicBool) {
         std::thread::sleep(POLL);
     }
     drop(agent);
+    // The harness has stopped, so nothing runs in the folder of a chat being deleted.
+    match finish_delete(store, id) {
+        Ok(true) => eprintln!("golem daemon: deleted {id}"),
+        Ok(false) => {}
+        Err(error) => eprintln!("golem daemon: chat {id}: {error}"),
+    }
     if let Err(error) = store.release(id, claim) {
         eprintln!("golem daemon: chat {id}: {error}");
     }

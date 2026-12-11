@@ -15,6 +15,12 @@
 //! chat-cancel moves a waiting chat back to idle, and a running one to cancelling until the agent
 //! stops. As for experiments, the daemon claims a waiting chat through `claim` (NULL = no host).
 //!
+//! chat-delete deletes a chat no daemon hosts at once: its rows in every chat table, then its
+//! folder. A hosted chat becomes deleting instead, which every action treats as gone; the host
+//! cancels its turn as for cancelling, stops its harness, and then deletes it the same way, and
+//! a daemon that starts deletes the chats an earlier one left deleting. The experiments the chat's
+//! agent created stay, without their link to it.
+//!
 //! A message sent while a turn runs (running, needs_you, or cancelling) waits in `chat_queue`,
 //! front first by `position`. When a turn ends without an error, the oldest queued message
 //! becomes the next turn's user item and the chat waits again, one message per turn. chat-steer
@@ -137,6 +143,33 @@ pub fn folder(id: &str) -> PathBuf {
     crate::state::state_dir().join("chats").join(id)
 }
 
+/// What chat-delete did with a chat.
+#[derive(Debug, PartialEq)]
+pub enum Deletion {
+    /// No daemon hosted it, so its rows are gone; its folder is next.
+    Now,
+    /// Its host deletes it once its turn and harness stop.
+    ByDaemon,
+}
+
+/// Deletes the chat's folder; one already gone is no error.
+pub fn remove_folder(id: &str) -> std::io::Result<()> {
+    match std::fs::remove_dir_all(folder(id)) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        done => done,
+    }
+}
+
+/// Deletes chat `id` if it is marked deleting, its rows and then its folder, once nothing runs in
+/// that folder; false when it isn't marked.
+pub fn finish_delete(store: &ChatStore, id: &str) -> Result<bool, String> {
+    if !store.remove_deleting(id).map_err(|e| e.to_string())? {
+        return Ok(false);
+    }
+    remove_folder(id).map_err(|e| format!("deleting {}: {e}", folder(id).display()))?;
+    Ok(true)
+}
+
 fn object(value: &Value) -> StoreResult<String> {
     if !value.is_object() {
         return Err(StoreError::Invalid(
@@ -192,11 +225,12 @@ impl ChatStore {
             .ok_or_else(|| StoreError::Database(format!("chat {id} was not saved")))
     }
 
-    /// Every chat, newest first.
+    /// Every chat, newest first, without those being deleted.
     pub fn list(&self) -> StoreResult<Vec<Chat>> {
         let connection = self.lock();
-        let mut statement =
-            connection.prepare("SELECT * FROM chats ORDER BY created_at DESC, rowid DESC")?;
+        let mut statement = connection.prepare(
+            "SELECT * FROM chats WHERE status != 'deleting' ORDER BY created_at DESC, rowid DESC",
+        )?;
         let rows = statement.query_map([], row_to_chat)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
@@ -683,6 +717,70 @@ impl ChatStore {
         Ok(changed == 1)
     }
 
+    /// Clears chat `id` from every chat table. The run database leaves SQLite's foreign keys off,
+    /// so ON DELETE CASCADE never fires; each table is cleared here. Its experiments stay, and
+    /// only their link to it goes.
+    fn delete_rows(connection: &Connection, id: &str) -> StoreResult<()> {
+        for table in [
+            "chat_items",
+            "chat_queue",
+            "chat_queue_held",
+            "chat_experiments",
+            "chats",
+        ] {
+            connection.execute(
+                &format!("DELETE FROM {table} WHERE chat_id = ?"),
+                params![id],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// chat-delete: deletes the chat's rows now when no daemon hosts it, so no harness runs in its
+    /// folder; otherwise marks it deleting, and its host stops the turn and the harness, then
+    /// deletes it (`remove_deleting`).
+    pub fn delete(&self, id: &str) -> StoreResult<Deletion> {
+        let mut connection = self.lock();
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let found = Self::row(&transaction, id)?.filter(|found| found.status != "deleting");
+        let Some(found) = found else {
+            return Err(StoreError::Invalid(format!("There is no chat {id}.")));
+        };
+        let deletion = if found.claim.is_none() {
+            Self::delete_rows(&transaction, id)?;
+            Deletion::Now
+        } else {
+            transaction.execute(
+                "UPDATE chats SET status = 'deleting' WHERE chat_id = ?",
+                params![id],
+            )?;
+            Deletion::ByDaemon
+        };
+        transaction.commit()?;
+        Ok(deletion)
+    }
+
+    /// Deletes the rows of chat `id` if it is marked deleting; false when it isn't.
+    pub fn remove_deleting(&self, id: &str) -> StoreResult<bool> {
+        let mut connection = self.lock();
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let deleting = Self::row(&transaction, id)?.is_some_and(|found| found.status == "deleting");
+        if deleting {
+            Self::delete_rows(&transaction, id)?;
+        }
+        transaction.commit()?;
+        Ok(deleting)
+    }
+
+    /// The chats marked deleting, which an earlier daemon left when it stopped.
+    pub fn list_deleting(&self) -> StoreResult<Vec<String>> {
+        let connection = self.lock();
+        let mut statement =
+            connection.prepare("SELECT chat_id FROM chats WHERE status = 'deleting'")?;
+        let rows = statement.query_map([], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// The experiments the chat's agent created, newest first.
     pub fn experiments(&self, id: &str) -> StoreResult<Vec<String>> {
         let connection = self.lock();
@@ -1090,6 +1188,41 @@ mod tests {
             store.get("chat-b").unwrap().unwrap().claim.as_deref(),
             Some("d2")
         );
+    }
+
+    #[test]
+    fn a_delete_removes_an_unhosted_chat_now_and_marks_a_hosted_one_for_its_host() {
+        let (_folder, store) = store();
+        running_with_two_queued(&store);
+        store.cancel("chat-1").unwrap();
+        store.link_experiment("chat-1", "exp-a").unwrap();
+        store.create("chat-2", &json!("devin")).unwrap();
+        store.link_experiment("chat-2", "exp-b").unwrap();
+        // chat-1's turn ran without a host here, so it has no claim.
+        assert_eq!(store.delete("chat-1").unwrap(), Deletion::Now);
+        assert!(store.get("chat-1").unwrap().is_none());
+        assert!(store.items("chat-1").unwrap().is_empty());
+        assert!(store.queued("chat-1").unwrap().is_empty());
+        assert!(!store.queue_held("chat-1").unwrap());
+        assert!(store.experiments("chat-1").unwrap().is_empty());
+        // A hosted chat is left for its host, and is gone for everyone else.
+        store.send("chat-2", "hi").unwrap();
+        assert!(store.claim("chat-2", "d1").unwrap());
+        assert_eq!(store.delete("chat-2").unwrap(), Deletion::ByDaemon);
+        assert!(store.list().unwrap().is_empty());
+        assert_eq!(store.list_deleting().unwrap(), ["chat-2"]);
+        assert!(matches!(
+            store.delete("chat-2"),
+            Err(StoreError::Invalid(_))
+        ));
+        assert!(!store.move_status("chat-2", "waiting", "running").unwrap());
+        // The end of a cancelled turn leaves it deleting.
+        store.end_turn("chat-2", None).unwrap();
+        assert_eq!(statuses(&store, "chat-2").0, "deleting");
+        assert!(store.remove_deleting("chat-2").unwrap());
+        assert!(store.get("chat-2").unwrap().is_none());
+        assert!(store.experiments("chat-2").unwrap().is_empty());
+        assert!(!store.remove_deleting("chat-2").unwrap());
     }
 
     #[test]

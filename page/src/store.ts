@@ -682,6 +682,12 @@ export function createPageStore(link: HostLink) {
       const made = (await holding(() => call("chat-new"))) as NewChat;
       open(`/hillclimbs/chat/${encodeURIComponent(made.chat_id)}`);
     },
+    /** Asks Prompting Time to delete the chat, which it does only after the user confirms, and goes
+     * to the Hill climbs list. Rejects with the host's message, such as a cancelled confirmation. */
+    deleteChat: async (chatId: string) => {
+      await holding(() => call("chat-delete", ["--item", chatId]));
+      open("/hillclimbs");
+    },
     /** Runs a chat action on the chat: chat-send with the text, chat-approve with --request and
      * --option, or chat-cancel. None runs paid work itself: each leaves the chat for the daemon,
      * which relays it to the agent. Reads the chat again after it, failed or not, and only then

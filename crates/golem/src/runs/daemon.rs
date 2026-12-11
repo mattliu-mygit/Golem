@@ -311,7 +311,8 @@ impl Daemon {
 }
 
 /// Recovers the active runs earlier daemons claimed; their experiments go back to the queue,
-/// and so do their chats, a turn under way ending with an error.
+/// and so do their chats, a turn under way ending with an error, and the chats they were
+/// deleting are deleted.
 fn recover(store: &Store, experiment_store: &ExperimentStore, chats: &ChatStore) -> Result<()> {
     experiments::execute::recover(experiment_store);
     match chats.recover() {
@@ -321,6 +322,13 @@ fn recover(store: &Store, experiment_store: &ExperimentStore, chats: &ChatStore)
             }
         }
         Err(error) => eprintln!("golem daemon: recovering chats: {error}"),
+    }
+    // Chats an earlier daemon was deleting when it stopped; their harnesses stopped with it.
+    for id in chats.list_deleting().unwrap_or_default() {
+        match chat::finish_delete(chats, &id) {
+            Ok(_) => eprintln!("golem daemon: deleted {id}"),
+            Err(error) => eprintln!("golem daemon: chat {id}: {error}"),
+        }
     }
     for run in store
         .list_active()

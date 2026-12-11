@@ -4,8 +4,9 @@
 //! after a daemon restart the next message loads the chat's session again. A message sent during
 //! a turn waits in the queue, where it can be edited or removed, and runs once the turn ends; a
 //! steer cancels the running turn and runs its message next. A Cursor-like stand-in (`--cursor`)
-//! asks for its login, a question, and a plan's approval. Also the chat actions' refusals and the
-//! link from an experiment its agent created.
+//! asks for its login, a question, and a plan's approval. Also the chat actions' refusals, the
+//! link from an experiment its agent created, and chat-delete, which keeps those experiments and
+//! has the daemon stop a running turn first.
 
 mod common;
 
@@ -738,6 +739,191 @@ fn stop_while_the_agent_asks_permission_declines_the_request_and_ends_the_turn()
                 && answer["result"] == json!({"outcome": {"outcome": "cancelled"}})),
         "{:?}",
         world.events(&id, "answer")
+    );
+    stop(daemon);
+}
+
+/// How many rows of chat `id` each chat table holds.
+fn chat_rows(world: &World, id: &str) -> Vec<(&'static str, i64)> {
+    let connection = rusqlite::Connection::open(world.plugin.db()).unwrap();
+    [
+        "chats",
+        "chat_items",
+        "chat_queue",
+        "chat_queue_held",
+        "chat_experiments",
+    ]
+    .into_iter()
+    .map(|table| {
+        let count = connection
+            .query_row(
+                &format!("SELECT count(*) FROM {table} WHERE chat_id = ?"),
+                [id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        (table, count)
+    })
+    .collect()
+}
+
+fn no_rows() -> Vec<(&'static str, i64)> {
+    [
+        "chats",
+        "chat_items",
+        "chat_queue",
+        "chat_queue_held",
+        "chat_experiments",
+    ]
+    .into_iter()
+    .map(|table| (table, 0))
+    .collect()
+}
+
+/// chat-delete's confirmation: the saved request and its fingerprint.
+fn print_delete(world: &World, id: &str) -> (Value, String) {
+    let printed = world.plugin.run(&["chat-delete", "--item", id, "--print"]);
+    let fingerprint = printed.fingerprint();
+    let saved = std::fs::read_to_string(world.plugin.state().join("chat-delete-request.json"));
+    (serde_json::from_str(&saved.unwrap()).unwrap(), fingerprint)
+}
+
+#[test]
+fn deleting_an_idle_chat_confirms_first_removes_its_rows_and_folder_and_keeps_its_experiments() {
+    let world = World::new();
+    let id = world.new_chat();
+    let folder = world.plugin.state().join("chats").join(&id);
+    assert!(folder.is_dir());
+    let created = world
+        .plugin
+        .run_with(
+            &["experiment-new", "--question", "Does more thinking help?"],
+            &[("GOLEM_CHAT_ID", id.as_str())],
+        )
+        .json();
+    let experiment = created["experiment_id"].as_str().unwrap();
+    // No daemon runs, so the message waits unclaimed, and a second one queues behind it.
+    world.send(
+        &id,
+        "Does more thinking help the judge agree with me on hard cases?",
+    );
+    world.send(&id, "And on easy ones?");
+
+    // Without --print or --expect, nothing runs.
+    assert_eq!(world.plugin.run(&["chat-delete", "--item", &id]).code, 2);
+    let (request, fingerprint) = print_delete(&world, &id);
+    assert_eq!(
+        request["summary"],
+        "Delete chat 'Does more thinking help the judge agree with me on hard case…'? \
+         Its 2 messages are deleted. Its 1 experiment is kept."
+    );
+    assert_eq!(request["experiments_kept"], json!([experiment]));
+    assert_eq!(request["folder"], folder.display().to_string());
+    assert_eq!(world.read(&id)["status"], "waiting");
+
+    // A message sent after the preview changes the request: exit 13, and Prompting Time asks again.
+    world.send(&id, "One more");
+    let stale = world
+        .plugin
+        .run(&["chat-delete", "--item", &id, "--expect", &fingerprint]);
+    assert_eq!(stale.code, 13, "{}", stale.err);
+    assert_eq!(world.read(&id)["queue"], 2);
+
+    let (request, fingerprint) = print_delete(&world, &id);
+    assert!(
+        request["summary"]
+            .as_str()
+            .unwrap()
+            .contains("Its 3 messages are deleted."),
+        "{request}"
+    );
+    let done = world
+        .plugin
+        .run(&["chat-delete", "--item", &id, "--expect", &fingerprint]);
+    assert_eq!(
+        (done.code, done.out.trim()),
+        (0, format!("Deleted {id}.").as_str()),
+        "{}",
+        done.err
+    );
+    assert_eq!(chat_rows(&world, &id), no_rows());
+    assert!(!folder.exists());
+    assert_eq!(world.plugin.run(&["chats"]).json()["chats"], json!([]));
+    let gone = world.plugin.run(&["chat-read", "--item", &id]);
+    assert!(
+        gone.err.contains(&format!("There is no chat {id}.")),
+        "{}",
+        gone.err
+    );
+    let again = world.plugin.run(&["chat-delete", "--item", &id, "--print"]);
+    assert_eq!(again.code, 1);
+
+    // The experiment stays, and opens with no chat to link to.
+    let listed = world.plugin.run(&["experiments"]).json();
+    assert_eq!(listed["experiments"][0]["experiment_id"], experiment);
+    let status = world
+        .plugin
+        .run(&["experiment-status", "--item", experiment])
+        .json();
+    assert_eq!(status["experiment_id"], experiment);
+}
+
+#[test]
+fn deleting_a_chat_during_a_turn_has_the_daemon_cancel_the_turn_stop_the_harness_and_delete_it() {
+    let world = World::new();
+    let daemon = world.daemon();
+    let id = world.new_chat();
+    let folder = world.plugin.state().join("chats").join(&id);
+    world.send(&id, "Take it slow");
+    world.wait_for(&id, "running");
+    world.send(&id, "Queued behind it");
+    let started = world.events(&id, "started");
+    assert_eq!(started.len(), 1);
+
+    let (request, fingerprint) = print_delete(&world, &id);
+    assert_eq!(
+        request["summary"],
+        "Delete chat 'Take it slow'? Its 2 messages are deleted. Golem stops its agent's turn first."
+    );
+    let asked = Instant::now();
+    let done = world
+        .plugin
+        .run(&["chat-delete", "--item", &id, "--expect", &fingerprint]);
+    assert_eq!(done.code, 0, "{}", done.err);
+    assert!(
+        done.out.contains("Golem's daemon stops its agent"),
+        "{}",
+        done.out
+    );
+    // Gone for the page at once, while the daemon stops the agent.
+    assert_eq!(world.plugin.run(&["chats"]).json()["chats"], json!([]));
+    assert_ne!(world.plugin.run(&["chat-read", "--item", &id]).code, 0);
+    assert_ne!(
+        world.plugin.run(&["chat-send", "--item", &id, "more"]).code,
+        0
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while folder.exists() || chat_rows(&world, &id) != no_rows() {
+        assert!(
+            Instant::now() < deadline,
+            "the chat wasn't deleted: {:?}\ndaemon: {}",
+            chat_rows(&world, &id),
+            std::fs::read_to_string(world.daemon_log()).unwrap_or_default()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // The stand-in holds a slow turn until session/cancel, and the daemon waits 30 s for an agent
+    // that ignores it, so a quicker delete shows the turn was cancelled.
+    assert!(
+        asked.elapsed() < Duration::from_secs(20),
+        "{:?}",
+        asked.elapsed()
+    );
+    let log = std::fs::read_to_string(world.daemon_log()).unwrap();
+    assert!(
+        log.contains(&format!("golem daemon: deleted {id}")),
+        "{log}"
     );
     stop(daemon);
 }
