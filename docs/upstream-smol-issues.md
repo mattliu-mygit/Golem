@@ -210,5 +210,30 @@ Environment: Apple Silicon macOS under heavy load, CLI 1.32.2 (engine smolvm 1.3
   (`--net --allow-host api.github.com` blocking example.com) used the `alpine` image.
 
 Status: tool-using experiment calls branch one warm machine per skill folder and move their files
-through guest commands, needing CLI 1.32.2 or newer. Golem names machines after their owner
-instead of labeling them. The allowed-hosts limit is not in effect on 1.32.2 with this runtime.
+through guest commands. Golem names machines after their owner instead of labeling them. The
+allowed-hosts limit is not in effect on 1.32.2 with this runtime; see the next section.
+
+## Allowed hosts by CLI release
+
+Environment: Apple Silicon macOS, the same `.smolmachine` runtime, each release's bundle from
+GitHub, observed 2026-12-11. Each check ran Golem's commands for a tool-using call:
+`machine create --from <runtime> --net --allow-host api.devin.ai --allow-host app.devin.ai`,
+`machine start --branchable`, `machine branch`, then, in the warm machine and the branch, Node
+fetched `https://api.devin.ai` and `https://example.com` and opened TCP to example.com's IPv4
+address on port 443.
+
+| CLI | api.devin.ai | example.com by name | example.com's address |
+| --- | --- | --- | --- |
+| 1.32.2, 1.32.3, 1.32.4 | HTTP 404 | HTTP 200 | connected |
+| 1.35.0 | HTTP 404 | `ENOTFOUND` | `ECONNREFUSED` |
+| 1.36.1 | the source machine failed to boot (`boot process exited (code 2)`) | | |
+| 1.40.5 | HTTP 404 | `ENOTFOUND` | `ECONNREFUSED` |
+
+No CLI release came between 1.32.4 and 1.35.0. 1.37.3 through 1.40.4 were not checked.
+
+Status: tool-using calls need CLI 1.35.0 or newer (`MIN_TOOLS_SMOL_VERSION`). The ignored test
+`a_real_branch_reaches_the_model_api_and_not_example_com` repeats the check through Golem's own
+machine code. The limit is by address after resolving the allowed names, so a site sharing an
+allowed host's CDN addresses stays reachable
+([smolvm#2282](https://github.com/smol-machines/smolvm/issues/2282)). `app.devin.ai` resolves to
+CloudFront addresses, so other CloudFront sites may be reachable through them; not checked.

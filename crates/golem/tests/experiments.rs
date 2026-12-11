@@ -742,7 +742,7 @@ fn a_killed_daemons_successor_resumes_without_repeating_succeeded_calls() {
 /// `machine create`, so a tool-using call ends before any agent runs.
 const FAKE_SMOL: &str = r#"#!/bin/sh
 dir=$(cd "$(dirname "$0")" && pwd)
-[ "$1" = --version ] && echo "smol 1.32.2" && exit 0
+[ "$1" = --version ] && echo "smol 1.40.5" && exit 0
 echo "$*" >>"$dir/smol.log"
 [ "$1 $2" = "machine create" ] && exit 1
 exit 0
@@ -797,7 +797,7 @@ fn a_tool_using_draft_shares_the_copy_of_the_skill_folder_taken_at_start() {
 /// appends every other command to smol.log.
 const LISTING_SMOL: &str = r#"#!/bin/sh
 dir=$(cd "$(dirname "$0")" && pwd)
-[ "$1" = --version ] && echo "smol 1.32.2" && exit 0
+[ "$1" = --version ] && echo "smol 1.40.5" && exit 0
 [ "$1 $2" = "machine ls" ] && cat "$dir/machines.json" && exit 0
 echo "$*" >>"$dir/smol.log"
 exit 0
