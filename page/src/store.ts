@@ -8,7 +8,6 @@ import {
   type Batch,
   type Catalog,
   type ProviderCheck,
-  type RunConfig,
   type RunDetail,
   type RunList,
   type Selection,
@@ -19,7 +18,7 @@ import {
   type ToolRuns,
 } from "./protocol";
 import type { ChatDetail, ChatList, NewChat } from "./hillclimb/chatTypes";
-import type { Experiment, ExperimentCard, ExperimentList, ExperimentPlan, ExperimentResults } from "./shared/types";
+import type { Experiment, ExperimentCard, ExperimentList, ExperimentPlan, ExperimentResults, RunConfig } from "./shared/types";
 
 /** How the page reaches its host: in Prompting Time, the parent window; in tests, the fake host. */
 export interface HostLink {
