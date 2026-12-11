@@ -335,7 +335,7 @@ arms. Steps use no tools, except a Devin draft or custom step that sets `"tools"
 each call in its own Smol machine with only that call's files and the model API reachable. The
 experiment starts one warm machine per arm's skill folder and gives each call a copy-on-write
 branch of it, deleted when the call ends, so a call starts in about a second rather than the tens
-of seconds creating a machine from the image takes; this needs Smol CLI 1.32.2 or newer. The skill has the full plan
+of seconds creating a machine from the image takes; this needs Smol CLI 1.35.0 or newer, the first release whose allowed-hosts limit holds for a machine made from the runtime. The skill has the full plan
 format, the metrics each comparison supports, and when to stop and ask. When an experiment starts,
 Golem copies each arm's skill folder into the experiment's `pinned-skills/`; a tool-using draft's
 machine reads that copy, `experiment-results` names each copy's SHA-256 in `skill_snapshots`, and a

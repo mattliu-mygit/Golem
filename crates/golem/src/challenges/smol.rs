@@ -38,9 +38,11 @@ const FINAL_ARCHIVE: &str = "/root/.golem-final-workspace.tar";
 const MAX_TRANSCRIPT_CHARACTERS: usize = 200_000;
 const MAX_PROCESS_OUTPUT_BYTES: u64 = 200_000;
 const MIN_SMOL_VERSION: (u32, u32, u32) = (1, 6, 13);
-/// The oldest Smol CLI Golem has branched machines with (`machine start --branchable`,
-/// `machine branch`); which release introduced branching was not checked.
-pub const MIN_BRANCHING_SMOL_VERSION: (u32, u32, u32) = (1, 32, 2);
+/// The oldest Smol CLI tool-using machines run on: the first release whose `--allow-host` limits
+/// a machine made from a `.smolmachine` (1.32.4 and older let it reach any host), which also
+/// branches machines (`machine start --branchable`, `machine branch`). See
+/// docs/upstream-smol-issues.md.
+pub const MIN_TOOLS_SMOL_VERSION: (u32, u32, u32) = (1, 35, 0);
 const FILE_CHUNK_BYTES: usize = 90 * 1024;
 const FILE_WRITE_BATCH_CHUNKS: usize = 6;
 const FILE_TRANSFER_ATTEMPTS: usize = 3;
@@ -1649,6 +1651,32 @@ pub(crate) mod tests {
         ] {
             assert!(
                 validate_smol_version(current, MIN_SMOL_VERSION).is_ok(),
+                "{current}"
+            );
+        }
+    }
+
+    #[test]
+    fn tool_using_machines_need_a_smol_whose_allowed_hosts_hold() {
+        // 1.32.4 let a machine made from a `.smolmachine` reach example.com despite
+        // `--allow-host`; 1.35.0 was the next release, and the first that blocked it.
+        for old in [
+            "smol 1.32.2 (engine smolvm 1.32.2)",
+            "smol 1.32.4",
+            "smol 1.6.13",
+        ] {
+            assert!(
+                validate_smol_version(old, MIN_TOOLS_SMOL_VERSION).is_err(),
+                "{old}"
+            );
+        }
+        for current in [
+            "smol 1.35.0 (engine smolvm 1.35.0)",
+            "smol 1.40.5",
+            "smol 2.0.0",
+        ] {
+            assert!(
+                validate_smol_version(current, MIN_TOOLS_SMOL_VERSION).is_ok(),
                 "{current}"
             );
         }

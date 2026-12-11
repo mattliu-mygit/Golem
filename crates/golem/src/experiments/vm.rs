@@ -39,16 +39,17 @@ use super::dataset::Item;
 use super::plan::{Plan, Problem, problem};
 use crate::challenges::runtime::{self, SandboxRuntime};
 use crate::challenges::smol::{
-    Cancelled, CliMachine, ExecError, ExecOptions, ExecResult, MIN_BRANCHING_SMOL_VERSION, Machine,
+    Cancelled, CliMachine, ExecError, ExecOptions, ExecResult, MIN_TOOLS_SMOL_VERSION, Machine,
     MachineSpec, machine_name, smol_executable_at_least,
 };
 use crate::challenges::{Failure, safe_error, tar};
 
 /// The hosts a machine running Devin may reach.
 ///
-/// UNVERIFIED: the 2026-12-04 spike showed only that `--allow-host` limits traffic (it allowed
-/// api.github.com and blocked example.com); which hosts `devin -p` itself needs was not measured.
-/// `api.devin.ai` is Devin's API host. `app.devin.ai` is a guess for its login and session
+/// On Smol CLI 1.35.0 and newer, a branch of a machine made from the runtime with these hosts
+/// reaches api.devin.ai but neither example.com's name nor its address (the ignored test
+/// `a_real_branch_reaches_the_model_api_and_not_example_com`). UNVERIFIED: which hosts
+/// `devin -p` itself needs was not measured. `api.devin.ai` is Devin's API host. `app.devin.ai` is a guess for its login and session
 /// service. Phase 5's manual check (a real `devin -p` in a machine) must confirm this list; a
 /// host missing from it shows as a DNS failure in the call's error.
 pub const DEVIN_HOSTS: [&str; 2] = ["api.devin.ai", "app.devin.ai"];
@@ -227,7 +228,7 @@ impl Sandbox {
             // Network on, so the agent reaches its model; the spec's allowed hosts limit it.
             factory: Box::new(|name, image, spec| {
                 Ok(Box::new(CliMachine::create(
-                    &smol_executable_at_least(MIN_BRANCHING_SMOL_VERSION)?,
+                    &smol_executable_at_least(MIN_TOOLS_SMOL_VERSION)?,
                     name,
                     image,
                     true,
@@ -1304,5 +1305,85 @@ mod tests {
             format!("/root/.local/bin:{GUEST_PATH}")
         );
         assert_eq!((sandbox.memory_mib, sandbox.timeout_seconds), (4096, 900));
+    }
+
+    /// Node, which the runtime image has, fetches each URL and opens a TCP connection to each
+    /// address, printing one line each: `<target> ok` or `<target> blocked <reason>`.
+    const NET_PROBE: &str = r#"
+const net = require('net');
+const url = (u) => fetch(u, {signal: AbortSignal.timeout(15000)})
+  .then((r) => `${u} ok ${r.status}`, (e) => `${u} blocked ${e.cause?.code || e.name}`);
+const tcp = (ip) => new Promise((done) => {
+  const s = net.connect({host: ip, port: 443, timeout: 10000});
+  s.on('connect', () => { s.destroy(); done(`${ip} ok`); });
+  s.on('timeout', () => { s.destroy(); done(`${ip} blocked timeout`); });
+  s.on('error', (e) => done(`${ip} blocked ${e.code}`));
+});
+(async () => { for (const t of process.argv.slice(1)) console.log(await (t.startsWith('http') ? url(t) : tcp(t))); })();
+"#;
+
+    /// Golem's own path for a tool-using call, on the real Smol CLI: a warm machine made from the
+    /// configured runtime with Devin's hosts, then a branch of it. The branch must reach
+    /// api.devin.ai (any HTTP status) but not example.com, by name or by its address.
+    /// `SMOLMACHINES_RUNTIME=<runtime.json> cargo test -p golem --locked -- --ignored real_branch`
+    #[test]
+    #[ignore = "needs the Smol CLI, network, and SMOLMACHINES_RUNTIME naming a runtime with node"]
+    fn a_real_branch_reaches_the_model_api_and_not_example_com() {
+        use std::net::ToSocketAddrs;
+        let runtime = configured_runtime()
+            .expect("SMOLMACHINES_RUNTIME is unset")
+            .unwrap();
+        let smol = smol_executable_at_least(MIN_TOOLS_SMOL_VERSION).unwrap();
+        let address = ("example.com", 443)
+            .to_socket_addrs()
+            .unwrap()
+            .find(|address| address.is_ipv4())
+            .unwrap()
+            .ip()
+            .to_string();
+        let spec = MachineSpec {
+            allow_hosts: DEVIN_HOSTS.iter().map(|host| host.to_string()).collect(),
+            branchable: true,
+            ..MachineSpec::default()
+        };
+        let warm =
+            CliMachine::create(&smol, &machine_name("probe"), &runtime.image, true, &spec).unwrap();
+        let branch = warm.branch(&machine_name("probe"));
+        let probed = branch.as_ref().map_err(String::clone).and_then(|branch| {
+            let command = [
+                "node",
+                "-e",
+                NET_PROBE,
+                "https://api.devin.ai",
+                "https://example.com",
+            ]
+            .iter()
+            .map(|part| part.to_string())
+            .chain([address.clone()])
+            .collect::<Vec<_>>();
+            branch
+                .exec(&command, None)
+                .map_err(|error| format!("{error:?}"))
+        });
+        if let Ok(branch) = &branch {
+            Machine::delete(branch).unwrap();
+        }
+        Machine::delete(&warm).unwrap();
+        let output = probed.unwrap();
+        assert_eq!(output.exit_code, 0, "{output:?}");
+        let lines: Vec<&str> = output.stdout.lines().collect();
+        assert_eq!(lines.len(), 3, "{output:?}");
+        assert!(
+            lines[0].starts_with("https://api.devin.ai ok "),
+            "{lines:?}"
+        );
+        assert!(
+            lines[1].starts_with("https://example.com blocked "),
+            "{lines:?}"
+        );
+        assert!(
+            lines[2].starts_with(&format!("{address} blocked ")),
+            "{lines:?}"
+        );
     }
 }
