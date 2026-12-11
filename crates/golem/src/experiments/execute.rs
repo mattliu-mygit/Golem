@@ -43,8 +43,8 @@ use super::snapshot::{self, Snapshots};
 use super::store::{CallRow, ExperimentStore};
 use super::vm::{self, Sandbox, VmError};
 use super::{Checked, cost, prompts};
-use crate::challenges::runtime::SandboxRuntime;
-use crate::runs::store::StoreError;
+use crate::db::StoreError;
+use crate::smol::runtime::SandboxRuntime;
 
 /// Model calls an experiment runs at once.
 const MAX_CALLS: usize = 4;
@@ -86,7 +86,7 @@ fn listed(problems: &[Problem]) -> String {
 /// `value` with every text in it redacted as event messages are and cut to DETAIL_TEXT_LIMIT.
 fn redacted(value: Value) -> Value {
     match value {
-        Value::String(_) => match crate::runs::events::text(&value, DETAIL_TEXT_LIMIT) {
+        Value::String(_) => match crate::text::event_text(&value, DETAIL_TEXT_LIMIT) {
             Ok(text) => Value::String(text),
             Err(_) => value,
         },
@@ -105,7 +105,7 @@ fn redacted(value: Value) -> Value {
 /// never affects the experiment.
 pub(super) fn event(store: &ExperimentStore, id: &str, phase: &str, message: &str, detail: Value) {
     let message =
-        crate::runs::events::text(&json!(message), 500).unwrap_or_else(|_| phase.to_string());
+        crate::text::event_text(&json!(message), 500).unwrap_or_else(|_| phase.to_string());
     if let Err(error) = store.append_event(id, phase, &message, &redacted(detail)) {
         eprintln!("Experiment {id} activity could not be recorded: {error}");
     }

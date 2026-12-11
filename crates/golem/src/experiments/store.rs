@@ -1,25 +1,25 @@
-//! Experiments in the run database, beside the runs and under the same daemon lock:
+//! Experiments in the run database, beside the chats and under the same daemon lock:
 //! `experiments` holds each plan and its lifecycle, `experiment_calls` one row per model call
 //! (a succeeded call is never overwritten, so a resumed experiment reuses it), with how long its
 //! last attempt took and when it finished, and `experiment_events` the newest activity, each
 //! event a short message and its structured details.
 //!
 //! Lifecycle: draft (the plan may change, compare-and-swap on `plan_revision`) → pilot (the
-//! daemon pins the plan and runs the pilot) → running → done, or failed or cancelled. As for
-//! runs, the daemon claims a waiting experiment through `stage_claim` (NULL = waiting).
+//! daemon pins the plan and runs the pilot) → running → done, or failed or cancelled. The
+//! daemon claims a waiting experiment through `stage_claim` (NULL = waiting).
 //!
-//! These tables share the run database's schema version (`runs::store::SCHEMA_VERSION`):
+//! These tables share the run database's schema version (`db::SCHEMA_VERSION`):
 //! change them only together with a bump there.
 
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
-use golem_ces::canonical_json::dumps;
+use golem_eval::canonical_json::dumps;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde_json::Value;
 
-use crate::runs::store::{SORTED, Store, StoreError, StoreResult, getrandom, now};
+use crate::db::{SORTED, StoreError, StoreResult, getrandom, now};
 
 /// The events an experiment keeps, newest first.
 const EVENT_LIMIT: i64 = 10_000;
@@ -158,10 +158,10 @@ pub struct ExperimentStore {
 }
 
 impl ExperimentStore {
-    /// Opens the run database's experiment tables, creating them when they are new; the run
-    /// store first checks the database's schema version.
+    /// Opens the run database's experiment tables, creating them when they are new;
+    /// `db::prepare` first checks the database's schema version.
     pub fn open(path: &Path) -> StoreResult<ExperimentStore> {
-        drop(Store::open(path)?);
+        crate::db::prepare(path)?;
         let connection = Connection::open(path)?;
         connection.busy_timeout(Duration::from_millis(5000))?;
         connection.execute_batch(SCHEMA)?;
@@ -965,12 +965,25 @@ mod tests {
     fn the_tables_join_an_existing_run_database_and_another_schema_is_refused() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("runs.db");
-        let runs = Store::open(&path).unwrap();
-        let run = runs.create().unwrap();
+        // A database from before Golem was only hill climbing, with a retired run in it.
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE runs (run_id TEXT PRIMARY KEY, status TEXT NOT NULL);
+                 INSERT INTO runs VALUES ('run-1', 'complete');
+                 PRAGMA user_version = 12;",
+            )
+            .unwrap();
         let store = ExperimentStore::open(&path).unwrap();
         started(&store);
-        assert!(runs.get(&run.run_id).unwrap().is_some());
         drop(store);
+        let status: String = Connection::open(&path)
+            .unwrap()
+            .query_row("SELECT status FROM runs WHERE run_id = 'run-1'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(status, "complete");
         Connection::open(&path)
             .unwrap()
             .execute_batch("PRAGMA user_version = 11")

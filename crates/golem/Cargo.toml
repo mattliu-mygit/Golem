@@ -1,13 +1,12 @@
 [package]
 name = "golem"
 version = "0.2.0"
-description = "Golem's single binary; bin/golem runs the plugin actions it serves through it."
+description = "Golem's single binary: the Prompting Time plugin actions bin/golem runs, and the daemon bin/golem-run starts."
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [dependencies]
-golem-ces = { path = "../ces" }
 golem-eval = { path = "../eval" }
 serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
@@ -38,6 +37,5 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 jiff = "1"
 sha2.workspace = true
 hex.workspace = true
-golem-ces-fake = { path = "../ces-fake" }
 ts-rs = { version = "12", default-features = false, features = ["serde-compat"] }
 serde_json.workspace = true

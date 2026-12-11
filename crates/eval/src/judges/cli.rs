@@ -22,15 +22,17 @@ use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use golem_ces::canonical_json::{Style, dumps};
+use crate::canonical_json::{Style, dumps};
 use serde_json::{Map, Value, json};
 
-use super::http::Activity;
 use super::inference::{
     JsonSchemaSpec, JudgeResponse, Message, explicit_schema_rejection_reason,
     json_output_contract_messages, parse_exact_json_object, raw_output_digest, safe_provider_text,
 };
-use crate::scorers::py;
+use crate::py;
+
+/// Receives a call's progress events, such as a retry.
+pub type Activity<'a> = &'a (dyn Fn(Value) + Sync);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Provider {

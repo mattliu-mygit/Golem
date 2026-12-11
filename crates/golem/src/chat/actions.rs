@@ -12,8 +12,8 @@ use serde_json::{Value, json};
 use super::harness::Harness;
 use super::{Chat, ChatStore, Deletion, Steer, folder, new_id, remove_folder};
 use crate::confirm;
+use crate::db::StoreError;
 use crate::failure::{Failure, Result, configuration, refused};
-use crate::runs::store::StoreError;
 
 /// How much of a chat's first message its title shows, in characters.
 const TITLE_CHARS: usize = 120;
@@ -274,7 +274,7 @@ fn delete_request(path: &Path, store: &ChatStore, found: &Chat) -> Result<Value>
 pub fn delete(path: &Path, id: &str, flags: &confirm::Flags) -> Result<()> {
     let store = open(path)?;
     let found = chat(&store, id)?;
-    let text = confirm::request_text("chat-delete", vec![delete_request(path, &store, &found)?]);
+    let text = confirm::request_text(&delete_request(path, &store, &found)?);
     if !confirm::confirmed("chat-delete", &text, flags, &format!("delete {id}"))? {
         return Ok(());
     }

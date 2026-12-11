@@ -1,11 +1,9 @@
-//! `check-providers`, `set-key`, `sign-in`, `sign-in-code`, and `sign-in-cancel` (ported from
-//! `tests/plugin/test_providers.py`, `test_keys.py`, `test_signin.py`, and the key-restart cases
-//! of `test_restart.py`). Fake `claude`, `codex`, and `devin` scripts stand in for the CLIs and a
-//! local HTTP stand-in for W&B Inference and OpenAI; no real login or provider call runs.
+//! `check-providers`, `sign-in`, `sign-in-code`, and `sign-in-cancel` (ported from
+//! `tests/plugin/test_providers.py` and `test_signin.py`). Fake `claude`, `codex`, `devin`, and
+//! `agent` scripts stand in for the CLIs; no real login or provider call runs.
 
 mod common;
 
-use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, Instant};
 
 use common::*;
@@ -53,21 +51,13 @@ fn each_provider_is_checked_the_way_its_research_found_reliable() {
             ("agent", CURSOR_OUT),
         ],
     );
-    let stub = HttpStub::start(&[("/wandb", 200), ("/openai", 401)]);
-    let mut env = stub.env();
-    env.extend([
-        ("PATH", path),
-        ("WANDB_API_KEY", "wandb-key".into()),
-        ("WANDB_ENTITY", "team".into()),
-        ("WANDB_PROJECT", "evals".into()),
-        ("OPENAI_API_KEY", "openai-key".into()),
-    ]);
+    let env = vec![("PATH", path)];
     let result = plugin
         .run_with(&["check-providers"], &env_refs(&env))
         .json();
     assert_eq!(
         states(&result),
-        json!({"claude": "signed_in", "codex": "signed_in", "devin": "signed_out", "cursor": "signed_out", "wandb": "signed_in", "openai": "signed_out"})
+        json!({"claude": "signed_in", "codex": "signed_in", "devin": "signed_out", "cursor": "signed_out"})
     );
     let found = by_id(&result);
     assert_eq!(
@@ -80,16 +70,6 @@ fn each_provider_is_checked_the_way_its_research_found_reliable() {
     );
     assert_eq!(found["cursor"]["detail"], "Not logged in");
     assert_eq!(found["cursor"]["title"], "Cursor");
-    assert_eq!(found["openai"]["detail"], "The key was refused (HTTP 401)");
-    assert_eq!(found["wandb"]["title"], "W&B Inference");
-    let requests = stub.requests();
-    let wandb = requests
-        .iter()
-        .find(|r| r.starts_with("GET /wandb/v1/models "))
-        .unwrap()
-        .to_lowercase();
-    assert!(wandb.contains("authorization: bearer wandb-key"), "{wandb}");
-    assert!(wandb.contains("openai-project: team/evals"), "{wandb}");
     let saved: Value = serde_json::from_str(
         &std::fs::read_to_string(plugin.state().join("providers.json")).unwrap(),
     )
@@ -124,7 +104,7 @@ fn each_provider_is_checked_the_way_its_research_found_reliable() {
 }
 
 #[test]
-fn missing_programs_keys_and_unexpected_answers() {
+fn missing_programs_and_unexpected_answers() {
     let plugin = Plugin::new();
     let path = fake_bin(
         plugin.folder.path(),
@@ -133,38 +113,19 @@ fn missing_programs_keys_and_unexpected_answers() {
             ("codex", "#!/bin/sh\necho 'Not logged in'\nexit 1\n"),
         ],
     );
-    // No devin anywhere on this PATH, and no W&B or OpenAI key.
+    // No devin anywhere on this PATH.
     let path = path.replace(":/usr/bin:/bin", ":/bin");
-    let stub = HttpStub::start(&[]);
-    let mut env = stub.env();
-    env.push(("PATH", path));
+    let env = vec![("PATH", path)];
     let result = plugin
         .run_with(&["check-providers"], &env_refs(&env))
         .json();
     assert_eq!(
         states(&result),
-        json!({"claude": "signed_in", "codex": "signed_out", "devin": "not_installed", "cursor": "not_installed", "wandb": "no_key", "openai": "no_key"})
+        json!({"claude": "signed_in", "codex": "signed_out", "devin": "not_installed", "cursor": "not_installed"})
     );
     let found = by_id(&result);
     assert_eq!(found["codex"]["detail"], "Not logged in");
     assert_eq!(found["devin"]["detail"], "devin is not on PATH");
-    assert_eq!(found["openai"]["detail"], "OPENAI_API_KEY is not set");
-    assert!(stub.requests().is_empty());
-
-    // A key the service answers 500 for is unknown, not signed out.
-    stub.set("/wandb", 500);
-    env.push(("WANDB_API_KEY", "k".into()));
-    let result = plugin
-        .run_with(&["check-providers"], &env_refs(&env))
-        .json();
-    let wandb = &by_id(&result)["wandb"];
-    assert_eq!(wandb["state"], "unknown");
-    assert!(
-        wandb["detail"]
-            .as_str()
-            .unwrap()
-            .ends_with("answered HTTP 500")
-    );
 }
 
 /// `claude auth status` signed out (Claude Code 2.x): pretty-printed JSON on stdout, exit 1.
@@ -174,9 +135,7 @@ const CLAUDE_OUT: &str = "#!/bin/sh\ncat <<'EOF'\n{\n  \"loggedIn\": false,\n  \
 fn signed_out_claude_reads_its_json_instead_of_showing_a_brace() {
     let plugin = Plugin::new();
     let path = fake_bin(plugin.folder.path(), &[("claude", CLAUDE_OUT)]);
-    let stub = HttpStub::start(&[]);
-    let mut env = stub.env();
-    env.push(("PATH", path));
+    let env = vec![("PATH", path)];
     let result = plugin
         .run_with(&["check-providers"], &env_refs(&env))
         .json();
@@ -195,9 +154,7 @@ fn a_cli_that_does_not_answer_is_unknown_after_the_timeout() {
         plugin.folder.path(),
         &[("claude", "#!/bin/sh\nexec sleep 30\n")],
     );
-    let stub = HttpStub::start(&[]);
-    let mut env = stub.env();
-    env.push(("PATH", path));
+    let env = vec![("PATH", path)];
     let started = Instant::now();
     let result = plugin
         .run_with(&["check-providers"], &env_refs(&env))
@@ -211,308 +168,12 @@ fn a_cli_that_does_not_answer_is_unknown_after_the_timeout() {
     );
 }
 
-const NETRC: &str = "machine github.com\n  login octocat\n  password gh-token\n\nmachine api.wandb.ai login matt password old-key\n\nmacdef init\nmachine api.wandb.ai inside a macro stays\n\ndefault login anonymous password guest\n";
-
-/// A plugin whose provider checks find nothing installed and hit only the stand-in.
-fn key_plugin(statuses: &[(&str, u16)]) -> (Plugin, HttpStub, Vec<(&'static str, String)>) {
-    let plugin = Plugin::new();
-    let stub = HttpStub::start(statuses);
-    let mut env = stub.env();
-    env.extend([
-        ("PATH", "/nonexistent".to_string()),
-        ("WANDB_ENTITY", "team".into()),
-        ("WANDB_PROJECT", "evals".into()),
-    ]);
-    (plugin, stub, env)
-}
-
-fn netrc(plugin: &Plugin) -> std::path::PathBuf {
-    plugin.folder.path().join("home/.netrc")
-}
-
-fn mode(path: &std::path::Path) -> u32 {
-    std::fs::metadata(path).unwrap().permissions().mode() & 0o777
-}
-
-#[test]
-fn a_wandb_key_that_works_replaces_only_the_api_wandb_ai_entry() {
-    let (plugin, stub, env) = key_plugin(&[("/wandb", 200)]);
-    let env = env_refs(&env);
-    std::fs::write(netrc(&plugin), NETRC).unwrap();
-    std::fs::set_permissions(netrc(&plugin), std::fs::Permissions::from_mode(0o644)).unwrap();
-    let staged = plugin.run_with(
-        &["stage-key", "--item", "wandb", "--key", "new-key-123"],
-        &env,
-    );
-    assert_eq!(staged.json(), json!({"format": 1, "staged": "wandb"}));
-    assert!(stub.requests().is_empty());
-
-    let saved = plugin.run_with(&["set-key", "--item", "wandb"], &env);
-    assert!(!saved.out.contains("new-key-123"));
-    let saved = saved.json();
-    assert_eq!(
-        saved["saved"],
-        "Saved in the api.wandb.ai entry of ~/.netrc."
-    );
-    assert_eq!(saved["providers"]["providers"].as_array().unwrap().len(), 6);
-    assert!(!plugin.state().join("staged-wandb-key").exists());
-    assert_eq!(
-        std::fs::read_to_string(netrc(&plugin)).unwrap(),
-        NETRC.replace("password old-key", "password new-key-123")
-    );
-    assert_eq!(mode(&netrc(&plugin)), 0o600);
-    let request = stub.requests()[0].to_lowercase();
-    assert!(request.starts_with("get /wandb/v1/models "));
-    assert!(request.contains("authorization: bearer new-key-123"));
-    assert!(request.contains("openai-project: team/evals"));
-    // The provider check after saving reads the new key from ~/.netrc.
-    assert_eq!(stub.requests().len(), 2);
-    assert!(stub.requests()[1].contains("Bearer new-key-123"));
-}
-
-#[test]
-fn a_wandb_key_is_appended_when_netrc_has_no_entry_or_no_file() {
-    let (plugin, _stub, env) = key_plugin(&[("/wandb", 200)]);
-    let env = env_refs(&env);
-    assert_eq!(
-        plugin
-            .run_input(&["set-key", "--item", "wandb"], &env, "first-key\n")
-            .code,
-        0
-    );
-    assert_eq!(
-        std::fs::read_to_string(netrc(&plugin)).unwrap(),
-        "machine api.wandb.ai\n  login user\n  password first-key\n"
-    );
-    std::fs::write(netrc(&plugin), "machine github.com login a password b").unwrap();
-    assert_eq!(
-        plugin
-            .run_input(&["set-key", "--item", "wandb"], &env, "second-key")
-            .code,
-        0
-    );
-    assert_eq!(
-        std::fs::read_to_string(netrc(&plugin)).unwrap(),
-        "machine github.com login a password b\nmachine api.wandb.ai\n  login user\n  password second-key\n"
-    );
-}
-
-#[test]
-fn a_wandb_key_goes_in_the_last_of_several_entries_and_wandb_api_key_still_wins() {
-    let (plugin, _stub, env) = key_plugin(&[("/wandb", 200)]);
-    let text = "machine api.wandb.ai login first password one\nmachine github.com login a password \"quoted gh token\"\nmachine api.wandb.ai login last password two\n";
-    std::fs::write(netrc(&plugin), text).unwrap();
-    let mut env = env;
-    env.push(("WANDB_API_KEY", "from-env".into()));
-    let saved = plugin.run_input(&["set-key", "--item", "wandb"], &env_refs(&env), "new-key");
-    assert_eq!(
-        saved.json()["saved"],
-        "Saved in the api.wandb.ai entry of ~/.netrc. WANDB_API_KEY is set in Golem's environment and still wins over ~/.netrc."
-    );
-    assert_eq!(
-        std::fs::read_to_string(netrc(&plugin)).unwrap(),
-        text.replace("password two", "password new-key")
-    );
-}
-
-#[test]
-fn a_refused_key_saves_nothing_and_the_held_copy_is_gone() {
-    let (plugin, _stub, env) = key_plugin(&[("/wandb", 401)]);
-    let env = env_refs(&env);
-    std::fs::write(netrc(&plugin), NETRC).unwrap();
-    assert_eq!(
-        plugin
-            .run_with(&["stage-key", "--item", "wandb", "--key", "bad-key"], &env)
-            .code,
-        0
-    );
-    let refused = plugin.run_with(&["set-key", "--item", "wandb"], &env);
-    assert_eq!(refused.code, 1);
-    assert!(
-        refused
-            .err
-            .contains("refused the key (HTTP 401); nothing saved"),
-        "{}",
-        refused.err
-    );
-    assert!(!refused.err.contains("bad-key"));
-    assert_eq!(std::fs::read_to_string(netrc(&plugin)).unwrap(), NETRC);
-    assert!(!plugin.state().join("staged-wandb-key").exists());
-}
-
-#[test]
-fn a_wandb_key_is_refused_when_the_edit_would_change_more_than_the_password() {
-    let (plugin, _stub, env) = key_plugin(&[("/wandb", 200)]);
-    let env = env_refs(&env);
-    for text in [
-        "machine api.wandb.ai login u password \"old key\"\n",
-        "machine api.wandb.ai login u password ol\\ d\n",
-        "machine api.wandb.ai login u password old\nmachine other login a password \"x machine api.wandb.ai password y\"\n",
-        "#foo machine api.wandb.ai login a password old\n",
-        "machine api.wandb.ai login u bogus x\n",
-    ] {
-        std::fs::write(netrc(&plugin), text).unwrap();
-        assert_eq!(
-            plugin
-                .run_with(&["stage-key", "--item", "wandb", "--key", "new-key"], &env)
-                .code,
-            0
-        );
-        let refused = plugin.run_with(&["set-key", "--item", "wandb"], &env);
-        assert_eq!(refused.code, 1, "{text}");
-        assert!(
-            refused
-                .err
-                .contains("Edit ~/.netrc by hand; nothing saved."),
-            "{}",
-            refused.err
-        );
-        assert!(!refused.err.contains("new-key"));
-        assert_eq!(std::fs::read_to_string(netrc(&plugin)).unwrap(), text);
-    }
-}
-
-#[test]
-fn an_openai_key_goes_to_a_600_file_that_every_action_exports() {
-    let (plugin, stub, env) = key_plugin(&[("/openai", 200)]);
-    let env = env_refs(&env);
-    let saved = plugin.run_input(&["set-key", "--item", "openai"], &env, "sk-test-key\n");
-    let saved = saved.json();
-    assert_eq!(
-        saved["saved"],
-        "Saved in Golem's state folder. Golem isn't running; it uses the key when it starts."
-    );
-    let file = plugin.state().join("openai-key");
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), "sk-test-key\n");
-    assert_eq!(mode(&file), 0o600);
-    assert!(stub.requests()[0].starts_with("GET /openai/v1/models "));
-    // The check after saving, and every later action, reads the saved key.
-    assert_eq!(by_id(&saved["providers"])["openai"]["state"], "signed_in");
-    let later = plugin.run_with(&["check-providers"], &env).json();
-    assert_eq!(by_id(&later)["openai"]["state"], "signed_in");
-    assert!(
-        stub.requests()
-            .last()
-            .unwrap()
-            .contains("Bearer sk-test-key")
-    );
-}
-
-#[test]
-fn an_empty_key_or_one_with_spaces_is_refused() {
-    let (plugin, stub, env) = key_plugin(&[("/openai", 200)]);
-    let env = env_refs(&env);
-    assert_eq!(
-        plugin
-            .run_with(&["stage-key", "--item", "openai", "--key", "  "], &env)
-            .code,
-        1
-    );
-    assert_eq!(
-        plugin
-            .run_with(&["stage-key", "--item", "openai", "--key", "a b"], &env)
-            .code,
-        1
-    );
-    assert!(!plugin.state().join("staged-openai-key").exists());
-    // Prompting Time gives set-key no stdin, so with nothing held it has no key.
-    let refused = plugin.run_with(&["set-key", "--item", "openai"], &env);
-    assert_eq!(refused.code, 1);
-    assert!(refused.err.contains("No key given"));
-    assert!(stub.requests().is_empty());
-}
-
-#[test]
-fn set_key_ignores_a_held_key_the_page_abandoned() {
-    let (plugin, stub, env) = key_plugin(&[("/openai", 200)]);
-    let env = env_refs(&env);
-    assert_eq!(
-        plugin
-            .run_with(&["stage-key", "--item", "openai", "--key", "sk-old"], &env)
-            .code,
-        0
-    );
-    let held = plugin.state().join("staged-openai-key");
-    let old = std::time::SystemTime::now() - Duration::from_secs(301);
-    std::fs::File::options()
-        .write(true)
-        .open(&held)
-        .unwrap()
-        .set_modified(old)
-        .unwrap();
-    let refused = plugin.run_with(&["set-key", "--item", "openai"], &env);
-    assert_eq!(refused.code, 1);
-    assert!(refused.err.contains("No key given"));
-    assert!(!held.exists());
-    assert!(stub.requests().is_empty());
-}
-
-/// A stand-in golem-run: its command line names golem-run, and SIGUSR1 writes `got`.
-fn lock_holder(plugin: &Plugin) -> std::process::Child {
-    let script = plugin.folder.path().join("golem-run");
-    let got = plugin.folder.path().join("got");
-    common::write_executable(
-        &script,
-        "#!/bin/bash\ntrap 'echo usr1 > \"$1\"; exit 0' USR1\nwhile true; do sleep 0.05; done\n",
-    );
-    let child = std::process::Command::new(&script)
-        .arg(&got)
-        .spawn()
-        .unwrap();
-    let lock = plugin.state().join("run.lock");
-    std::fs::create_dir_all(&lock).unwrap();
-    std::fs::write(lock.join("pid"), format!("{}\n", child.id())).unwrap();
-    std::thread::sleep(Duration::from_millis(200));
-    child
-}
-
 fn wait_for(condition: impl Fn() -> bool, seconds: u64) {
     let deadline = Instant::now() + Duration::from_secs(seconds);
     while !condition() {
         assert!(Instant::now() < deadline, "timed out waiting");
         std::thread::sleep(Duration::from_millis(20));
     }
-}
-
-#[test]
-fn a_new_openai_key_asks_the_lock_holder_to_restart() {
-    let (plugin, _stub, env) = key_plugin(&[("/openai", 200)]);
-    let env = env_refs(&env);
-    let mut holder = lock_holder(&plugin);
-    // The daemon defers the restart until no stage runs, so a running stage doesn't matter.
-    plugin.add_run(
-        "run-1",
-        "judging",
-        CREATED_AT,
-        columns(&[started_default(), json!({"auto_run": 1})]),
-    );
-    let saved = plugin.run_input(&["set-key", "--item", "openai"], &env, "sk-2");
-    assert_eq!(
-        saved.json()["saved"],
-        "Saved in Golem's state folder. Golem restarts to use the key once no run stage is running."
-    );
-    wait_for(|| plugin.folder.path().join("got").exists(), 5);
-    let _ = holder.wait();
-}
-
-#[test]
-fn a_pid_file_naming_another_program_holds_no_lock() {
-    let (plugin, _stub, env) = key_plugin(&[("/openai", 200)]);
-    let env = env_refs(&env);
-    let mut other = std::process::Command::new("bash")
-        .args(["-c", "sleep 30", "golem-run-helper"])
-        .spawn()
-        .unwrap();
-    let lock = plugin.state().join("run.lock");
-    std::fs::create_dir_all(&lock).unwrap();
-    std::fs::write(lock.join("pid"), format!("{}\n", other.id())).unwrap();
-    let saved = plugin.run_input(&["set-key", "--item", "openai"], &env, "sk-1");
-    other.kill().unwrap();
-    let _ = other.wait();
-    assert_eq!(
-        saved.json()["saved"],
-        "Saved in Golem's state folder. Golem isn't running; it uses the key when it starts."
-    );
 }
 
 const FAKE_CLAUDE: &str = "#!/bin/sh\necho \"Opening browser to sign in...\"\necho \"If the browser didn't open, visit: https://claude.com/cai/oauth/authorize?code=true&state=abc\"\nprintf \"Paste code here if prompted > \"\nread code\necho \"$code\" > \"$FAKE_OUT\"\necho \"Login successful.\"\n";
@@ -539,11 +200,7 @@ fn clis(codex: &str) -> (Plugin, Vec<(&'static str, String)>) {
         .join("typed-code")
         .display()
         .to_string();
-    let stub = HttpStub::start(&[]);
-    let mut env = stub.env();
-    std::mem::forget(stub);
-    env.extend([("PATH", path), ("FAKE_OUT", out)]);
-    (plugin, env)
+    (plugin, vec![("PATH", path), ("FAKE_OUT", out)])
 }
 
 fn sign_in_state(plugin: &Plugin) -> Value {
@@ -631,7 +288,7 @@ fn claude_sign_in_shows_the_link_takes_a_pasted_code_and_rechecks_providers() {
             .unwrap()
             .ends_with("Login successful.")
     );
-    assert_eq!(done["providers"]["providers"].as_array().unwrap().len(), 6);
+    assert_eq!(done["providers"]["providers"].as_array().unwrap().len(), 4);
     assert_eq!(sign_in_state(&plugin)["state"], "signed_in");
 }
 

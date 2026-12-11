@@ -1,8 +1,6 @@
-# Golem's Rust port (specs and plan: the Golem Rust design). Python still runs every
-# action; crates join as each phase ports and cuts over.
 [workspace]
 resolver = "3"
-members = ["crates/ces", "crates/ces-fake", "crates/eval", "crates/golem"]
+members = ["crates/eval", "crates/golem"]
 
 [workspace.package]
 edition = "2024"

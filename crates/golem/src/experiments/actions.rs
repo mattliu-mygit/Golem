@@ -15,8 +15,8 @@ use serde_json::{Value, json};
 use super::store::{Experiment, ExperimentStore, new_id};
 use super::{Checked, cost};
 use crate::confirm;
+use crate::db::StoreError;
 use crate::failure::{Failure, Result, configuration, refused};
-use crate::runs::store::StoreError;
 
 /// The newest events `experiment-status` shows: enough to follow every call of a small
 /// experiment (each call records about three), while the run database keeps up to 10,000.
@@ -40,7 +40,7 @@ pub(super) fn refusal(error: StoreError) -> Failure {
 fn revision_conflict(error: StoreError) -> Failure {
     match error {
         StoreError::Conflict(text) => {
-            Failure::ReviewConflict(format!("{text}. Read the experiment again and retry."))
+            Failure::RevisionConflict(format!("{text}. Read the experiment again and retry."))
         }
         other => refusal(other),
     }
@@ -138,7 +138,7 @@ fn listed(problems: &[super::plan::Problem]) -> String {
 /// What the checked plan's calls may spend (`cost::estimate`).
 fn estimate(store: &ExperimentStore, checked: &Checked) -> Result<cost::Estimate> {
     let past = store.past_output_tokens().map_err(refusal)?;
-    Ok(cost::estimate(checked, &past, crate::catalog::prices()))
+    Ok(cost::estimate(checked, &past, cost::prices()))
 }
 
 /// `experiment-new` and `experiment-plan`'s answer: the plan, every problem `check` finds in it
@@ -273,7 +273,7 @@ pub fn start(
         )));
     }
     if found.plan_revision != revision {
-        return Err(Failure::ReviewConflict(format!(
+        return Err(Failure::RevisionConflict(format!(
             "Experiment {id} plan revision conflict: expected {revision}, current {}. Read the \
              experiment again and retry.",
             found.plan_revision
@@ -287,7 +287,7 @@ pub fn start(
     })?;
     let estimate = estimate(&store, &checked)?;
     let request = start_request(&found, &checked, &estimate);
-    let text = confirm::request_text("experiment-start", vec![request]);
+    let text = confirm::request_text(&request);
     if !confirm::confirmed("experiment-start", &text, flags, &format!("start {id}"))? {
         return Ok(None);
     }
@@ -691,7 +691,7 @@ pub fn resume(path: &Path, id: &str, flags: &confirm::Flags) -> Result<Option<Va
         ),
         "cost_estimate": cost_estimate,
     });
-    let text = confirm::request_text("experiment-resume", vec![request]);
+    let text = confirm::request_text(&request);
     if !confirm::confirmed("experiment-resume", &text, flags, &format!("resume {id}"))? {
         return Ok(None);
     }

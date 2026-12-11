@@ -29,8 +29,8 @@ use serde_json::{Map, Value, json};
 use super::actions::{experiment, folder, open};
 use super::compare::{AGREE_WITHIN, RESAMPLES, Ranked, StepCost, Study};
 use super::plan::{Problem, problem};
+use crate::db::getrandom;
 use crate::failure::{Result, refused};
-use crate::runs::store::getrandom;
 
 /// The view format Golem builds; agents may attach 1 or 2.
 const VERSION: u64 = 2;

@@ -39,7 +39,7 @@ use serde_json::{Value, json};
 use super::acp::{self, Client, Incoming, Recv, Update};
 use super::harness::Harness;
 use super::{Chat, ChatStore, finish_delete, folder};
-use crate::runs::store::StoreError;
+use crate::db::StoreError;
 
 /// What a new session's first prompt carries before the user's text.
 const SKILL: &str = include_str!("../../../../skills/hill-climb/SKILL.md");

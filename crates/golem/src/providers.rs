@@ -1,12 +1,11 @@
-//! Whether each model provider Golem calls is signed in, checked without calling a model
-//! (`plugin/providers.py`), and the last check and sign-in as `providers` prints them and
-//! `status` turns into blockers.
+//! Whether each local CLI an experiment step can call (Claude, Codex, Devin, Cursor) is signed
+//! in, checked without calling a model (`plugin/providers.py`), and the last check and sign-in as
+//! `providers` prints them and `status` turns into blockers.
 //!
 //! Each local CLI runs its own status command in the environment judging gives it, so the check
 //! sees the same stored login a judge call would. `claude auth status` and `devin models` ask the
 //! provider; `codex login status` only reads Codex's saved file, so an expired Codex login still
 //! reads as signed in. Cursor's `agent status` is assumed to ask Cursor; it was not checked live.
-//! W&B and OpenAI keys are checked with `GET /models`, which spends nothing.
 //! The result goes to `<state folder>/providers.json`.
 
 use std::collections::BTreeMap;
@@ -15,18 +14,18 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use golem_ces::canonical_json::{INDENTED_ASCII, dumps};
+use golem_eval::canonical_json::{INDENTED_ASCII, dumps};
 use golem_eval::judges::cli::{Paths, Provider, prepare_env};
-use golem_eval::judges::inference::{inference_base, openai_base};
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 
-use crate::cards::DETAIL_LIMIT;
 use crate::failure::Result as Outcome;
 use crate::state::{process_alive, read_json, state_dir, write_atomic};
 use crate::text::{one_line, py_splitlines, py_strip};
 
 pub const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
+/// The most characters of a check's or sign-in's detail line.
+pub const DETAIL_LIMIT: usize = 240;
 const CODEX_NOTE: &str =
     "Codex checks only its saved login file, so an expired login still reads as signed in.";
 
@@ -39,8 +38,6 @@ pub fn title(provider: &str) -> &'static str {
         "codex" => "Codex",
         "devin" => "Devin",
         "cursor" => "Cursor",
-        "wandb" => "W&B Inference",
-        "openai" => "OpenAI",
         _ => "",
     }
 }
@@ -205,79 +202,6 @@ fn check_cli(provider: Provider, argv: &[&str]) -> Value {
     result(name, "signed_out", Some(&detail))
 }
 
-/// How `GET <base>/models` with these headers went: its HTTP status, or why it failed.
-pub fn get_models(base: &str, headers: &[(&str, String)]) -> std::result::Result<u16, String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .timeout_global(Some(CHECK_TIMEOUT))
-        .build()
-        .into();
-    let mut request = agent.get(format!("{base}/models"));
-    for (name, value) in headers {
-        request = request.header(*name, value);
-    }
-    request
-        .call()
-        .map(|response| response.status().as_u16())
-        .map_err(|error| error.to_string())
-}
-
-fn check_key(provider: &str, base: &str, headers: &[(&str, String)]) -> Value {
-    let url = format!("{base}/models");
-    match get_models(base, headers) {
-        Err(error) => result(
-            provider,
-            "unknown",
-            Some(&format!("GET {url} failed: {error}")),
-        ),
-        Ok(200) => result(provider, "signed_in", None),
-        Ok(status @ (401 | 403)) => result(
-            provider,
-            "signed_out",
-            Some(&format!("The key was refused (HTTP {status})")),
-        ),
-        Ok(status) => result(
-            provider,
-            "unknown",
-            Some(&format!("GET {url} answered HTTP {status}")),
-        ),
-    }
-}
-
-/// The headers W&B Inference takes for a key: bearer auth and the project it bills.
-pub fn wandb_headers(key: &str) -> Vec<(&'static str, String)> {
-    let (entity, project) = crate::ces::inference_project();
-    vec![
-        ("Authorization", format!("Bearer {key}")),
-        ("OpenAI-Project", format!("{entity}/{project}")),
-    ]
-}
-
-fn check_wandb() -> Value {
-    match golem_ces::client::api_key() {
-        None => result(
-            "wandb",
-            "no_key",
-            Some("No W&B API key found. Set WANDB_API_KEY or add api.wandb.ai to ~/.netrc"),
-        ),
-        Some(key) => check_key("wandb", &inference_base(), &wandb_headers(&key)),
-    }
-}
-
-fn check_openai() -> Value {
-    match std::env::var("OPENAI_API_KEY")
-        .ok()
-        .filter(|key| !key.is_empty())
-    {
-        None => result("openai", "no_key", Some("OPENAI_API_KEY is not set")),
-        Some(key) => check_key(
-            "openai",
-            &openai_base(),
-            &[("Authorization", format!("Bearer {key}"))],
-        ),
-    }
-}
-
 /// Runs every check at once, saves the result in the state folder, and returns it.
 pub fn check_providers() -> Outcome<Value> {
     let providers: Vec<Value> = std::thread::scope(|scope| {
@@ -287,8 +211,6 @@ pub fn check_providers() -> Outcome<Value> {
             // `devin auth status` only looks for the credentials file and exits 0 either way.
             scope.spawn(|| check_cli(Provider::Devin, &["devin", "models"])),
             scope.spawn(|| check_cli(Provider::Cursor, &["agent", "status"])),
-            scope.spawn(check_wandb),
-            scope.spawn(check_openai),
         ];
         checks
             .map(|check| check.join().expect("a check never panics"))
@@ -338,8 +260,7 @@ pub fn parse_time(text: &str) -> Result<Timestamp, String> {
         .map_err(|error| format!("Invalid isoformat string: {text:?} ({error})"))
 }
 
-/// Status-format blockers for the providers a check in the last day found signed out, and for a
-/// missing W&B key, which every run needs for CES.
+/// Status-format blockers for the providers a check in the last day found signed out.
 pub fn blockers(now: Timestamp) -> Result<Vec<Value>, String> {
     let check = last_check();
     let Some(checked_at) = check
@@ -357,14 +278,13 @@ pub fn blockers(now: Timestamp) -> Result<Vec<Value>, String> {
     for provider in providers.into_iter().flatten() {
         let state = provider.get("state").and_then(Value::as_str).unwrap_or("");
         let id = provider.get("id").and_then(Value::as_str).unwrap_or("");
-        let title = match state {
-            "signed_out" => format!(
-                "{} is signed out",
-                provider.get("title").and_then(Value::as_str).unwrap_or("")
-            ),
-            "no_key" if id == "wandb" => "No W&B API key".to_string(),
-            _ => continue,
-        };
+        if state != "signed_out" {
+            continue;
+        }
+        let title = format!(
+            "{} is signed out",
+            provider.get("title").and_then(Value::as_str).unwrap_or("")
+        );
         found.push(json!({
             "id": format!("{id}-{}", state.replace('_', "-")),
             "title": title,

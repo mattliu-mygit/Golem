@@ -1,12 +1,9 @@
-//! Golem's evaluation: scorers, judges, token counting, EvaluationQueries, statistics, and
-//! analysis.
+//! The library half of Golem: Python-identical canonical JSON, the local CLI clients that make
+//! experiment steps' model calls (`judges`), token counting for cost estimates, and the paired
+//! statistics that compare an experiment's arms (`hillclimb`).
 
-pub mod difflib;
+pub mod canonical_json;
 pub mod hillclimb;
 pub mod judges;
-pub mod patterns;
-pub mod queries;
-pub mod render;
-pub mod scorers;
-pub mod stats;
+mod py;
 pub mod tokens;

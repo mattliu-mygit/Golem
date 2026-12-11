@@ -1,100 +1,36 @@
 {
   "title": "Golem settings",
-  "description": "The settings Golem's server and actions read when it runs as a Prompting Time plugin, saved in $XDG_STATE_HOME/golem/settings.json. A blank field keeps the usual source: the environment, the repository's .env, or the adapter's ~/.weave-agent-adapter/evaluations.json. Changes apply when Golem next starts, except the alert webhook and the models, which apply at once.",
+  "description": "The settings Golem's daemon and actions read when it runs as a Prompting Time plugin, saved in $XDG_STATE_HOME/golem/settings.json. A blank field keeps the usual source: the environment or the repository's .env. Changes apply when Golem next starts.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "target_registry": {
-      "title": "Target registry",
-      "description": "Path of the JSON registry of the instruction files and skills a proposal may change. The server needs it.",
+    "run_db": {
+      "title": "Run database",
+      "description": "Path of the SQLite database that holds Golem's experiments and chats. Blank uses GOLEM_RUN_DB (or its old name, WEAVE_AGENT_SIGNALS_RUN_DB), else ~/.weave-agent-signals/runs.db.",
       "type": "string"
     },
     "sandbox_runtime": {
       "title": "Sandbox runtime",
-      "description": "Path of the JSON runtime for the A/B check's Smol Machines sandbox. The server needs it.",
-      "type": "string"
-    },
-    "run_db": {
-      "title": "Run database",
-      "description": "Path of the SQLite database that holds Golem's runs. Blank uses WEAVE_AGENT_SIGNALS_RUN_DB, else ~/.weave-agent-signals/runs.db.",
-      "type": "string"
-    },
-    "port": {
-      "title": "Server port",
-      "description": "The port of Golem's server on 127.0.0.1, which starts new runs and reads CES for New run and Trends.",
-      "type": "integer",
-      "minimum": 1
-    },
-    "alert_webhook": {
-      "title": "Alert webhook",
-      "description": "An https:// URL, such as a Slack incoming webhook, that Tools' regression check posts new alerts to. Blank logs them only.",
+      "description": "Path of the JSON runtime document (see smol-runtime.example.json) whose image runs experiment steps that use tools, each in its own Smol machine. While it is blank, a plan with such a step reports a problem.",
       "type": "string"
     },
     "otel_export": {
       "title": "OpenTelemetry export",
       "description": "on sends each finished experiment, with its steps, calls, usage, and judge scores, as an OTLP trace to OTEL_EXPORTER_OTLP_ENDPOINT (default http://localhost:4318) with the headers in OTEL_EXPORTER_OTLP_HEADERS, both from the environment or the repository's .env. Prompts and answers are not sent unless OpenTelemetry prompts and answers is on. Applies when Golem next starts.",
       "type": "string",
-      "enum": ["off", "on"]
+      "enum": [
+        "off",
+        "on"
+      ]
     },
     "otel_export_content": {
       "title": "OpenTelemetry prompts and answers",
       "description": "on, with OpenTelemetry export on, records each experiment call's prompt and sends it and the call's answer with the call's span (gen_ai.input.messages and gen_ai.output.messages). They can hold your dataset and skill text, so turn it on only for a backend you trust with them. Applies when Golem next starts.",
       "type": "string",
-      "enum": ["off", "on"]
-    },
-    "ces": {
-      "title": "CES scope",
-      "description": "Where Golem reads sessions and writes Scores. Blank fields use the adapter's ~/.weave-agent-adapter/evaluations.json.",
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "url": {
-          "title": "CES URL",
-          "type": "string"
-        },
-        "scope_ref": {
-          "title": "Scope",
-          "type": "string"
-        },
-        "dataset_id": {
-          "title": "Dataset ID",
-          "type": "string"
-        }
-      }
-    },
-    "models": {
-      "title": "Models for new runs",
-      "description": "The models New run, judge, and reflect start with, by the model's catalog ID: the CLI or service, a colon, then the model, such as devin:claude-sonnet-5-medium, codex:gpt-5.6-sol, claude:claude-sonnet-5, or wandb:GLM-5.3. The catalog action lists them. A blank field, or a model whose CLI isn't on PATH, keeps the catalog's recommendation. Existing runs keep the models they pinned. Applies the next time New run opens.",
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "judges": {
-          "title": "Judges",
-          "description": "One to three judge models, one per line, in panel order.",
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "ab_judges": {
-          "title": "A/B judges",
-          "description": "One to three judge models, one per line, for the A/B check that runs a proposal and the current instructions side by side. Blank uses the first judge.",
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "proposal_writer": {
-          "title": "Proposal writer",
-          "description": "The model that writes proposed instruction changes.",
-          "type": "string"
-        },
-        "proposal_evaluator": {
-          "title": "Proposal evaluator",
-          "description": "The model that predicts how well each proposal will do.",
-          "type": "string"
-        }
-      }
+      "enum": [
+        "off",
+        "on"
+      ]
     },
     "chat_harness": {
       "title": "Chat agent",

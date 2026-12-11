@@ -1,13 +1,12 @@
 [package]
 name = "golem-eval"
 version = "0.2.0"
-description = "Golem's evaluation: token counting and the judge's raw-turn rendering, Python-identical."
+description = "Golem's library: Python-identical canonical JSON, the local CLI clients experiment steps call, token counting, and paired statistics."
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [dependencies]
-golem-ces = { path = "../ces" }
 serde_json.workspace = true
 sha2.workspace = true
 hex.workspace = true
@@ -16,4 +15,3 @@ tiktoken-rs = "0.12"
 fancy-regex = "0.14"
 libc = "0.2"
 tempfile = "3"
-ureq.workspace = true
