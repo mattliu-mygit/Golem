@@ -1,3 +1,3 @@
-# weave-agent-signals
+# golem
 
 @AGENTS.md
