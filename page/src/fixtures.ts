@@ -15,6 +15,7 @@ import type {
   ReviewAttempt,
 } from "./shared/types";
 import type { ChatCard, ChatDetail, ChatItem } from "./hillclimb/chatTypes";
+import builtViews from "./hillclimb/golem-views.gen.json";
 import { CLEAR_WIN, disagreementsOf, NOISE, WORSE, type ClimbData } from "./hillclimb/vizFixtures";
 import type { VizResults } from "./hillclimb/vizTypes";
 import type { Analysis, Card, Catalog, ModelDescriptor, ProviderCheck, RunDetail, SessionEstimates, SessionList } from "./protocol";
@@ -1083,4 +1084,67 @@ export function chatItems(card: ChatCard): ChatItem[] {
 
 export function chatDetail(card: ChatCard, items = chatItems(card)): ChatDetail {
   return { format: 1, chat_id: card.chat_id, created_at: card.created_at, error: null, harness: card.harness, status: card.status, items, experiments: card.experiments, queue: 0, queue_held: false };
+}
+
+// A judge study the dev host adds, so its chat pages show a result Golem draws as ditto_view 2
+// views (hillclimb/golem-views.gen.json, which Golem built for its step-study test) beside the arm
+// comparisons above. Tests leave it out.
+
+/** A finished study of three Opus thinking levels and the panel as judges. */
+export function thinkingStudyCard(): ExperimentCard {
+  return {
+    experiment_id: "exp-think001",
+    status: "done",
+    created_at: "2026-12-04T19:40:00+00:00",
+    question: "Does more thinking make Opus a better judge?",
+    split: "tune",
+    verdict: "opus-high orders every rung pair right; the panel orders none",
+  };
+}
+
+/** What experiment-results prints for thinkingStudyCard: judgeStudyResults' step comparison, over
+ * these four steps, with Golem's ditto_view 2 views. */
+export function thinkingStudyResults(card: ExperimentCard): VizResults {
+  const study = judgeStudyResults(card);
+  const steps = ["j_low", "j_medium", "j_high", "judge"];
+  return {
+    ...study,
+    compare: { ...study.compare!, subjects: steps },
+    leaderboard: undefined,
+    ladder: undefined,
+    views: (builtViews as ExperimentView[]).filter((entry) => entry.source === "golem"),
+  };
+}
+
+/** The chat whose agent ran thinkingStudyCard. */
+export function thinkingStudyChat(): ChatCard {
+  return {
+    chat_id: "chat-0think1",
+    created_at: "2026-12-04T19:30:00+00:00",
+    harness: "devin",
+    status: "idle",
+    title: "Does more thinking make Opus a better judge? Use my rung ladder.",
+    experiments: ["exp-think001"],
+  };
+}
+
+/** What the user and the agent said in thinkingStudyChat: the plan, the run, and the answer. */
+export function thinkingStudyChatItems(card: ChatCard): ChatItem[] {
+  return [
+    { seq: 1, at: at("19:30:00"), kind: "user", text: card.title },
+    {
+      seq: 2,
+      at: at("19:30:50"),
+      kind: "agent",
+      text: "I'll judge your rung ladder (best, mid, worst) with Opus at low, medium, and high thinking, plus the panel of all three, and rank them by how many rung pairs each scores in the known order. 2 tune items, about $1.40.",
+    },
+    { seq: 3, at: at("19:31:00"), kind: "tool", tool_call_id: "call-1", title: "bin/golem experiment-new", tool_kind: "execute", status: "completed" },
+    { seq: 4, at: at("19:40:10"), kind: "tool", tool_call_id: "call-2", title: "bin/golem experiment-start --item exp-think001", tool_kind: "execute", status: "completed" },
+    {
+      seq: 5,
+      at: at("19:52:30"),
+      kind: "agent",
+      text: "Done. More thinking helps: opus-high orders every rung pair right, and low and medium trail it. The panel ties every rung, so averaging the three throws the order away. Want me to check whether opus-high still leads on the dev split?",
+    },
+  ];
 }
