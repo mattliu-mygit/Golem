@@ -114,12 +114,29 @@ pub(super) fn event(store: &ExperimentStore, id: &str, phase: &str, message: &st
 /// A model's accepted answer and what `ask`'s reader made of it.
 type Asked<T> = (Map<String, Value>, T);
 
-/// A call's result with the usage its provider reported, when it reported any.
-fn with_usage(mut result: Value, usage: Map<String, Value>) -> Value {
+/// A call's result as recorded: with the usage its provider reported, when it reported any,
+/// and the prompt the attempt kept for the OpenTelemetry export, when it kept one.
+fn recorded(mut result: Value, at: &Attempt) -> Value {
+    let usage = at.usage.take();
     if !usage.is_empty() {
         result["usage"] = Value::Object(usage);
     }
+    if let Some(prompt) = at.prompt.take() {
+        result["prompt"] = prompt;
+    }
     result
+}
+
+/// Keeps `messages` as the attempt's prompt when the OpenTelemetry export sends prompts and
+/// answers; otherwise prompts are never recorded.
+fn keep_prompt(at: &Attempt, messages: &[Message]) {
+    if crate::telemetry::exports_content() {
+        let messages = messages
+            .iter()
+            .map(|message| json!({"role": message.role, "content": message.content}))
+            .collect();
+        *at.prompt.borrow_mut() = Some(Value::Array(messages));
+    }
 }
 
 /// A duration in milliseconds as seconds for a message, such as `2.5s`.
@@ -422,6 +439,7 @@ struct Attempt<'j, 'a> {
     phase: &'static str,
     tries: Cell<u32>,
     usage: RefCell<Map<String, Value>>,
+    prompt: RefCell<Option<Value>>,
 }
 
 struct Work<'a> {
@@ -699,6 +717,7 @@ impl<'a> Work<'a> {
             phase,
             tries: Cell::new(0),
             usage: RefCell::default(),
+            prompt: RefCell::default(),
         };
         let item = &self.checked.dataset.items[job.item];
         let row = CallRow {
@@ -724,7 +743,7 @@ impl<'a> Work<'a> {
         let tries = at.tries.get();
         match outcome {
             Ok(result) => {
-                let result = with_usage(result, at.usage.take());
+                let result = recorded(result, &at);
                 self.store
                     .record_call(self.id, &row, true, &result, duration_ms)
                     .map_err(store_failure)?;
@@ -757,7 +776,7 @@ impl<'a> Work<'a> {
                         self.id,
                         &row,
                         false,
-                        &with_usage(json!({"error": error}), at.usage.take()),
+                        &recorded(json!({"error": error}), &at),
                         duration_ms,
                     )
                     .map_err(store_failure)?;
@@ -820,6 +839,7 @@ impl<'a> Work<'a> {
         } else {
             prompts::custom(&rendered)
         };
+        keep_prompt(at, &messages);
         let spec = JsonSchemaSpec {
             name: format!("experiment_{}", step.name),
             schema: schema.clone(),
@@ -861,6 +881,7 @@ impl<'a> Work<'a> {
             .filter(|_| draft)
             .map(|arm| snapshot::dir(self.id, &arm.id));
         let prompt = prompts::tools(item, draft, rendered, skill_dir.is_some(), schema);
+        keep_prompt(at, &[Message::new("user", &prompt)]);
         let cancelled = || self.cancel.load(Ordering::SeqCst);
         let log = |phase: &str, message: String, details: Value| {
             self.call_event(at, phase, &format!("{}: {message}", job.call_id), details);
@@ -921,6 +942,7 @@ impl<'a> Work<'a> {
             .cloned()
             .unwrap_or_default();
         let messages = prompts::judge(item, &real, &answers, metrics, blind);
+        keep_prompt(at, &messages);
         let spec = prompts::judge_schema(&labels, metrics);
         let (answer, scores) = self.ask(at, &messages, &spec, |answer| {
             prompts::read_judgment(answer, &shown, metrics)

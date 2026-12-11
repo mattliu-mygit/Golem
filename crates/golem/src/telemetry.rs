@@ -18,7 +18,10 @@
 //!
 //! A call's span runs from its last attempt's start to its finish; a step's and the experiment's
 //! cover their calls, the experiment's up to the export. A resumed experiment's calls keep their
-//! real times. Prompts and answers are not exported.
+//! real times. Prompts and answers are exported only when the `otel_export_content` setting is
+//! also `on`: then each call records its prompt, and its span carries the prompt as
+//! `gen_ai.input.messages` and a succeeded call's answer as `gen_ai.output.messages`, both JSON in
+//! the GenAI semantic conventions' message format.
 
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
@@ -28,13 +31,15 @@ use opentelemetry::{Context, KeyValue};
 use opentelemetry_otlp::{SpanExporter, WithHttpConfig};
 use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::trace::{SdkTracer, SdkTracerProvider};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::experiments::plan::Plan;
 use crate::experiments::store::{Experiment, ExperimentStore, FinishedCall};
 
-/// The setting that turns export on, and its value that does.
+/// The setting that turns export on, the one that adds prompts and answers, and their value that
+/// does.
 const SETTING: &str = "otel_export";
+const CONTENT_SETTING: &str = "otel_export_content";
 const ON: &str = "on";
 /// How long one export request may take; OTLP's default.
 const EXPORT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -42,6 +47,8 @@ const EXPORT_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_REPLY_BYTES: u64 = 4 * 1024 * 1024;
 
 static PROVIDER: OnceLock<SdkTracerProvider> = OnceLock::new();
+/// Whether spans carry prompts and answers; set with `PROVIDER`.
+static CONTENT: OnceLock<bool> = OnceLock::new();
 
 /// Starts export when the settings turn it on; the daemon calls it once.
 pub fn init(settings: &Value) {
@@ -59,9 +66,15 @@ pub fn init(settings: &Value) {
                 .with_resource(resource())
                 .build();
             let _ = PROVIDER.set(provider);
+            let _ = CONTENT.set(settings[CONTENT_SETTING].as_str() == Some(ON));
         }
         Err(error) => eprintln!("golem daemon: OpenTelemetry export is off: {error}"),
     }
+}
+
+/// Whether export is on and sends prompts and answers, so calls should record their prompts.
+pub fn exports_content() -> bool {
+    CONTENT.get().copied().unwrap_or(false)
 }
 
 /// The service: OTEL_SERVICE_NAME, else `golem`, and Golem's version.
@@ -88,6 +101,7 @@ pub fn export_experiment(store: &ExperimentStore, id: &str) {
                 &provider.tracer("golem"),
                 &experiment,
                 &calls,
+                exports_content(),
                 SystemTime::now(),
             );
             if let Err(error) = provider.force_flush() {
@@ -132,8 +146,15 @@ fn attribute(key: String, value: &Value) -> KeyValue {
     }
 }
 
-/// Builds the experiment's trace with `tracer`; `now` ends the experiment's span.
-fn emit(tracer: &SdkTracer, experiment: &Experiment, calls: &[FinishedCall], now: SystemTime) {
+/// Builds the experiment's trace with `tracer`, with prompts and answers when `content`; `now`
+/// ends the experiment's span.
+fn emit(
+    tracer: &SdkTracer,
+    experiment: &Experiment,
+    calls: &[FinishedCall],
+    content: bool,
+    now: SystemTime,
+) {
     let source = experiment
         .pinned_plan
         .as_ref()
@@ -210,6 +231,7 @@ fn emit(tracer: &SdkTracer, experiment: &Experiment, calls: &[FinishedCall], now
                 &step_cx,
                 call,
                 (&step.provider, &step.model, step.tools),
+                content,
                 *call_start,
                 *call_end,
             );
@@ -225,6 +247,7 @@ fn call_span(
     parent: &Context,
     call: &FinishedCall,
     (provider, model, tools): (&str, &str, bool),
+    content: bool,
     start: SystemTime,
     end: SystemTime,
 ) {
@@ -269,6 +292,9 @@ fn call_span(
     if let Some(cost) = usage["cost_usd"].as_f64() {
         attributes.push(KeyValue::new("golem.cost_usd", cost));
     }
+    if content {
+        attributes.extend(messages(call));
+    }
     let mut span = tracer
         .span_builder(format!("{operation} {model}"))
         .with_kind(SpanKind::Client)
@@ -297,6 +323,37 @@ fn call_span(
         span.set_status(Status::error(error));
     }
     span.end_with_timestamp(end);
+}
+
+/// A call's recorded prompt as `gen_ai.input.messages` and a succeeded call's answer as
+/// `gen_ai.output.messages`, each a JSON list of `{role, parts: [{type: "text", content}]}`.
+fn messages(call: &FinishedCall) -> Vec<KeyValue> {
+    let text = |role: &str, content: &str| json!({"role": role, "parts": [{"type": "text", "content": content}]});
+    let mut attributes = Vec::new();
+    if let Some(prompt) = call.result["prompt"].as_array() {
+        let input: Vec<Value> = prompt
+            .iter()
+            .map(|message| {
+                text(
+                    message["role"].as_str().unwrap_or("user"),
+                    message["content"].as_str().unwrap_or_default(),
+                )
+            })
+            .collect();
+        attributes.push(KeyValue::new(
+            "gen_ai.input.messages",
+            Value::Array(input).to_string(),
+        ));
+    }
+    if call.status == "succeeded" && !call.result["answer"].is_null() {
+        let mut output = text("assistant", &call.result["answer"].to_string());
+        output["finish_reason"] = json!("stop");
+        attributes.push(KeyValue::new(
+            "gen_ai.output.messages",
+            json!([output]).to_string(),
+        ));
+    }
+    attributes
 }
 
 /// OTLP's HTTP client over ureq, which Golem already uses, rather than reqwest and tokio.
@@ -391,6 +448,10 @@ mod tests {
     }
 
     fn spans() -> Vec<SpanData> {
+        spans_with(false)
+    }
+
+    fn spans_with(content: bool) -> Vec<SpanData> {
         let exporter = InMemorySpanExporter::default();
         let provider = SdkTracerProvider::builder()
             .with_simple_exporter(exporter.clone())
@@ -402,14 +463,17 @@ mod tests {
                 "draft/i1/base",
                 Some("base"),
                 "succeeded",
-                json!({"answer": {"reply": "x"}, "usage": usage}),
+                json!({"answer": {"reply": "x"}, "usage": usage,
+                       "prompt": [{"role": "system", "content": "Draft a reply."},
+                                  {"role": "user", "content": "Should we ship?"}]}),
                 "2026-12-10T00:00:02+00:00",
             ),
             call(
                 "draft/i1/labeled",
                 Some("labeled"),
                 "failed",
-                json!({"error": "claude exited 1"}),
+                json!({"error": "claude exited 1",
+                       "prompt": [{"role": "user", "content": "Should we ship?"}]}),
                 "2026-12-10T00:00:03+00:00",
             ),
             call(
@@ -421,7 +485,13 @@ mod tests {
             ),
         ];
         let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_796_947_210);
-        emit(&provider.tracer("golem"), &experiment(), &calls, now);
+        emit(
+            &provider.tracer("golem"),
+            &experiment(),
+            &calls,
+            content,
+            now,
+        );
         provider.force_flush().unwrap();
         exporter.get_finished_spans().unwrap()
     }
@@ -611,7 +681,7 @@ mod tests {
             .with_resource(resource())
             .build();
         let now = SystemTime::now();
-        emit(&provider.tracer("golem"), &experiment(), &[], now);
+        emit(&provider.tracer("golem"), &experiment(), &[], false, now);
         provider.force_flush().unwrap();
         let (head, body) = collector.join().unwrap();
         let head = head.to_ascii_lowercase();
@@ -629,9 +699,54 @@ mod tests {
     }
 
     #[test]
+    fn prompts_and_answers_stay_out_unless_content_export_is_on() {
+        let off = spans_with(false);
+        for span in &off {
+            assert_eq!(get(span, "gen_ai.input.messages"), None, "{}", span.name);
+            assert_eq!(get(span, "gen_ai.output.messages"), None, "{}", span.name);
+        }
+        let on = spans_with(true);
+        let chats: Vec<&SpanData> = on
+            .iter()
+            .filter(|span| span.name == "chat claude-sonnet-5")
+            .collect();
+        let arm = |id: &str| {
+            *chats
+                .iter()
+                .find(|span| get(span, "golem.arm.id") == Some(id.to_string().into()))
+                .unwrap()
+        };
+        let parse = |span: &SpanData, key: &str| -> Option<Value> {
+            get(span, key).map(|value| serde_json::from_str(value.as_str().as_ref()).unwrap())
+        };
+        let base = arm("base");
+        assert_eq!(
+            parse(base, "gen_ai.input.messages"),
+            Some(json!([
+                {"role": "system", "parts": [{"type": "text", "content": "Draft a reply."}]},
+                {"role": "user", "parts": [{"type": "text", "content": "Should we ship?"}]},
+            ]))
+        );
+        assert_eq!(
+            parse(base, "gen_ai.output.messages"),
+            Some(json!([{"role": "assistant", "finish_reason": "stop",
+                         "parts": [{"type": "text", "content": "{\"reply\":\"x\"}"}]}]))
+        );
+        // A failed call has its prompt but no answer; a call that recorded no prompt has none.
+        let failed = arm("labeled");
+        assert!(parse(failed, "gen_ai.input.messages").is_some());
+        assert_eq!(get(failed, "gen_ai.output.messages"), None);
+        let judge = named(&on, "chat m");
+        assert_eq!(get(judge, "gen_ai.input.messages"), None);
+        assert!(parse(judge, "gen_ai.output.messages").is_some());
+    }
+
+    #[test]
     fn export_is_off_unless_the_setting_is_on() {
         init(&json!({"otel_export": "off"}));
         init(&json!({}));
+        init(&json!({"otel_export": "off", "otel_export_content": "on"}));
         assert!(PROVIDER.get().is_none());
+        assert!(!exports_content());
     }
 }

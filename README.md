@@ -368,8 +368,15 @@ and each arm's comparison with the base (`golem.comparison.<arm>.delta`, `.lo`, 
 `golem.cost_usd` when the provider reported a cost. A failed call's span has an error status. A
 judge call carries one `gen_ai.evaluation.result` event per arm and metric, with
 `gen_ai.evaluation.name` and `gen_ai.evaluation.score.value`. Each span covers its call's last
-attempt; step and experiment spans cover their calls. Prompts and answers are not sent, and
-evaluation runs are not exported.
+attempt; step and experiment spans cover their calls. Evaluation runs are not exported.
+
+Prompts and answers are not sent unless **OpenTelemetry prompts and answers** is also `on`
+(`"otel_export_content": "on"`). Then each experiment call records its prompt, and its span
+carries the prompt as `gen_ai.input.messages` and, when the call succeeded, its answer as
+`gen_ai.output.messages`, each a JSON list of `{"role", "parts": [{"type": "text", "content"}]}`.
+A judge's prompt holds the arms' drafts and the item's real answer, and a draft's holds the arm's
+skill, so send them only to a backend you trust with your dataset. Calls that ran while it was off
+have no recorded prompt, so their spans carry only the answer.
 
 ## Model-backed features
 

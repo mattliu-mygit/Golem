@@ -839,6 +839,43 @@ fn a_starting_daemon_deletes_only_the_machines_an_earlier_daemon_of_its_database
 }
 
 #[test]
+fn calls_record_their_prompts_only_when_the_export_sends_prompts_and_answers() {
+    // Nothing listens on the endpoint, so each export fails at once and the run goes on.
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}", closed.local_addr().unwrap());
+    drop(closed);
+    for (content, recorded) in [("off", false), ("on", true)] {
+        let world = World::new();
+        world.plugin.write_state(
+            "settings.json",
+            &json!({"otel_export": "on", "otel_export_content": content}),
+        );
+        let daemon = world.daemon_with(&[("OTEL_EXPORTER_OTLP_ENDPOINT", endpoint.as_str())]);
+        world.start();
+        world.wait_for("the experiment to finish", || world.finished());
+        stop(daemon);
+        assert_eq!(world.status(), "done", "{}", world.column("error"));
+        let calls = world.calls();
+        assert_eq!(calls.len(), 12);
+        for (call_id, _, _, result) in &calls {
+            assert_eq!(
+                result.get("prompt").is_some(),
+                recorded,
+                "{content}: {call_id}"
+            );
+        }
+        if recorded {
+            let (_, _, _, draft) = &calls[0];
+            let prompt = draft["prompt"].to_string();
+            assert!(
+                prompt.contains("SKILL-base") && prompt.contains("SITUATION-i1"),
+                "{prompt}"
+            );
+        }
+    }
+}
+
+#[test]
 fn resuming_refuses_when_the_copy_of_a_skill_folder_is_gone() {
     let world = World::new();
     world.touch("fail-draft-i1-base");
