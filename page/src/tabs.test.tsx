@@ -51,6 +51,41 @@ describe("Golem's tab sidebar", () => {
     await waitFor(() => expect(tab(/^Providers/)).toHaveAttribute("aria-current", "page"));
     expect(screen.getByRole("heading", { name: "Providers" })).toBeInTheDocument();
   });
+
+  it("folds to a rail that says what waits on you, opens again by click or ⌘B, and keeps the choice", async () => {
+    renderWithFakeHost();
+    await screen.findByText("Lets pause after scoring editing the skill copies");
+    const sidebar = screen.getByRole("navigation", { name: "Golem" });
+    const fold = screen.getByRole("button", { name: "Fold the sidebar" });
+    fold.focus();
+    fireEvent.click(fold);
+    expect(sidebar).not.toBeVisible();
+    const rail = screen.getByRole("button", { name: "Golem · 3 need you" });
+    expect(rail).toHaveFocus();
+    expect(globalThis.localStorage.getItem("golem.sidebar")).toBe("0");
+
+    fireEvent.click(rail);
+    expect(sidebar).toBeVisible();
+    expect(fold).toHaveFocus();
+    // ⌘B while the focus is elsewhere leaves it there.
+    const search = screen.getByRole("searchbox");
+    search.focus();
+    dom.keyDown(search, { key: "b", metaKey: true });
+    flush();
+    expect(sidebar).not.toBeVisible();
+    expect(search).toHaveFocus();
+    dom.keyDown(document.body, { key: "b", ctrlKey: true });
+    flush();
+    expect(sidebar).toBeVisible();
+  });
+
+  it("opens folded when the user folded it last", async () => {
+    globalThis.localStorage.setItem("golem.sidebar", "0");
+    renderWithFakeHost({ openOnReady: "/trends" });
+    expect(await screen.findByRole("heading", { name: "Trends" })).toBeInTheDocument();
+    expect(document.querySelector("nav[aria-label=Golem]")).not.toBeVisible();
+    expect(screen.getByRole("button", { name: /^Golem/ })).toBeVisible();
+  });
 });
 
 describe("the run list's search", () => {

@@ -151,13 +151,14 @@ function Install(props: { store: PageStore; detail: Experiment; results: Experim
 
 /**
  * Chart views in Ditto's format, each checked as it is drawn: one an agent attached that Ditto
- * can't draw shows its problems instead. `onOpenLarger` shows a view in the page's own larger
- * place; without it, Open larger opens Ditto's dialog.
+ * can't draw shows its problems instead. They draw compact, since the chat page's side panel is
+ * narrow; `onOpenLarger` draws a view full in the page's own larger place, and without it Open
+ * larger opens Ditto's dialog.
  */
 function Views(props: { views: ExperimentView[]; onOpenLarger?: (view: View) => void }) {
   return (
     <For each={props.views} keyed={(entry) => entry.id}>
-      {(entry) => <ViewBlock source={JSON.stringify(entry().view)} onOpenLarger={props.onOpenLarger} />}
+      {(entry) => <ViewBlock source={JSON.stringify(entry().view)} mode="compact" onOpenLarger={props.onOpenLarger} />}
     </For>
   );
 }

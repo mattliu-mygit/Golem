@@ -1,6 +1,8 @@
 import { fireEvent as dom, screen, waitFor, within } from "@testing-library/dom";
 import { flush } from "solid-js";
 import { describe, expect, it } from "vitest";
+import * as fixtures from "../fixtures";
+import type { ExperimentCard } from "../shared/types";
 import { renderWithFakeHost } from "../test/connect";
 import type { ChatItem } from "./chatTypes";
 
@@ -298,5 +300,36 @@ describe("a chat", () => {
     flush();
     dom.keyDown(box, { key: "Enter" });
     await waitFor(() => expect(host.calls()).toContainEqual(["chat-steer", "--item", "chat-000ask1", "Stop and check the dates first"]));
+  });
+});
+
+describe("a chat's experiment panel", () => {
+  const study = fixtures.thinkingStudyCard();
+  const studyChat = fixtures.thinkingStudyChat();
+  const withStudy = {
+    experiments: [study, ...fixtures.experimentCards()],
+    experimentResults: (card: ExperimentCard) => (card.experiment_id === study.experiment_id ? fixtures.thinkingStudyResults(card) : fixtures.experimentResults(card)),
+    chats: [studyChat, ...fixtures.chatCards()],
+    chatItems: { [studyChat.chat_id]: () => fixtures.thinkingStudyChatItems(studyChat) },
+    openOnReady: `/hillclimbs/chat/${studyChat.chat_id}`,
+  };
+  const key = (element: Element, name: string, extra: KeyboardEventInit = {}) => (dom.keyDown(element, { key: name, ...extra }), flush());
+
+  it("folds to a rail that says what it holds, opens again by click or ⌘\\, and Esc folds it", async () => {
+    renderWithFakeHost(withStudy);
+    const panel = await screen.findByRole("complementary", { name: "Experiment" });
+    await within(panel).findByText("Steps ranked by the metric you pick");
+    fireEvent.click(within(panel).getByRole("button", { name: "Fold ▸" }));
+    expect(panel).not.toBeVisible();
+    const rail = screen.getByRole("button", { name: /^Experiment · Done · Does more thinking make Opus a better judge\?/ });
+    expect(rail).toHaveFocus();
+    expect(globalThis.localStorage.getItem("golem.hillclimb.experiment-panel")).toBe("0");
+
+    fireEvent.click(rail);
+    expect(panel).toBeVisible();
+    key(document.body, "Escape");
+    expect(panel).not.toBeVisible();
+    key(document.body, "\\", { metaKey: true });
+    expect(panel).toBeVisible();
   });
 });

@@ -1,4 +1,4 @@
-import { For, Match, Switch } from "solid-js";
+import { flush, For, Match, onSettled, Switch } from "solid-js";
 import { Compare } from "./Compare";
 import { blocking, needsYou, statusLine } from "./format";
 import { ChatPage } from "./hillclimb/Chat";
@@ -6,12 +6,15 @@ import { ExperimentPage } from "./hillclimb/ExperimentPage";
 import { HillClimbs } from "./hillclimb/HillClimbs";
 import { NewRun } from "./NewRun";
 import { Providers } from "./Providers";
+import { rememberedOpen } from "./remembered";
 import { RunList } from "./RunList";
 import { RunPage } from "./run/RunPage";
 import { Settings } from "./Settings";
 import type { PageStore } from "./store";
 import { Tools } from "./Tools";
 import { Trends } from "./Trends";
+
+const SIDEBAR_KEY = "golem.sidebar";
 
 /**
  * The page's views, by route, with Golem's own tab sidebar, since Prompting Time folds its
@@ -20,7 +23,9 @@ import { Trends } from "./Trends";
  * /hillclimbs/<experiment id>, and one chat with the orchestrator agent beside its newest hill
  * climb at /hillclimbs/chat/<chat id>), Trends at /trends, New run at /new (and /new?from=<id> for Edit
  * and rerun), /providers, /tools, and /settings.
- * Prompting Time's `open {route}` selects the tab.
+ * Prompting Time's `open {route}` selects the tab. « at the sidebar's top, or ⌘B (Ctrl+B), folds it
+ * to a rail, an arrow and "Golem · 2 need you" turned 90 degrees as Whooper's; a click on the rail or
+ * ⌘B again opens it, and the browser keeps the choice for every tab.
  */
 export function App(props: { store: PageStore }) {
   const store = props.store;
@@ -51,13 +56,55 @@ export function App(props: { store: PageStore }) {
     const place = store.place();
     return place.kind === "compare" ? place.runIds : null;
   };
+  const [sideOpen, setSideOpenNow] = rememberedOpen(SIDEBAR_KEY);
+  let side: HTMLElement | undefined;
+  let rail: HTMLButtonElement | undefined;
+  let fold: HTMLButtonElement | undefined;
+  // The control that had the focus leaves the page, so the focus moves to the one that replaces it;
+  // ⌘B while typing elsewhere leaves the focus where it is.
+  const setSideOpen = (open: boolean) => {
+    const moveFocus = (open ? rail : side)?.contains(document.activeElement) ?? false;
+    setSideOpenNow(open);
+    flush();
+    if (moveFocus) (open ? fold : rail)?.focus();
+  };
+  onSettled(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== "b" || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.isComposing) return;
+      event.preventDefault();
+      setSideOpen(!sideOpen());
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  });
+  const railWords = () => {
+    const runs = store.state.runs ? needsYou(store.state.runs) : 0;
+    return ["Golem", runs ? `${runs} need you` : "", signedOut() ? `${signedOut()} signed out` : ""].filter(Boolean).join(" · ");
+  };
   const current = (tab: string) =>
     kind() === tab || (tab === "runs" && (kind() === "run" || kind() === "compare")) || (tab === "hillclimbs" && (kind() === "hillclimb" || kind() === "chat"));
   return (
-    <div class="m-page">
-      <aside class="m-side">
+    <div class="m-page" data-folded={sideOpen() ? undefined : ""}>
+      <button type="button" class="m-side-rail" ref={(element: HTMLButtonElement) => (rail = element)} hidden={sideOpen()} aria-expanded="false" aria-keyshortcuts="Meta+B Control+B" onClick={() => setSideOpen(true)}>
+        <span aria-hidden="true">»</span>
+        <span class="m-side-rail-label">{railWords()}</span>
+      </button>
+      <aside class="m-side" ref={(element: HTMLElement) => (side = element)} hidden={!sideOpen()}>
         <div class="m-brand">
-          <strong>Golem</strong>
+          <div class="m-brand-title">
+            <strong>Golem</strong>
+            <button
+              type="button"
+              class="m-side-fold"
+              ref={(element: HTMLButtonElement) => (fold = element)}
+              aria-label="Fold the sidebar"
+              aria-expanded="true"
+              aria-keyshortcuts="Meta+B Control+B"
+              onClick={() => setSideOpen(false)}
+            >
+              «
+            </button>
+          </div>
           <span>{statusLine(store.state.runs)}</span>
         </div>
         <nav aria-label="Golem">

@@ -40,6 +40,72 @@ ol {
   block-size: 100%;
 }
 
+/* The sidebar folded to its rail: an arrow and "Golem · 2 need you" turned 90 degrees, read
+   bottom to top as Whooper's and Prompting Time's rails. */
+.m-page[data-folded] {
+  grid-template-columns: 2rem minmax(0, 1fr);
+}
+
+.m-side-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s-space-8);
+  min-block-size: 0;
+  padding: var(--s-space-12) 0;
+  overflow: hidden;
+  border: 0;
+  border-inline-end: 1px solid var(--s-border-muted);
+  background: var(--s-surface-sunken);
+  color: var(--s-text-secondary);
+  font: inherit;
+  font-size: var(--s-size-xs);
+  cursor: pointer;
+}
+
+.m-side-rail:hover {
+  color: var(--s-text);
+}
+
+.m-side-rail-label {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  white-space: nowrap;
+}
+
+.m-side-rail[hidden],
+.m-side[hidden] {
+  display: none;
+}
+
+.m-brand-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-space-8);
+}
+
+.m-side-fold {
+  padding: 0 var(--s-space-4);
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--s-text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.m-side-fold:hover {
+  background: var(--s-surface);
+  color: var(--s-text);
+}
+
+.m-side-rail:focus-visible,
+.m-side-fold:focus-visible {
+  outline: 2px solid var(--s-border-interactive);
+  outline-offset: -2px;
+}
+
 .m-side {
   display: flex;
   flex-direction: column;
@@ -989,33 +1055,94 @@ ol {
   font-weight: var(--s-weight-semibold);
 }
 
-/* A chat, after prototype F: the conversation on the left fills the tab's height and scrolls on its
-   own, with the working line and the composer under it; the newest hill climb scrolls on the right.
-   The chat's pieces are Ditto's, themed by its prompting-time.css. */
+/* A chat: the conversation in a centered reading column fills the tab's height and scrolls on its
+   own, with the working line and the composer under it; the hill climb scrolls in the panel on the
+   right, or folds to a rail. The chat's pieces are Ditto's, themed by its prompting-time.css. */
 .m-hc-chat-page {
   display: flex;
   flex-direction: column;
   block-size: 100%;
 }
 
-.m-hc-split {
+.m-hc-railed {
   display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   flex: 1;
   min-block-size: 0;
 }
 
-/* The bar between the chat and the hill climb: drag it, or focus it and use the arrow keys. */
-.m-hc-divider {
-  cursor: col-resize;
-  border-inline: 1px solid transparent;
-  background: var(--s-border-muted);
-  background-clip: content-box;
-  padding-inline: 3px;
-  touch-action: none;
+/* The folded panel: an arrow and "Experiment · Done · <question>" turned 90 degrees. */
+.m-hc-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s-space-8);
+  inline-size: 36px;
+  min-block-size: 0;
+  padding: var(--s-space-12) 0;
+  border: 0;
+  border-inline-start: 1px solid var(--s-border-muted);
+  background: var(--s-surface-sunken);
+  color: var(--s-text-secondary);
+  font: inherit;
+  cursor: pointer;
 }
 
-.m-hc-divider:focus-visible {
+.m-hc-rail:hover {
+  color: var(--s-text);
+}
+
+.m-hc-rail-label {
+  overflow: hidden;
+  max-block-size: 100%;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  writing-mode: vertical-rl;
+}
+
+.m-hc-panel {
+  display: flex;
+  flex-direction: column;
+  inline-size: min(560px, 46vw);
+  min-block-size: 0;
+  overflow: auto;
+  border-inline-start: 1px solid var(--s-border-muted);
+}
+
+.m-hc-rail[hidden],
+.m-hc-panel[hidden] {
+  display: none;
+}
+
+.m-hc-panel-bar {
+  display: flex;
+  justify-content: flex-end;
+  padding: var(--s-space-8) var(--s-space-16) 0;
+}
+
+.m-hc-panel-bar + .m-hc-side-body .m-hc-pane,
+.m-hc-panel-bar + .m-hc-larger {
+  padding-block-start: 0;
+}
+
+.m-hc-fold {
+  padding: 2px var(--s-space-8);
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: var(--s-text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.m-hc-fold:hover {
+  color: var(--s-text);
+}
+
+.m-hc-rail:focus-visible,
+.m-hc-fold:focus-visible {
   outline: 2px solid var(--s-border-interactive);
+  outline-offset: -2px;
 }
 
 /* A permission's options, one per row: long ones such as "Yes, always allow `git remote`
@@ -1038,18 +1165,15 @@ ol {
   display: flex;
   flex-direction: column;
   gap: var(--s-space-8);
+  justify-self: center;
+  inline-size: 100%;
+  max-inline-size: 760px;
   min-block-size: 0;
   padding: var(--s-space-8) var(--s-space-16) var(--s-space-16);
-  border-inline-end: 1px solid var(--s-border-muted);
 }
 
 .m-hc-chat-text {
   white-space: pre-wrap;
-}
-
-.m-hc-side {
-  min-block-size: 0;
-  overflow: auto;
 }
 
 .m-hc-side-body > .m-panel {
@@ -1275,7 +1399,7 @@ ol {
   white-space: nowrap;
 }
 
-/* A chart opened larger in the chat page's right side, in place of the hill climb. */
+/* A chart opened larger in the chat page's panel, in place of the hill climb. */
 .m-hc-larger {
   display: flex;
   flex-direction: column;
