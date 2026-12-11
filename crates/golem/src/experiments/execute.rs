@@ -22,7 +22,7 @@
 //! labels, the score, and a cancel or a daemon stop. Each event's message is a short sentence and
 //! its details hold the same facts under stable snake_case keys; every text is redacted.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::sync::Mutex;
@@ -107,8 +107,8 @@ pub(super) fn event(store: &ExperimentStore, id: &str, phase: &str, message: &st
     }
 }
 
-/// A model's accepted answer, what `ask`'s reader made of it, and the usage every try reported.
-type Asked<T> = (Map<String, Value>, T, Map<String, Value>);
+/// A model's accepted answer and what `ask`'s reader made of it.
+type Asked<T> = (Map<String, Value>, T);
 
 /// A call's result with the usage its provider reported, when it reported any.
 fn with_usage(mut result: Value, usage: Map<String, Value>) -> Value {
@@ -381,13 +381,15 @@ struct Job<'a> {
 }
 
 /// One attempt at a job: its number among the job's recorded attempts (1, then 2 after one
-/// failed run resumed), whether it runs in the pilot or the full run, and how many times it has
-/// asked its model so far.
+/// failed run resumed), whether it runs in the pilot or the full run, how many times it has
+/// asked its model so far, and the usage those tries reported, summed (`cost`), which the call
+/// records whether it succeeds or fails.
 struct Attempt<'j, 'a> {
     job: &'j Job<'a>,
     number: i64,
     phase: &'static str,
     tries: Cell<u32>,
+    usage: RefCell<Map<String, Value>>,
 }
 
 struct Work<'a> {
@@ -662,6 +664,7 @@ impl<'a> Work<'a> {
             number,
             phase,
             tries: Cell::new(0),
+            usage: RefCell::default(),
         };
         let item = &self.checked.dataset.items[job.item];
         let row = CallRow {
@@ -687,6 +690,7 @@ impl<'a> Work<'a> {
         let tries = at.tries.get();
         match outcome {
             Ok(result) => {
+                let result = with_usage(result, at.usage.take());
                 self.store
                     .record_call(self.id, &row, true, &result, duration_ms)
                     .map_err(store_failure)?;
@@ -715,7 +719,13 @@ impl<'a> Work<'a> {
             }
             Err(CallError::Failed(error)) => {
                 self.store
-                    .record_call(self.id, &row, false, &json!({"error": error}), duration_ms)
+                    .record_call(
+                        self.id,
+                        &row,
+                        false,
+                        &with_usage(json!({"error": error}), at.usage.take()),
+                        duration_ms,
+                    )
                     .map_err(store_failure)?;
                 self.call_event(
                     &at,
@@ -781,10 +791,10 @@ impl<'a> Work<'a> {
             schema: schema.clone(),
             examples: Vec::new(),
         };
-        let (answer, (), usage) = self.ask(at, &messages, &spec, |answer| {
+        let (answer, ()) = self.ask(at, &messages, &spec, |answer| {
             prompts::check_fields(answer, &schema)
         })?;
-        Ok(with_usage(json!({"answer": answer}), usage))
+        Ok(json!({"answer": answer}))
     }
 
     /// A tool-using call's answer: each attempt runs in a fresh Smol machine, and the call asks
@@ -879,22 +889,19 @@ impl<'a> Work<'a> {
             .unwrap_or_default();
         let messages = prompts::judge(item, &real, &answers, metrics, blind);
         let spec = prompts::judge_schema(&labels, metrics);
-        let (answer, scores, usage) = self.ask(at, &messages, &spec, |answer| {
+        let (answer, scores) = self.ask(at, &messages, &spec, |answer| {
             prompts::read_judgment(answer, &shown, metrics)
         })?;
         let shown: Map<String, Value> = shown
             .into_iter()
             .map(|(label, arm)| (label, json!(arm)))
             .collect();
-        Ok(with_usage(
-            json!({"answer": answer, "labels": shown, "scores": scores}),
-            usage,
-        ))
+        Ok(json!({"answer": answer, "labels": shown, "scores": scores}))
     }
 
     /// Asks the step's model until `read` accepts the answer, at most MAX_VALIDATION_ATTEMPTS
     /// times, recording each retry; a provider error ends the call at once (the client already
-    /// retried it). Also returns the usage every try's answer reported, summed (`cost`).
+    /// retried it). Adds the usage each try's answer reported to the attempt's.
     fn ask<T>(
         &self,
         at: &Attempt,
@@ -911,19 +918,18 @@ impl<'a> Work<'a> {
             )));
         };
         let mut reason = String::new();
-        let mut usage = Map::new();
         for tries in 1..=MAX_VALIDATION_ATTEMPTS {
             at.tries.set(tries);
             let answer = match client.chat_json(&step.model, messages, Some(spec), &|_: Value| {}) {
                 Ok((answer, response)) => {
-                    cost::add_usage(&mut usage, &response.usage);
+                    cost::add_usage(&mut at.usage.borrow_mut(), &response.usage);
                     answer
                 }
                 Err(CliError::Cancelled) => return Err(CallError::Cancelled),
                 Err(error) => return Err(CallError::Failed(error.to_string())),
             };
             match read(&answer) {
-                Ok(found) => return Ok((answer, found, usage)),
+                Ok(found) => return Ok((answer, found)),
                 Err(why) => {
                     self.retried(at, &why);
                     reason = why;
