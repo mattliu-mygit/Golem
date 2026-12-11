@@ -17,7 +17,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use golem_ces::canonical_json;
+use golem_eval::canonical_json;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 

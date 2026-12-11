@@ -11,8 +11,8 @@
 //!                  calls of the same step type that recorded usage, or DRAFT_OUTPUT and
 //!                  JUDGE_OUTPUT
 //! high           × RETRY_ALLOWANCE, for calls that ask again when an answer doesn't fit
-//! dollars        = input × input price + output × output price, from `prices` in
-//!                  data/catalog.json; Devin, Cursor, tool-using steps, and unpriced models
+//! dollars        = input × input price + output × output price, from data/prices.json;
+//!                  Devin, Cursor, tool-using steps, and unpriced models
 //!                  get none
 //! ```
 //!
@@ -21,6 +21,7 @@
 //! show an actual only for Claude steps.
 
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 
 use golem_eval::judges::inference::{JsonSchemaSpec, Message, json_output_contract_messages};
 use golem_eval::tokens::count_tokens;
@@ -31,6 +32,15 @@ use super::Checked;
 use super::dataset::Item;
 use super::plan::{Plan, Step, placeholders};
 use super::prompts;
+
+static PRICES: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../data/prices.json")).expect("price data is JSON")
+});
+
+/// API list prices per million tokens, by `<provider>:<model>` (data/prices.json).
+pub fn prices() -> &'static Value {
+    &PRICES
+}
 
 /// The event the start records with the estimate the user confirmed; the store keeps it when it
 /// drops old events.
@@ -348,7 +358,7 @@ fn price(prices: &Value, step: &Step) -> Option<(f64, f64, String)> {
     ))
 }
 
-/// What the checked plan's calls may spend, given past usage and the catalog's `prices`.
+/// What the checked plan's calls may spend, given past usage and `prices`.
 pub fn estimate(checked: &Checked, past: &Past, prices: &Value) -> Estimate {
     let plan = &checked.plan;
     let items = checked.dataset.items.len();
@@ -725,7 +735,7 @@ mod tests {
     #[test]
     fn an_estimate_counts_calls_tokens_and_dollars_per_step_with_the_defaults() {
         let checked = check_plan(&plan("claude-sonnet-5"));
-        let found = estimate(&checked, &Past::default(), crate::catalog::prices());
+        let found = estimate(&checked, &Past::default(), prices());
         let calls: Vec<(&str, u64)> = found
             .steps
             .iter()
@@ -760,11 +770,7 @@ mod tests {
         let short = step(&found, "short");
         let mut bare = plan("claude-sonnet-5");
         bare["steps"][1]["prompt"] = json!("Shorten this reply: ");
-        let without = estimate(
-            &check_plan(&bare),
-            &Past::default(),
-            crate::catalog::prices(),
-        );
+        let without = estimate(&check_plan(&bare), &Past::default(), prices());
         assert_eq!(
             short.input_tokens.unwrap().low - step(&without, "short").input_tokens.unwrap().low,
             4.0 * 300.0
@@ -805,7 +811,7 @@ mod tests {
             "draft".to_string(),
             (1..=10).map(|n| n * 100).collect(),
         )]));
-        let found = estimate(&checked, &past, crate::catalog::prices());
+        let found = estimate(&checked, &past, prices());
         let draft = step(&found, "draft");
         // The 10th and 90th percentile of 100, 200, ..., 1,000 are 200 and 900.
         assert_eq!(
@@ -831,11 +837,7 @@ mod tests {
         let mut cursor = plan("claude-sonnet-5");
         cursor["steps"][0]["provider"] = json!("cursor");
         cursor["steps"][0]["model"] = json!("gemini-4-neon");
-        let found = estimate(
-            &check_plan(&cursor),
-            &Past::default(),
-            crate::catalog::prices(),
-        );
+        let found = estimate(&check_plan(&cursor), &Past::default(), prices());
         let draft = step(&found, "draft");
         assert_eq!(
             (draft.usd, draft.billing.as_str()),
@@ -865,7 +867,7 @@ mod tests {
         let mut checked = check_plan(&plan("claude-sonnet-5"));
         checked.plan.steps[0].provider = "devin".into();
         checked.plan.steps[0].tools = true;
-        let found = estimate(&checked, &Past::default(), crate::catalog::prices());
+        let found = estimate(&checked, &Past::default(), prices());
         let draft = step(&found, "draft");
         assert_eq!(
             (draft.calls, draft.input_tokens, draft.usd),
@@ -877,7 +879,7 @@ mod tests {
     #[test]
     fn a_resume_estimates_only_the_calls_that_have_not_succeeded() {
         let checked = check_plan(&plan("claude-sonnet-5"));
-        let found = estimate(&checked, &Past::default(), crate::catalog::prices());
+        let found = estimate(&checked, &Past::default(), prices());
         let left = remaining(&found, &BTreeMap::from([("draft".to_string(), 3)]));
         let (before, after) = (step(&found, "draft"), step(&left, "draft"));
         assert_eq!(after.calls, 1);
@@ -935,7 +937,7 @@ mod tests {
     fn estimates_and_actuals_match_the_page_types() {
         use crate::page_types::{ExperimentCostActualResponse, ExperimentCostEstimateResponse};
         let checked = check_plan(&plan("claude-sonnet-5"));
-        let found = estimate(&checked, &Past::default(), crate::catalog::prices());
+        let found = estimate(&checked, &Past::default(), prices());
         serde_json::from_value::<ExperimentCostEstimateResponse>(json!(found)).unwrap();
         let calls = vec![("draft".to_string(), json!({"usage": {"output_tokens": 3}}))];
         let spent = actual(&["draft".to_string()], &calls, false);

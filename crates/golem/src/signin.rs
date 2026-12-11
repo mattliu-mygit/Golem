@@ -21,13 +21,12 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use golem_ces::canonical_json::{INDENTED, INDENTED_ASCII, dumps};
+use golem_eval::canonical_json::{INDENTED, INDENTED_ASCII, dumps};
 use regex::Regex;
 use serde_json::{Value, json};
 
-use crate::cards::DETAIL_LIMIT;
 use crate::failure::{Result, refused};
-use crate::providers::{check_providers, current_sign_in, title, which};
+use crate::providers::{DETAIL_LIMIT, check_providers, current_sign_in, title, which};
 use crate::state::{state_dir, write_atomic};
 use crate::text::{one_line, py_isspace, py_splitlines, py_strip};
 

@@ -1,10 +1,5 @@
-//! Golem's judges (`judges/`): transports, plans, windows, prompts, and one session's panel review.
+//! The model calls experiment steps make: the local CLI clients (`cli`) and the messages, schemas,
+//! and answer parsing they share (`inference`).
 
 pub mod cli;
-pub mod contracts;
-pub mod http;
 pub mod inference;
-pub mod plan;
-pub mod review;
-pub mod sliding;
-pub mod windowing;

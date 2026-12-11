@@ -1,14 +1,14 @@
-//! The pieces of `judges/inference.py` the local CLI judge shares with the HTTP one: schema
-//! specs and the output contract attached to messages, output digests, exact JSON parsing, and
-//! provider text a diagnostic may keep.
+//! The pieces of `judges/inference.py` the local CLI judge uses: schema specs and the output
+//! contract attached to messages, output digests, exact JSON parsing, and provider text a
+//! diagnostic may keep.
 
 use std::sync::LazyLock;
 
-use golem_ces::canonical_json::{Style, dumps};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
-use crate::scorers::py;
+use crate::canonical_json::{Style, dumps};
+use crate::py;
 
 /// A named JSON Schema requested at the model transport boundary (`JsonSchemaSpec`).
 #[derive(Debug, Clone, PartialEq)]
@@ -31,23 +31,6 @@ impl Message {
             content: content.into(),
         }
     }
-}
-
-/// CoreWeave Serverless Inference, which takes bearer W&B auth and `OpenAI-Project`.
-pub const INFERENCE_BASE: &str = "https://api.inference.wandb.ai/v1";
-pub const OPENAI_BASE: &str = "https://api.openai.com/v1";
-pub const DEFAULT_ENTITY: &str = "my-team";
-pub const DEFAULT_PROJECT: &str = "agent-sessions";
-
-/// `INFERENCE_BASE`, or a local stand-in that black-box tests name in
-/// `GOLEM_TEST_INFERENCE_BASE`, so no test reaches the real service.
-pub fn inference_base() -> String {
-    std::env::var("GOLEM_TEST_INFERENCE_BASE").unwrap_or_else(|_| INFERENCE_BASE.into())
-}
-
-/// `OPENAI_BASE`, or the stand-in named in `GOLEM_TEST_OPENAI_BASE`.
-pub fn openai_base() -> String {
-    std::env::var("GOLEM_TEST_OPENAI_BASE").unwrap_or_else(|_| OPENAI_BASE.into())
 }
 
 /// What a judge call answered (`JudgeResponse`).

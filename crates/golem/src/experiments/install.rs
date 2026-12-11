@@ -60,7 +60,7 @@ pub fn install(
     let claude = crate::state::home().join(".claude");
     let skill_dir = claude.join("skills").join(name);
     let skill_file = skill_dir.join("SKILL.md");
-    let date = golem_ces::time::DateTime::now().utc_date();
+    let date = jiff::Timestamp::now().strftime("%Y-%m-%d");
     let backup = claude
         .join("skill-backups")
         .join(format!("{date}-before-{label}"))
@@ -84,7 +84,7 @@ pub fn install(
         "current": std::fs::read_to_string(&skill_file).ok(),
         "new": text,
     });
-    let text_request = confirm::request_text("skill-install", vec![request]);
+    let text_request = confirm::request_text(&request);
     let what = format!("install {arm} from {id} as {name}");
     if !confirm::confirmed("skill-install", &text_request, flags, &what)? {
         return Ok(None);

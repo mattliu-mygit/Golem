@@ -5,8 +5,8 @@
 //! only when the request, built again from what is current, still has that fingerprint; otherwise
 //! the action exits 13 and Prompting Time previews again. `--expect` never reads the saved file.
 
-use golem_ces::canonical_json::{INDENTED, dumps};
-use serde_json::{Map, Value};
+use golem_eval::canonical_json::{INDENTED, dumps};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::failure::{Failure, Result, refused};
@@ -25,45 +25,13 @@ pub struct Flags {
     pub expect: Option<String>,
 }
 
-/// `--print` or `--expect`, or neither for a terminal run with no confirmation.
-#[derive(clap::Args, Debug)]
-#[group(required = false, multiple = false)]
-pub struct OptionalFlags {
-    /// Save the request for Prompting Time's confirmation; nothing runs
-    #[arg(long = "print")]
-    pub print_only: bool,
-    /// Run the request confirmed with this fingerprint
-    #[arg(long, value_name = "FINGERPRINT")]
-    pub expect: Option<String>,
-}
-
-impl OptionalFlags {
-    /// The confirmation flags, or None for a terminal run.
-    pub fn given(&self) -> Option<Flags> {
-        (self.print_only || self.expect.is_some()).then(|| Flags {
-            print_only: self.print_only,
-            expect: self.expect.clone(),
-        })
-    }
-}
-
 pub fn fingerprint(text: &str) -> String {
     hex::encode(Sha256::digest(text.as_bytes()))
 }
 
-/// The text the user confirms: one item's request, or one request that says how many items it
-/// covers and lists each.
-pub fn request_text(action: &str, mut requests: Vec<Value>) -> String {
-    let request = if requests.len() == 1 {
-        requests.remove(0)
-    } else {
-        let mut map = Map::new();
-        map.insert("action".into(), Value::from(action));
-        map.insert("count".into(), Value::from(requests.len()));
-        map.insert("runs".into(), Value::Array(requests));
-        Value::Object(map)
-    };
-    dumps(&request, &INDENTED) + "\n"
+/// The text the user confirms: the request as indented JSON.
+pub fn request_text(request: &Value) -> String {
+    dumps(request, &INDENTED) + "\n"
 }
 
 /// Python's `f"{size:,}"`.
@@ -86,7 +54,7 @@ pub fn confirmed(action: &str, text: &str, flags: &Flags, what: &str) -> Result<
     if size > REQUEST_LIMIT_BYTES {
         return Err(refused(format!(
             "The request to {what} is {} bytes, more than the 1 MiB Prompting Time shows in a \
-             confirmation; check fewer runs or sessions. Nothing ran.",
+             confirmation. Nothing ran.",
             thousands(size)
         )));
     }

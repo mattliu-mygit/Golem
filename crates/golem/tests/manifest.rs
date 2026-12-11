@@ -6,11 +6,6 @@ use serde_json::Value;
 const MANIFEST: &str = include_str!("../../../prompting-time-plugin.json");
 const SCHEMA: &str = include_str!("../../../schemas/prompting-time-plugin.json");
 
-/// The actions whose work has no bound, which keep Prompting Time's 6-hour backstop: a backfill
-/// scores every turn, session, and subagent in a date range of any length. Stopped, it loses
-/// nothing; a second backfill writes only the Scores still missing.
-const UNBOUNDED: [&str; 1] = ["backfill"];
-
 fn manifest() -> Value {
     serde_json::from_str(MANIFEST).unwrap()
 }
@@ -44,13 +39,12 @@ fn the_manifest_fits_prompting_times_schema_and_the_schema_catches_a_bad_time_li
 }
 
 #[test]
-fn each_action_declares_a_time_limit_unless_its_work_is_unbounded() {
+fn each_action_declares_a_time_limit() {
     for action in manifest()["actions"].as_array().unwrap() {
         let name = action["name"].as_str().unwrap();
-        assert_eq!(
-            action.get("timeout_seconds").is_none(),
-            UNBOUNDED.contains(&name),
-            "{name} declares timeout_seconds unless it is unbounded"
+        assert!(
+            action.get("timeout_seconds").is_some(),
+            "{name} declares timeout_seconds"
         );
     }
 }

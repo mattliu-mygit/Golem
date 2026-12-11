@@ -37,12 +37,12 @@ use serde_json::{Map, Value, json};
 
 use super::dataset::Item;
 use super::plan::{Plan, Problem, problem};
-use crate::challenges::runtime::{self, SandboxRuntime};
-use crate::challenges::smol::{
+use crate::smol::machine::{
     Cancelled, CliMachine, ExecError, ExecOptions, ExecResult, MIN_TOOLS_SMOL_VERSION, Machine,
     MachineSpec, machine_name, smol_executable_at_least,
 };
-use crate::challenges::{Failure, safe_error, tar};
+use crate::smol::runtime::{self, SandboxRuntime};
+use crate::smol::{Failure, safe_error, tar};
 
 /// The hosts a machine running Devin may reach.
 ///
@@ -55,7 +55,7 @@ use crate::challenges::{Failure, safe_error, tar};
 pub const DEVIN_HOSTS: [&str; 2] = ["api.devin.ai", "app.devin.ai"];
 
 /// The setting (as the environment variable `settings::apply` sets) naming the sandbox runtime
-/// document, which reflection's paired challenge reads too.
+/// document.
 const RUNTIME_SETTING: &str = "SMOLMACHINES_RUNTIME";
 /// Devin's executable, which the runtime image must provide.
 const DEVIN: &str = "devin";

@@ -2,7 +2,7 @@
 //! (`acp`) with an agent in the harness the settings choose (`harness`), which Golem's daemon
 //! hosts (`host`); the page drives it through plugin actions (`actions`).
 //!
-//! Chats live in the run database, beside runs and experiments: `chats` holds each chat's
+//! Chats live in the run database, beside experiments: `chats` holds each chat's
 //! harness, ACP session, and status, `chat_items` what the chat shows, in order, and
 //! `chat_experiments` the experiments the chat's agent created (`experiment-new` reads
 //! `GOLEM_CHAT_ID`, which the host passes to the harness). The link is a table of its own,
@@ -34,7 +34,7 @@
 //! plan's Markdown, or a question's later questions, as `text`), or `error` (`text`). chat-read
 //! shows each queued message after them as a `queued` item (`queue_id`, `text`, `status` queued).
 //!
-//! These tables share the run database's schema version (`runs::store::SCHEMA_VERSION`): change
+//! These tables share the run database's schema version (`db::SCHEMA_VERSION`): change
 //! them only together with a bump there. A new table needs none, since `CREATE TABLE IF NOT
 //! EXISTS` adds it to an existing database.
 
@@ -42,11 +42,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
-use golem_ces::canonical_json::dumps;
+use golem_eval::canonical_json::dumps;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Map, Value, json};
 
-use crate::runs::store::{SORTED, Store, StoreError, StoreResult, getrandom, now};
+use crate::db::{SORTED, StoreError, StoreResult, getrandom, now};
 
 pub mod acp;
 pub mod actions;
@@ -184,10 +184,10 @@ pub struct ChatStore {
 }
 
 impl ChatStore {
-    /// Opens the run database's chat tables, creating them when they are new; the run store
-    /// first checks the database's schema version.
+    /// Opens the run database's chat tables, creating them when they are new;
+    /// `db::prepare` first checks the database's schema version.
     pub fn open(path: &Path) -> StoreResult<ChatStore> {
-        drop(Store::open(path)?);
+        crate::db::prepare(path)?;
         let connection = Connection::open(path)?;
         connection.busy_timeout(Duration::from_millis(5000))?;
         connection.execute_batch(SCHEMA)?;
@@ -825,17 +825,6 @@ impl ChatStore {
         Ok(())
     }
 
-    /// Whether a chat `claim` holds has a turn under way or about to start.
-    pub fn busy(&self, claim: &str) -> StoreResult<bool> {
-        Ok(self.lock().query_row(
-            &format!(
-                "SELECT EXISTS (SELECT 1 FROM chats WHERE claim = ? AND status IN {UNFINISHED})"
-            ),
-            params![claim],
-            |row| row.get(0),
-        )?)
-    }
-
     /// Releases the chats an earlier daemon claimed. A turn it was running ended with it, since
     /// its harness stopped too, so it ends with an error; a message it hadn't sent waits for this
     /// daemon, whose harness loads the session again. The chats released, by ID.
@@ -1168,8 +1157,6 @@ mod tests {
         assert!(!store.claim("chat-a", "d2").unwrap());
         assert!(store.claim("chat-b", "d1").unwrap());
         assert!(store.list_waiting().unwrap().is_empty());
-        assert!(store.busy("d1").unwrap());
-        assert!(!store.busy("d2").unwrap());
         store.move_status("chat-a", "waiting", "running").unwrap();
         assert_eq!(store.recover().unwrap(), ["chat-a", "chat-b"]);
         assert_eq!(

@@ -583,8 +583,6 @@ dependencies = [
  "bytes",
  "clap",
  "dotenvy",
- "golem-ces",
- "golem-ces-fake",
  "golem-eval",
  "hex",
  "http",
@@ -606,32 +604,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "golem-ces"
-version = "0.2.0"
-dependencies = [
- "base64 0.22.1",
- "hex",
- "regex",
- "serde_json",
- "sha2",
- "ureq",
-]
-
-[[package]]
-name = "golem-ces-fake"
-version = "0.2.0"
-dependencies = [
- "hex",
- "serde_json",
- "sha2",
-]
-
-[[package]]
 name = "golem-eval"
 version = "0.2.0"
 dependencies = [
  "fancy-regex 0.14.0",
- "golem-ces",
  "hex",
  "libc",
  "regex",
@@ -639,7 +615,6 @@ dependencies = [
  "sha2",
  "tempfile",
  "tiktoken-rs",
- "ureq",
 ]
 
 [[package]]

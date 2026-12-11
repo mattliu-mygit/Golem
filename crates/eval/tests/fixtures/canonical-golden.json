@@ -1,0 +1,1348 @@
+{
+ "canonical": [
+  {
+   "input": "0.0",
+   "canonical": "0.0"
+  },
+  {
+   "input": "-0.0",
+   "canonical": "-0.0"
+  },
+  {
+   "input": "1.0",
+   "canonical": "1.0"
+  },
+  {
+   "input": "0.1",
+   "canonical": "0.1"
+  },
+  {
+   "input": "0.5",
+   "canonical": "0.5"
+  },
+  {
+   "input": "0.3333333333333333",
+   "canonical": "0.3333333333333333"
+  },
+  {
+   "input": "0.6666666666666666",
+   "canonical": "0.6666666666666666"
+  },
+  {
+   "input": "1e-05",
+   "canonical": "1e-05"
+  },
+  {
+   "input": "0.0001",
+   "canonical": "0.0001"
+  },
+  {
+   "input": "0.0001234",
+   "canonical": "0.0001234"
+  },
+  {
+   "input": "1000000000000000.0",
+   "canonical": "1000000000000000.0"
+  },
+  {
+   "input": "1e+16",
+   "canonical": "1e+16"
+  },
+  {
+   "input": "1.5e+16",
+   "canonical": "1.5e+16"
+  },
+  {
+   "input": "123456789.123",
+   "canonical": "123456789.123"
+  },
+  {
+   "input": "9007199254740992.0",
+   "canonical": "9007199254740992.0"
+  },
+  {
+   "input": "1e+300",
+   "canonical": "1e+300"
+  },
+  {
+   "input": "5e-324",
+   "canonical": "5e-324"
+  },
+  {
+   "input": "2.2250738585072014e-308",
+   "canonical": "2.2250738585072014e-308"
+  },
+  {
+   "input": "0.875",
+   "canonical": "0.875"
+  },
+  {
+   "input": "100.0",
+   "canonical": "100.0"
+  },
+  {
+   "input": "1e+22",
+   "canonical": "1e+22"
+  },
+  {
+   "input": "1.2345678901234567e+19",
+   "canonical": "1.2345678901234567e+19"
+  },
+  {
+   "input": "-42.25",
+   "canonical": "-42.25"
+  },
+  {
+   "input": "3.141592653589793",
+   "canonical": "3.141592653589793"
+  },
+  {
+   "input": "\"\"",
+   "canonical": "\"\""
+  },
+  {
+   "input": "\"plain\"",
+   "canonical": "\"plain\""
+  },
+  {
+   "input": "\"quote \\\" backslash \\\\ slash /\"",
+   "canonical": "\"quote \\\" backslash \\\\ slash /\""
+  },
+  {
+   "input": "\"new\\nline\\ttab\\rret\\bbs\\ffeed\"",
+   "canonical": "\"new\\nline\\ttab\\rret\\bbs\\ffeed\""
+  },
+  {
+   "input": "\"\\u0000\\u0001\\u001f\"",
+   "canonical": "\"\\u0000\\u0001\\u001f\\u007f\""
+  },
+  {
+   "input": "\"é ü ß\"",
+   "canonical": "\"\\u00e9 \\u00fc \\u00df\""
+  },
+  {
+   "input": "\"中文\"",
+   "canonical": "\"\\u4e2d\\u6587\""
+  },
+  {
+   "input": "\"😀 emoji\"",
+   "canonical": "\"\\ud83d\\ude00 emoji\""
+  },
+  {
+   "input": "\"퟿￿\"",
+   "canonical": "\"\\ud7ff\\ue000\\uffff\""
+  },
+  {
+   "input": "\"𝄞 clef\"",
+   "canonical": "\"\\ud834\\udd1e clef\""
+  },
+  {
+   "input": "{\"b\": 1, \"a\": 2, \"B\": 3}",
+   "canonical": "{\"B\":3,\"a\":2,\"b\":1}"
+  },
+  {
+   "input": "[1, 1.0, true, null]",
+   "canonical": "[1,1.0,true,null]"
+  },
+  {
+   "input": "true",
+   "canonical": "true"
+  },
+  {
+   "input": "{}",
+   "canonical": "{}"
+  },
+  {
+   "input": "9223372036854775807",
+   "canonical": "9223372036854775807"
+  },
+  {
+   "input": "true",
+   "canonical": "true"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "{}",
+   "canonical": "{}"
+  },
+  {
+   "input": "0.6666666666666666",
+   "canonical": "0.6666666666666666"
+  },
+  {
+   "input": "true",
+   "canonical": "true"
+  },
+  {
+   "input": "[{}, null, 9223372036854775807, true]",
+   "canonical": "[{},null,9223372036854775807,true]"
+  },
+  {
+   "input": "\"new\\nline\\ttab\\rret\\bbs\\ffeed\"",
+   "canonical": "\"new\\nline\\ttab\\rret\\bbs\\ffeed\""
+  },
+  {
+   "input": "1.5e+16",
+   "canonical": "1.5e+16"
+  },
+  {
+   "input": "\"퟿￿\"",
+   "canonical": "\"\\ud7ff\\ue000\\uffff\""
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "\"new\\nline\\ttab\\rret\\bbs\\ffeed\"",
+   "canonical": "\"new\\nline\\ttab\\rret\\bbs\\ffeed\""
+  },
+  {
+   "input": "1",
+   "canonical": "1"
+  },
+  {
+   "input": "1",
+   "canonical": "1"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "\"\\u0000\\u0001\\u001f\"",
+   "canonical": "\"\\u0000\\u0001\\u001f\\u007f\""
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "false",
+   "canonical": "false"
+  },
+  {
+   "input": "\"plain\"",
+   "canonical": "\"plain\""
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "100.0",
+   "canonical": "100.0"
+  },
+  {
+   "input": "true",
+   "canonical": "true"
+  },
+  {
+   "input": "\"中文\"",
+   "canonical": "\"\\u4e2d\\u6587\""
+  },
+  {
+   "input": "{\"0\": [], \"Z1\": {\"😀 emoji0\": 0.0001234, \"a1\": null, \"𝄞 clef2\": [false, \"plain\"]}, \"a2\": {\"퟿￿0\": true}}",
+   "canonical": "{\"0\":[],\"Z1\":{\"a1\":null,\"\\ud834\\udd1e clef2\":[false,\"plain\"],\"\\ud83d\\ude00 emoji0\":0.0001234},\"a2\":{\"\\ud7ff\\ue000\\uffff0\":true}}"
+  },
+  {
+   "input": "{}",
+   "canonical": "{}"
+  },
+  {
+   "input": "-42.25",
+   "canonical": "-42.25"
+  },
+  {
+   "input": "-9007199254740992",
+   "canonical": "-9007199254740992"
+  },
+  {
+   "input": "{\"퟿￿0\": 0.875, \"1\": 103060, \"quote \\\" backslash \\\\ slash /2\": true}",
+   "canonical": "{\"1\":103060,\"quote \\\" backslash \\\\ slash /2\":true,\"\\ud7ff\\ue000\\uffff0\":0.875}"
+  },
+  {
+   "input": "\"plain\"",
+   "canonical": "\"plain\""
+  },
+  {
+   "input": "1",
+   "canonical": "1"
+  },
+  {
+   "input": "true",
+   "canonical": "true"
+  },
+  {
+   "input": "false",
+   "canonical": "false"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "{\"😀 emoji0\": {}, \"中文1\": 1e-05, \"😀 emoji2\": [\"new\\nline\\ttab\\rret\\bbs\\ffeed\"]}",
+   "canonical": "{\"\\u4e2d\\u65871\":1e-05,\"\\ud83d\\ude00 emoji0\":{},\"\\ud83d\\ude00 emoji2\":[\"new\\nline\\ttab\\rret\\bbs\\ffeed\"]}"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "\"中文\"",
+   "canonical": "\"\\u4e2d\\u6587\""
+  },
+  {
+   "input": "true",
+   "canonical": "true"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "\"quote \\\" backslash \\\\ slash /\"",
+   "canonical": "\"quote \\\" backslash \\\\ slash /\""
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "\"new\\nline\\ttab\\rret\\bbs\\ffeed\"",
+   "canonical": "\"new\\nline\\ttab\\rret\\bbs\\ffeed\""
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "2.2250738585072014e-308",
+   "canonical": "2.2250738585072014e-308"
+  },
+  {
+   "input": "2147483648",
+   "canonical": "2147483648"
+  },
+  {
+   "input": "0.3333333333333333",
+   "canonical": "0.3333333333333333"
+  },
+  {
+   "input": "\"plain\"",
+   "canonical": "\"plain\""
+  },
+  {
+   "input": "0.0001234",
+   "canonical": "0.0001234"
+  },
+  {
+   "input": "[[123456789.123, null, \"new\\nline\\ttab\\rret\\bbs\\ffeed\", -981515], -1, \"\\u0000\\u0001\\u001f\", [{\"𝄞 clef0\": true, \"é ü ß1\": -9007199254740992, \"plain2\": null}]]",
+   "canonical": "[[123456789.123,null,\"new\\nline\\ttab\\rret\\bbs\\ffeed\",-981515],-1,\"\\u0000\\u0001\\u001f\\u007f\",[{\"plain2\":null,\"\\u00e9 \\u00fc \\u00df1\":-9007199254740992,\"\\ud834\\udd1e clef0\":true}]]"
+  },
+  {
+   "input": "0.5",
+   "canonical": "0.5"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "0.875",
+   "canonical": "0.875"
+  },
+  {
+   "input": "false",
+   "canonical": "false"
+  },
+  {
+   "input": "9223372036854775807",
+   "canonical": "9223372036854775807"
+  },
+  {
+   "input": "{\"é0\": null}",
+   "canonical": "{\"\\u00e90\":null}"
+  },
+  {
+   "input": "\"ᛵₓ៖༊ಣ\"",
+   "canonical": "\"\\u16f5\\u2093\\u17d6\\u0f0a\\u0ca3\""
+  },
+  {
+   "input": "{\"0\": 9223372036854775807, \"plain1\": 0.0001, \"new\\nline\\ttab\\rret\\bbs\\ffeed2\": 2147483648, \"k3\": null}",
+   "canonical": "{\"0\":9223372036854775807,\"k3\":null,\"new\\nline\\ttab\\rret\\bbs\\ffeed2\":2147483648,\"plain1\":0.0001}"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "674956",
+   "canonical": "674956"
+  },
+  {
+   "input": "false",
+   "canonical": "false"
+  },
+  {
+   "input": "[true]",
+   "canonical": "[true]"
+  },
+  {
+   "input": "\"中文\"",
+   "canonical": "\"\\u4e2d\\u6587\""
+  },
+  {
+   "input": "\"ᛚᮠṢഗ༭\"",
+   "canonical": "\"\\u16da\\u1ba0\\u1e62\\u0d17\\u0f2d\""
+  },
+  {
+   "input": "1.2345678901234567e+19",
+   "canonical": "1.2345678901234567e+19"
+  },
+  {
+   "input": "true",
+   "canonical": "true"
+  },
+  {
+   "input": "true",
+   "canonical": "true"
+  },
+  {
+   "input": "1e+22",
+   "canonical": "1e+22"
+  },
+  {
+   "input": "[9223372036854775807, -525489, [-260744, 1], []]",
+   "canonical": "[9223372036854775807,-525489,[-260744,1],[]]"
+  },
+  {
+   "input": "123456789.123",
+   "canonical": "123456789.123"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "{\"中文0\": 9223372036854775807}",
+   "canonical": "{\"\\u4e2d\\u65870\":9223372036854775807}"
+  },
+  {
+   "input": "{}",
+   "canonical": "{}"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "[]",
+   "canonical": "[]"
+  },
+  {
+   "input": "true",
+   "canonical": "true"
+  },
+  {
+   "input": "true",
+   "canonical": "true"
+  },
+  {
+   "input": "{\"quote \\\" backslash \\\\ slash /0\": {\"é0\": -9007199254740992, \"1\": \"\\u0000\\u0001\\u001f\", \"퟿￿2\": {\"0\": \"plain\", \"\\u0000\\u0001\\u001f1\": \"中文\"}, \"a3\": -42.25}, \"퟿￿1\": 1, \"퟿￿2\": [], \"quote \\\" backslash \\\\ slash /3\": -0.0}",
+   "canonical": "{\"quote \\\" backslash \\\\ slash /0\":{\"1\":\"\\u0000\\u0001\\u001f\\u007f\",\"a3\":-42.25,\"\\u00e90\":-9007199254740992,\"\\ud7ff\\ue000\\uffff2\":{\"\\u0000\\u0001\\u001f\\u007f1\":\"\\u4e2d\\u6587\",\"0\":\"plain\"}},\"quote \\\" backslash \\\\ slash /3\":-0.0,\"\\ud7ff\\ue000\\uffff1\":1,\"\\ud7ff\\ue000\\uffff2\":[]}"
+  },
+  {
+   "input": "false",
+   "canonical": "false"
+  },
+  {
+   "input": "[{}, 0.875, 1, 0.6666666666666666]",
+   "canonical": "[{},0.875,1,0.6666666666666666]"
+  },
+  {
+   "input": "true",
+   "canonical": "true"
+  },
+  {
+   "input": "[]",
+   "canonical": "[]"
+  },
+  {
+   "input": "\"中文\"",
+   "canonical": "\"\\u4e2d\\u6587\""
+  },
+  {
+   "input": "0.1",
+   "canonical": "0.1"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "[\"\"]",
+   "canonical": "[\"\"]"
+  },
+  {
+   "input": "1.5e+16",
+   "canonical": "1.5e+16"
+  },
+  {
+   "input": "[null, 0.6666666666666666, 0.6666666666666666]",
+   "canonical": "[null,0.6666666666666666,0.6666666666666666]"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "{\"é0\": []}",
+   "canonical": "{\"\\u00e90\":[]}"
+  },
+  {
+   "input": "5e-324",
+   "canonical": "5e-324"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "true",
+   "canonical": "true"
+  },
+  {
+   "input": "false",
+   "canonical": "false"
+  },
+  {
+   "input": "true",
+   "canonical": "true"
+  },
+  {
+   "input": "[{\"中文0\": false, \"中文1\": -1, \"new\\nline\\ttab\\rret\\bbs\\ffeed2\": [-9007199254740992, false, -134720]}, true, -42.25, 796733]",
+   "canonical": "[{\"new\\nline\\ttab\\rret\\bbs\\ffeed2\":[-9007199254740992,false,-134720],\"\\u4e2d\\u65870\":false,\"\\u4e2d\\u65871\":-1},true,-42.25,796733]"
+  },
+  {
+   "input": "{\"quote \\\" backslash \\\\ slash /0\": 5e-324}",
+   "canonical": "{\"quote \\\" backslash \\\\ slash /0\":5e-324}"
+  },
+  {
+   "input": "[null, \"𝄞 clef\", 4.010517040163981e-08]",
+   "canonical": "[null,\"\\ud834\\udd1e clef\",4.010517040163981e-08]"
+  },
+  {
+   "input": "\"中文\"",
+   "canonical": "\"\\u4e2d\\u6587\""
+  },
+  {
+   "input": "1e+22",
+   "canonical": "1e+22"
+  },
+  {
+   "input": "9223372036854775807",
+   "canonical": "9223372036854775807"
+  },
+  {
+   "input": "1.0",
+   "canonical": "1.0"
+  },
+  {
+   "input": "true",
+   "canonical": "true"
+  },
+  {
+   "input": "-1",
+   "canonical": "-1"
+  },
+  {
+   "input": "\"quote \\\" backslash \\\\ slash /\"",
+   "canonical": "\"quote \\\" backslash \\\\ slash /\""
+  },
+  {
+   "input": "\"\"",
+   "canonical": "\"\""
+  },
+  {
+   "input": "\"퟿￿\"",
+   "canonical": "\"\\ud7ff\\ue000\\uffff\""
+  },
+  {
+   "input": "{\"😀 emoji0\": \"quote \\\" backslash \\\\ slash /\", \"1\": false, \"Z2\": {\"k0\": true, \"plain1\": 7, \"new\\nline\\ttab\\rret\\bbs\\ffeed2\": 0.3333333333333333}}",
+   "canonical": "{\"1\":false,\"Z2\":{\"k0\":true,\"new\\nline\\ttab\\rret\\bbs\\ffeed2\":0.3333333333333333,\"plain1\":7},\"\\ud83d\\ude00 emoji0\":\"quote \\\" backslash \\\\ slash /\"}"
+  },
+  {
+   "input": "\"\\u0000\\u0001\\u001f\"",
+   "canonical": "\"\\u0000\\u0001\\u001f\\u007f\""
+  },
+  {
+   "input": "\"quote \\\" backslash \\\\ slash /\"",
+   "canonical": "\"quote \\\" backslash \\\\ slash /\""
+  },
+  {
+   "input": "0",
+   "canonical": "0"
+  },
+  {
+   "input": "false",
+   "canonical": "false"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "{}",
+   "canonical": "{}"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "1e-05",
+   "canonical": "1e-05"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "\"中文\"",
+   "canonical": "\"\\u4e2d\\u6587\""
+  },
+  {
+   "input": "{\"😀 emoji0\": 0, \"a1\": true, \"Z2\": [null, {\"a0\": true, \"𝄞 clef1\": \"𝄞 clef\", \"é ü ß2\": false, \"new\\nline\\ttab\\rret\\bbs\\ffeed3\": null}, [], 1e-05]}",
+   "canonical": "{\"Z2\":[null,{\"a0\":true,\"new\\nline\\ttab\\rret\\bbs\\ffeed3\":null,\"\\u00e9 \\u00fc \\u00df2\":false,\"\\ud834\\udd1e clef1\":\"\\ud834\\udd1e clef\"},[],1e-05],\"a1\":true,\"\\ud83d\\ude00 emoji0\":0}"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "true",
+   "canonical": "true"
+  },
+  {
+   "input": "\"퟿￿\"",
+   "canonical": "\"\\ud7ff\\ue000\\uffff\""
+  },
+  {
+   "input": "{\"a0\": 695.4909784551044, \"퟿￿1\": 1.5e+16}",
+   "canonical": "{\"a0\":695.4909784551044,\"\\ud7ff\\ue000\\uffff1\":1.5e+16}"
+  },
+  {
+   "input": "[[\"퟿￿\", {\"é0\": 2147483648, \"😀 emoji1\": \"中文\", \"中文2\": \"⦮⋄ҾᐨЎ\", \"\\u0000\\u0001\\u001f3\": \"中文\"}, [123456789.123], [2147483648, false]]]",
+   "canonical": "[[\"\\ud7ff\\ue000\\uffff\",{\"\\u0000\\u0001\\u001f\\u007f3\":\"\\u4e2d\\u6587\",\"\\u00e90\":2147483648,\"\\u4e2d\\u65872\":\"\\u29ae\\u22c4\\u04be\\u1428\\u040e\",\"\\ud83d\\ude00 emoji1\":\"\\u4e2d\\u6587\"},[123456789.123],[2147483648,false]]]"
+  },
+  {
+   "input": "false",
+   "canonical": "false"
+  },
+  {
+   "input": "\"new\\nline\\ttab\\rret\\bbs\\ffeed\"",
+   "canonical": "\"new\\nline\\ttab\\rret\\bbs\\ffeed\""
+  },
+  {
+   "input": "{}",
+   "canonical": "{}"
+  },
+  {
+   "input": "2.2250738585072014e-308",
+   "canonical": "2.2250738585072014e-308"
+  },
+  {
+   "input": "{\"😀 emoji0\": 2147483648, \"\\u0000\\u0001\\u001f1\": 380351, \"quote \\\" backslash \\\\ slash /2\": \"𝄞 clef\"}",
+   "canonical": "{\"\\u0000\\u0001\\u001f\\u007f1\":380351,\"quote \\\" backslash \\\\ slash /2\":\"\\ud834\\udd1e clef\",\"\\ud83d\\ude00 emoji0\":2147483648}"
+  },
+  {
+   "input": "true",
+   "canonical": "true"
+  },
+  {
+   "input": "2.2250738585072014e-308",
+   "canonical": "2.2250738585072014e-308"
+  },
+  {
+   "input": "1000000000000000.0",
+   "canonical": "1000000000000000.0"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "\"new\\nline\\ttab\\rret\\bbs\\ffeed\"",
+   "canonical": "\"new\\nline\\ttab\\rret\\bbs\\ffeed\""
+  },
+  {
+   "input": "{}",
+   "canonical": "{}"
+  },
+  {
+   "input": "\"中文\"",
+   "canonical": "\"\\u4e2d\\u6587\""
+  },
+  {
+   "input": "\"\"",
+   "canonical": "\"\""
+  },
+  {
+   "input": "{\"中文0\": null, \"中文1\": {\"a0\": false, \"\\u0000\\u0001\\u001f1\": 0.5}, \"k2\": false, \"𝄞 clef3\": {\"\\u0000\\u0001\\u001f0\": \"\", \"plain1\": 0.0}}",
+   "canonical": "{\"k2\":false,\"\\u4e2d\\u65870\":null,\"\\u4e2d\\u65871\":{\"\\u0000\\u0001\\u001f\\u007f1\":0.5,\"a0\":false},\"\\ud834\\udd1e clef3\":{\"\\u0000\\u0001\\u001f\\u007f0\":\"\",\"plain1\":0.0}}"
+  },
+  {
+   "input": "true",
+   "canonical": "true"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "2147483648",
+   "canonical": "2147483648"
+  },
+  {
+   "input": "true",
+   "canonical": "true"
+  },
+  {
+   "input": "0.0",
+   "canonical": "0.0"
+  },
+  {
+   "input": "true",
+   "canonical": "true"
+  },
+  {
+   "input": "[-9007199254740992, [{\"k0\": \"plain\", \"1\": null, \"2\": null}, [null, 0.0]], -0.0, 7]",
+   "canonical": "[-9007199254740992,[{\"1\":null,\"2\":null,\"k0\":\"plain\"},[null,0.0]],-0.0,7]"
+  },
+  {
+   "input": "{}",
+   "canonical": "{}"
+  },
+  {
+   "input": "-1",
+   "canonical": "-1"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "[[{\"plain0\": 0.0001234, \"中文1\": 2.2250738585072014e-308, \"k2\": -363401}, false, \"new\\nline\\ttab\\rret\\bbs\\ffeed\", [2.2250738585072014e-308, 1.0, true, false]], {\"k0\": -1}]",
+   "canonical": "[[{\"k2\":-363401,\"plain0\":0.0001234,\"\\u4e2d\\u65871\":2.2250738585072014e-308},false,\"new\\nline\\ttab\\rret\\bbs\\ffeed\",[2.2250738585072014e-308,1.0,true,false]],{\"k0\":-1}]"
+  },
+  {
+   "input": "\"quote \\\" backslash \\\\ slash /\"",
+   "canonical": "\"quote \\\" backslash \\\\ slash /\""
+  },
+  {
+   "input": "-1",
+   "canonical": "-1"
+  },
+  {
+   "input": "\"é ü ß\"",
+   "canonical": "\"\\u00e9 \\u00fc \\u00df\""
+  },
+  {
+   "input": "0.5",
+   "canonical": "0.5"
+  },
+  {
+   "input": "false",
+   "canonical": "false"
+  },
+  {
+   "input": "\"😀 emoji\"",
+   "canonical": "\"\\ud83d\\ude00 emoji\""
+  },
+  {
+   "input": "2147483648",
+   "canonical": "2147483648"
+  },
+  {
+   "input": "true",
+   "canonical": "true"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "{\"😀 emoji0\": [[null], null]}",
+   "canonical": "{\"\\ud83d\\ude00 emoji0\":[[null],null]}"
+  },
+  {
+   "input": "0.0001",
+   "canonical": "0.0001"
+  },
+  {
+   "input": "true",
+   "canonical": "true"
+  },
+  {
+   "input": "[-1, -9007199254740992, -0.0, []]",
+   "canonical": "[-1,-9007199254740992,-0.0,[]]"
+  },
+  {
+   "input": "[]",
+   "canonical": "[]"
+  },
+  {
+   "input": "0",
+   "canonical": "0"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "1e+22",
+   "canonical": "1e+22"
+  },
+  {
+   "input": "false",
+   "canonical": "false"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "[null, [\"é ü ß\", 0]]",
+   "canonical": "[null,[\"\\u00e9 \\u00fc \\u00df\",0]]"
+  },
+  {
+   "input": "\"퟿￿\"",
+   "canonical": "\"\\ud7ff\\ue000\\uffff\""
+  },
+  {
+   "input": "false",
+   "canonical": "false"
+  },
+  {
+   "input": "-1",
+   "canonical": "-1"
+  },
+  {
+   "input": "true",
+   "canonical": "true"
+  },
+  {
+   "input": "[2147483648]",
+   "canonical": "[2147483648]"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "true",
+   "canonical": "true"
+  },
+  {
+   "input": "[0, {\"0\": -9007199254740992, \"é1\": [null, -42.25, null], \"k2\": null}, \"😀 emoji\"]",
+   "canonical": "[0,{\"0\":-9007199254740992,\"k2\":null,\"\\u00e91\":[null,-42.25,null]},\"\\ud83d\\ude00 emoji\"]"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "\"\"",
+   "canonical": "\"\""
+  },
+  {
+   "input": "[0.6666666666666666, {\"k0\": null, \"Z1\": 2.2250738585072014e-308, \"é ü ß2\": 1}, 1e+16, [[false, 9007199254740992.0, null, \"中文\"], \"૏ርܺ⛝⽻\"]]",
+   "canonical": "[0.6666666666666666,{\"Z1\":2.2250738585072014e-308,\"k0\":null,\"\\u00e9 \\u00fc \\u00df2\":1},1e+16,[[false,9007199254740992.0,null,\"\\u4e2d\\u6587\"],\"\\u0acf\\u122d\\u073a\\u26dd\\u2f7b\"]]"
+  },
+  {
+   "input": "[]",
+   "canonical": "[]"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "2147483648",
+   "canonical": "2147483648"
+  },
+  {
+   "input": "2147483648",
+   "canonical": "2147483648"
+  },
+  {
+   "input": "false",
+   "canonical": "false"
+  },
+  {
+   "input": "1e+22",
+   "canonical": "1e+22"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "true",
+   "canonical": "true"
+  },
+  {
+   "input": "true",
+   "canonical": "true"
+  },
+  {
+   "input": "123456789.123",
+   "canonical": "123456789.123"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "{\"a0\": [null, \"new\\nline\\ttab\\rret\\bbs\\ffeed\"], \"\\u0000\\u0001\\u001f1\": null}",
+   "canonical": "{\"\\u0000\\u0001\\u001f\\u007f1\":null,\"a0\":[null,\"new\\nline\\ttab\\rret\\bbs\\ffeed\"]}"
+  },
+  {
+   "input": "{\"0\": null, \"a1\": -519091, \"퟿￿2\": {}}",
+   "canonical": "{\"0\":null,\"a1\":-519091,\"\\ud7ff\\ue000\\uffff2\":{}}"
+  },
+  {
+   "input": "0.5",
+   "canonical": "0.5"
+  },
+  {
+   "input": "false",
+   "canonical": "false"
+  },
+  {
+   "input": "[[false, 9223372036854775807, true, 9223372036854775807], null, \"plain\", {}]",
+   "canonical": "[[false,9223372036854775807,true,9223372036854775807],null,\"plain\",{}]"
+  },
+  {
+   "input": "0.3333333333333333",
+   "canonical": "0.3333333333333333"
+  },
+  {
+   "input": "1.2345678901234567e+19",
+   "canonical": "1.2345678901234567e+19"
+  },
+  {
+   "input": "{\"plain0\": [true, [], {\"k0\": \"😀 emoji\", \"quote \\\" backslash \\\\ slash /1\": false, \"𝄞 clef2\": 2147483648}], \"😀 emoji1\": []}",
+   "canonical": "{\"plain0\":[true,[],{\"k0\":\"\\ud83d\\ude00 emoji\",\"quote \\\" backslash \\\\ slash /1\":false,\"\\ud834\\udd1e clef2\":2147483648}],\"\\ud83d\\ude00 emoji1\":[]}"
+  },
+  {
+   "input": "{\"中文0\": -9007199254740992, \"😀 emoji1\": -1}",
+   "canonical": "{\"\\u4e2d\\u65870\":-9007199254740992,\"\\ud83d\\ude00 emoji1\":-1}"
+  },
+  {
+   "input": "{}",
+   "canonical": "{}"
+  },
+  {
+   "input": "[\"é ü ß\"]",
+   "canonical": "[\"\\u00e9 \\u00fc \\u00df\"]"
+  },
+  {
+   "input": "[-1]",
+   "canonical": "[-1]"
+  },
+  {
+   "input": "-1",
+   "canonical": "-1"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "1e-05",
+   "canonical": "1e-05"
+  },
+  {
+   "input": "\"𝄞 clef\"",
+   "canonical": "\"\\ud834\\udd1e clef\""
+  },
+  {
+   "input": "9223372036854775807",
+   "canonical": "9223372036854775807"
+  },
+  {
+   "input": "[]",
+   "canonical": "[]"
+  },
+  {
+   "input": "123456789.123",
+   "canonical": "123456789.123"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "\"😀 emoji\"",
+   "canonical": "\"\\ud83d\\ude00 emoji\""
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "2.61018000000659e-13",
+   "canonical": "2.61018000000659e-13"
+  },
+  {
+   "input": "{\"中文0\": \"ɡС➨ᢡ⼑\"}",
+   "canonical": "{\"\\u4e2d\\u65870\":\"\\u0261\\u0421\\u27a8\\u18a1\\u2f11\"}"
+  },
+  {
+   "input": "1.0",
+   "canonical": "1.0"
+  },
+  {
+   "input": "[]",
+   "canonical": "[]"
+  },
+  {
+   "input": "\"\"",
+   "canonical": "\"\""
+  },
+  {
+   "input": "9223372036854775807",
+   "canonical": "9223372036854775807"
+  },
+  {
+   "input": "-42.25",
+   "canonical": "-42.25"
+  },
+  {
+   "input": "{\"Z0\": null}",
+   "canonical": "{\"Z0\":null}"
+  },
+  {
+   "input": "\"quote \\\" backslash \\\\ slash /\"",
+   "canonical": "\"quote \\\" backslash \\\\ slash /\""
+  },
+  {
+   "input": "[1, \"😀 emoji\", -9007199254740992]",
+   "canonical": "[1,\"\\ud83d\\ude00 emoji\",-9007199254740992]"
+  },
+  {
+   "input": "1.2345678901234567e+19",
+   "canonical": "1.2345678901234567e+19"
+  },
+  {
+   "input": "-9007199254740992",
+   "canonical": "-9007199254740992"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "2147483648",
+   "canonical": "2147483648"
+  },
+  {
+   "input": "1e+22",
+   "canonical": "1e+22"
+  },
+  {
+   "input": "\"plain\"",
+   "canonical": "\"plain\""
+  },
+  {
+   "input": "false",
+   "canonical": "false"
+  },
+  {
+   "input": "{\"퟿￿0\": 2147483648, \"中文1\": 1e+22, \"\\u0000\\u0001\\u001f2\": true, \"𝄞 clef3\": \"퟿￿\"}",
+   "canonical": "{\"\\u0000\\u0001\\u001f\\u007f2\":true,\"\\u4e2d\\u65871\":1e+22,\"\\ud7ff\\ue000\\uffff0\":2147483648,\"\\ud834\\udd1e clef3\":\"\\ud7ff\\ue000\\uffff\"}"
+  },
+  {
+   "input": "\"new\\nline\\ttab\\rret\\bbs\\ffeed\"",
+   "canonical": "\"new\\nline\\ttab\\rret\\bbs\\ffeed\""
+  },
+  {
+   "input": "false",
+   "canonical": "false"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "123456789.123",
+   "canonical": "123456789.123"
+  },
+  {
+   "input": "849664",
+   "canonical": "849664"
+  },
+  {
+   "input": "0.3333333333333333",
+   "canonical": "0.3333333333333333"
+  },
+  {
+   "input": "[null, {\"𝄞 clef0\": \"⏝ᣙ⃽νⰇ\", \"中文1\": true}, [[], false, {\"中文0\": 0.0001234, \"é ü ß1\": 1e-05, \"\\u0000\\u0001\\u001f2\": 872551, \"é3\": null}, 0]]",
+   "canonical": "[null,{\"\\u4e2d\\u65871\":true,\"\\ud834\\udd1e clef0\":\"\\u23dd\\u18d9\\u20fd\\u03bd\\u2c07\"},[[],false,{\"\\u0000\\u0001\\u001f\\u007f2\":872551,\"\\u00e9 \\u00fc \\u00df1\":1e-05,\"\\u00e93\":null,\"\\u4e2d\\u65870\":0.0001234},0]]"
+  },
+  {
+   "input": "-9007199254740992",
+   "canonical": "-9007199254740992"
+  },
+  {
+   "input": "9007199254740992.0",
+   "canonical": "9007199254740992.0"
+  },
+  {
+   "input": "{}",
+   "canonical": "{}"
+  },
+  {
+   "input": "90506746.14837165",
+   "canonical": "90506746.14837165"
+  },
+  {
+   "input": "\"\"",
+   "canonical": "\"\""
+  },
+  {
+   "input": "{\"Z0\": null, \"中文1\": -9007199254740992, \"new\\nline\\ttab\\rret\\bbs\\ffeed2\": 9223372036854775807}",
+   "canonical": "{\"Z0\":null,\"new\\nline\\ttab\\rret\\bbs\\ffeed2\":9223372036854775807,\"\\u4e2d\\u65871\":-9007199254740992}"
+  },
+  {
+   "input": "true",
+   "canonical": "true"
+  },
+  {
+   "input": "-9007199254740992",
+   "canonical": "-9007199254740992"
+  },
+  {
+   "input": "2147483648",
+   "canonical": "2147483648"
+  },
+  {
+   "input": "7",
+   "canonical": "7"
+  },
+  {
+   "input": "[[null, 370134.413635263], 7, 1]",
+   "canonical": "[[null,370134.413635263],7,1]"
+  },
+  {
+   "input": "7",
+   "canonical": "7"
+  },
+  {
+   "input": "{}",
+   "canonical": "{}"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "false",
+   "canonical": "false"
+  },
+  {
+   "input": "false",
+   "canonical": "false"
+  },
+  {
+   "input": "true",
+   "canonical": "true"
+  },
+  {
+   "input": "true",
+   "canonical": "true"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "{\"Z0\": -9007199254740992}",
+   "canonical": "{\"Z0\":-9007199254740992}"
+  },
+  {
+   "input": "[null, 0.875, null]",
+   "canonical": "[null,0.875,null]"
+  },
+  {
+   "input": "{\"é0\": [[], {\"a0\": null, \"é ü ß1\": 2147483648, \"new\\nline\\ttab\\rret\\bbs\\ffeed2\": \"中文\"}, true, [\"\", \"😀 emoji\", false]], \"k1\": [], \"\\u0000\\u0001\\u001f2\": [], \"😀 emoji3\": \"𝄞 clef\"}",
+   "canonical": "{\"\\u0000\\u0001\\u001f\\u007f2\":[],\"k1\":[],\"\\u00e90\":[[],{\"a0\":null,\"new\\nline\\ttab\\rret\\bbs\\ffeed2\":\"\\u4e2d\\u6587\",\"\\u00e9 \\u00fc \\u00df1\":2147483648},true,[\"\",\"\\ud83d\\ude00 emoji\",false]],\"\\ud83d\\ude00 emoji3\":\"\\ud834\\udd1e clef\"}"
+  },
+  {
+   "input": "{\"é0\": \"quote \\\" backslash \\\\ slash /\", \"1\": 5e-324, \"2\": 1e+16}",
+   "canonical": "{\"1\":5e-324,\"2\":1e+16,\"\\u00e90\":\"quote \\\" backslash \\\\ slash /\"}"
+  },
+  {
+   "input": "[false, -9007199254740992]",
+   "canonical": "[false,-9007199254740992]"
+  },
+  {
+   "input": "[\"new\\nline\\ttab\\rret\\bbs\\ffeed\", -1]",
+   "canonical": "[\"new\\nline\\ttab\\rret\\bbs\\ffeed\",-1]"
+  },
+  {
+   "input": "\"𝄞 clef\"",
+   "canonical": "\"\\ud834\\udd1e clef\""
+  },
+  {
+   "input": "9007199254740992.0",
+   "canonical": "9007199254740992.0"
+  },
+  {
+   "input": "false",
+   "canonical": "false"
+  },
+  {
+   "input": "false",
+   "canonical": "false"
+  },
+  {
+   "input": "{\"é0\": null}",
+   "canonical": "{\"\\u00e90\":null}"
+  },
+  {
+   "input": "-42.25",
+   "canonical": "-42.25"
+  },
+  {
+   "input": "[[\"plain\", [0.875], false]]",
+   "canonical": "[[\"plain\",[0.875],false]]"
+  },
+  {
+   "input": "9223372036854775807",
+   "canonical": "9223372036854775807"
+  },
+  {
+   "input": "\"é ü ß\"",
+   "canonical": "\"\\u00e9 \\u00fc \\u00df\""
+  },
+  {
+   "input": "1e+300",
+   "canonical": "1e+300"
+  },
+  {
+   "input": "{\"é ü ß0\": true}",
+   "canonical": "{\"\\u00e9 \\u00fc \\u00df0\":true}"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "{\"new\\nline\\ttab\\rret\\bbs\\ffeed0\": 2147483648, \"\\u0000\\u0001\\u001f1\": 0.0, \"中文2\": 0.6666666666666666, \"quote \\\" backslash \\\\ slash /3\": {\"中文0\": true, \"quote \\\" backslash \\\\ slash /1\": null, \"é ü ß2\": {\"𝄞 clef0\": \"new\\nline\\ttab\\rret\\bbs\\ffeed\"}}}",
+   "canonical": "{\"\\u0000\\u0001\\u001f\\u007f1\":0.0,\"new\\nline\\ttab\\rret\\bbs\\ffeed0\":2147483648,\"quote \\\" backslash \\\\ slash /3\":{\"quote \\\" backslash \\\\ slash /1\":null,\"\\u00e9 \\u00fc \\u00df2\":{\"\\ud834\\udd1e clef0\":\"new\\nline\\ttab\\rret\\bbs\\ffeed\"},\"\\u4e2d\\u65870\":true},\"\\u4e2d\\u65872\":0.6666666666666666}"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "\"\\u0000\\u0001\\u001f\"",
+   "canonical": "\"\\u0000\\u0001\\u001f\\u007f\""
+  },
+  {
+   "input": "-9007199254740992",
+   "canonical": "-9007199254740992"
+  },
+  {
+   "input": "false",
+   "canonical": "false"
+  },
+  {
+   "input": "\"中文\"",
+   "canonical": "\"\\u4e2d\\u6587\""
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "0.875",
+   "canonical": "0.875"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "[{}, null, \"é ü ß\", \"𝄞 clef\"]",
+   "canonical": "[{},null,\"\\u00e9 \\u00fc \\u00df\",\"\\ud834\\udd1e clef\"]"
+  },
+  {
+   "input": "{\"0\": \"plain\", \"😀 emoji1\": -35758, \"quote \\\" backslash \\\\ slash /2\": 9223372036854775807, \"3\": true}",
+   "canonical": "{\"0\":\"plain\",\"3\":true,\"quote \\\" backslash \\\\ slash /2\":9223372036854775807,\"\\ud83d\\ude00 emoji1\":-35758}"
+  },
+  {
+   "input": "[{\"plain0\": null, \"é1\": \"new\\nline\\ttab\\rret\\bbs\\ffeed\"}, [1e-05]]",
+   "canonical": "[{\"plain0\":null,\"\\u00e91\":\"new\\nline\\ttab\\rret\\bbs\\ffeed\"},[1e-05]]"
+  },
+  {
+   "input": "true",
+   "canonical": "true"
+  },
+  {
+   "input": "{\"quote \\\" backslash \\\\ slash /0\": 1.0, \"\\u0000\\u0001\\u001f1\": 5e-324}",
+   "canonical": "{\"\\u0000\\u0001\\u001f\\u007f1\":5e-324,\"quote \\\" backslash \\\\ slash /0\":1.0}"
+  },
+  {
+   "input": "null",
+   "canonical": "null"
+  },
+  {
+   "input": "-0.0",
+   "canonical": "-0.0"
+  }
+ ]
+}

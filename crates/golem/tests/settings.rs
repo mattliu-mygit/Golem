@@ -1,20 +1,47 @@
-//! `get-settings`, `save-settings`, and `stage-key` (ported from `tests/plugin/test_settings.py`
-//! and the staging cases of `tests/plugin/test_keys.py`).
+//! `get-settings` and `save-settings` (ported from `tests/plugin/test_settings.py`).
 
 mod common;
-
-use std::time::{Duration, SystemTime};
 
 use common::*;
 use serde_json::json;
 
 #[test]
-fn get_settings_prints_blank_fields_and_the_default_port() {
+fn get_settings_prints_blank_fields_and_export_off() {
     let plugin = Plugin::new();
     assert_eq!(
         plugin.run(&["get-settings"]).out,
-        "{\"run_db\": \"\", \"target_registry\": \"\", \"sandbox_runtime\": \"\", \"alert_webhook\": \"\", \"otel_export\": \"off\", \"otel_export_content\": \"off\", \"port\": 8787, \"ces\": {\"url\": \"\", \"scope_ref\": \"\", \"dataset_id\": \"\"}, \"models\": {\"judges\": [], \"ab_judges\": [], \"proposal_writer\": \"\", \"proposal_evaluator\": \"\"}}\n"
+        "{\"run_db\": \"\", \"sandbox_runtime\": \"\", \"otel_export\": \"off\", \"otel_export_content\": \"off\"}\n"
     );
+}
+
+#[test]
+fn retired_settings_are_skipped_when_read_and_dropped_at_the_next_save() {
+    let plugin = Plugin::new();
+    let old = json!({
+        "run_db": "",
+        "target_registry": "/x/targets.json",
+        "alert_webhook": "",
+        "port": 8787,
+        "ces": {"url": "", "scope_ref": "", "dataset_id": ""},
+        "models": {"judges": ["devin:claude-sonnet-5-medium"]},
+        "chat_harness": "codex",
+    });
+    plugin.write_state("settings.json", &old);
+    let read = plugin.run(&["get-settings"]).json();
+    assert_eq!(
+        read,
+        json!({"run_db": "", "sandbox_runtime": "", "otel_export": "off", "otel_export_content": "off", "chat_harness": "codex"})
+    );
+    let saved = plugin
+        .run(&["save-settings", r#"{"otel_export": "on"}"#])
+        .json();
+    let file = std::fs::read_to_string(plugin.state().join("settings.json")).unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&file).unwrap(),
+        saved
+    );
+    assert!(saved.get("models").is_none() && saved.get("port").is_none());
+    assert_eq!(saved["chat_harness"], "codex");
 }
 
 #[test]
@@ -22,10 +49,14 @@ fn the_first_run_moves_the_state_folder_from_its_old_monopole_name() {
     let plugin = Plugin::new();
     let old = plugin.folder.path().join("state").join("monopole");
     std::fs::create_dir_all(&old).unwrap();
-    std::fs::write(old.join("settings.json"), json!({"port": 8790}).to_string()).unwrap();
+    std::fs::write(
+        old.join("settings.json"),
+        json!({"otel_export": "on"}).to_string(),
+    )
+    .unwrap();
 
     let first = plugin.run(&["get-settings"]);
-    assert_eq!(first.json()["port"], 8790);
+    assert_eq!(first.json()["otel_export"], "on");
     assert!(
         first.err.contains("moved the state folder"),
         "{}",
@@ -34,26 +65,23 @@ fn the_first_run_moves_the_state_folder_from_its_old_monopole_name() {
     assert!(!old.exists());
     assert!(plugin.state().join("settings.json").is_file());
     let second = plugin.run(&["get-settings"]);
-    assert_eq!(second.json()["port"], 8790);
+    assert_eq!(second.json()["otel_export"], "on");
     assert_eq!(second.err, "");
 }
 
 #[test]
 fn save_settings_merges_the_changed_fields_and_the_run_db_setting_wins() {
     let plugin = Plugin::new();
-    let registry = plugin.folder.path().join("targets.json");
-    std::fs::write(&registry, "{}").unwrap();
-    let first = json!({"target_registry": registry, "port": 8790}).to_string();
+    let runtime = plugin.folder.path().join("runtime.json");
+    std::fs::write(&runtime, "{}").unwrap();
+    let first = json!({"sandbox_runtime": runtime, "otel_export": "on"}).to_string();
     assert_eq!(plugin.run(&["save-settings", &first]).code, 0);
     let other_db = plugin.folder.path().join("v11.db");
-    let second = json!({"ces": {"dataset_id": " dataset-1 "}, "run_db": other_db}).to_string();
+    let second = json!({"otel_export_content": "on", "run_db": other_db}).to_string();
     let saved = plugin.run(&["save-settings", &second]).json();
-    assert_eq!(saved["target_registry"], json!(registry));
-    assert_eq!(saved["port"], 8790);
-    assert_eq!(
-        saved["ces"],
-        json!({"url": "", "scope_ref": "", "dataset_id": "dataset-1"})
-    );
+    assert_eq!(saved["sandbox_runtime"], json!(runtime));
+    assert_eq!(saved["otel_export"], "on");
+    assert_eq!(saved["otel_export_content"], "on");
     let file = std::fs::read_to_string(plugin.state().join("settings.json")).unwrap();
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&file).unwrap(),
@@ -61,29 +89,24 @@ fn save_settings_merges_the_changed_fields_and_the_run_db_setting_wins() {
     );
     assert!(file.starts_with("{\n  \"run_db\": "));
     assert_eq!(plugin.run(&["get-settings"]).json(), saved);
-    // The run_db setting names a database that doesn't exist yet: no runs, nothing created.
-    assert_eq!(plugin.run(&["runs"]).json()["runs"], json!([]));
-    assert!(!other_db.exists());
+    // The run_db setting names a database that doesn't exist yet: experiments makes it, empty.
+    assert_eq!(
+        plugin.run(&["experiments"]).json()["experiments"],
+        json!([])
+    );
+    assert!(other_db.exists());
 }
 
 #[test]
 fn save_settings_refuses_what_does_not_fit_and_keeps_the_saved_file() {
     let plugin = Plugin::new();
     for (changes, message) in [
-        (json!({"port": 0}), "port must be"),
-        (json!({"port": true}), "port must be"),
-        (json!({"port": "x"}), "port must be a whole number"),
-        (json!({"port": 8787.0}), "port must be"),
         (
-            json!({"target_registry": "/no/such/file.json"}),
+            json!({"sandbox_runtime": "/no/such/file.json"}),
             "not a file",
         ),
-        (json!({"ces": {"region": "x"}}), "ces.region"),
         (json!({"surprise": 1}), "not one of Golem's settings"),
-        (
-            json!({"alert_webhook": "http://x"}),
-            "alert_webhook must be blank or an https:// URL",
-        ),
+        (json!({"port": 8787}), "not one of Golem's settings"),
         (
             json!({"otel_export": true}),
             "otel_export must be off or on",
@@ -97,34 +120,6 @@ fn save_settings_refuses_what_does_not_fit_and_keeps_the_saved_file() {
             "otel_export_content must be off or on",
         ),
         (json!([1]), "the settings must be a JSON object"),
-        (
-            json!({"models": {"judges": "wandb:GLM-5.3"}}),
-            "models.judges must be a list",
-        ),
-        (
-            json!({"models": {"proposal_writer": ["x"]}}),
-            "models.proposal_writer must be a model ID",
-        ),
-        (
-            json!({"models": {"writer": ""}}),
-            "models.writer is not one of",
-        ),
-        (
-            json!({"models": {"judges": ["wandb:GLM-5.3", "wandb:GLM-5.3"]}}),
-            "models.judges names wandb:GLM-5.3 twice",
-        ),
-        (
-            json!({"models": {"ab_judges": ["a", "b", "c", "d"]}}),
-            "names at most three models",
-        ),
-        (
-            json!({"models": {"proposal_evaluator": "devin:claude-sonnet-6"}}),
-            "which is not in the model catalog",
-        ),
-        (
-            json!({"models": {"proposal_writer": "devin:claude-sonnet-5-medium"}}),
-            "which can't be a proposal writer",
-        ),
         (json!({"chat_harness": "gpt"}), "chat_harness must be"),
         (
             json!({"chat_harness": "custom"}),
@@ -141,17 +136,6 @@ fn save_settings_refuses_what_does_not_fit_and_keeps_the_saved_file() {
         assert!(refused.err.contains(message), "{changes}: {}", refused.err);
         assert!(!plugin.state().join("settings.json").exists());
     }
-}
-
-#[test]
-fn save_settings_keeps_model_ids_trimmed_and_drops_blank_lines() {
-    let plugin = Plugin::new();
-    let changes = json!({"models": {"judges": [" devin:claude-sonnet-5-medium ", "", "codex:gpt-5.6-sol"], "proposal_writer": " "}});
-    let saved = plugin.run(&["save-settings", &changes.to_string()]).json();
-    assert_eq!(
-        saved["models"],
-        json!({"judges": ["devin:claude-sonnet-5-medium", "codex:gpt-5.6-sol"], "ab_judges": [], "proposal_writer": "", "proposal_evaluator": ""})
-    );
 }
 
 #[test]
@@ -188,72 +172,4 @@ fn unreadable_saved_settings_stop_every_action() {
     let refused = plugin.run(&["status"]);
     assert_eq!(refused.code, 2);
     assert!(refused.err.contains("is not readable JSON"));
-}
-
-#[test]
-fn stage_key_holds_the_key_in_a_600_file_and_never_prints_it() {
-    use std::os::unix::fs::PermissionsExt;
-    let plugin = Plugin::new();
-    let staged = plugin.run(&["stage-key", "--item", "openai", "--key", " sk-test "]);
-    assert_eq!(staged.json(), json!({"format": 1, "staged": "openai"}));
-    assert!(!staged.out.contains("sk-test"));
-    let path = plugin.state().join("staged-openai-key");
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), "sk-test\n");
-    assert_eq!(
-        std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
-        0o600
-    );
-}
-
-#[test]
-fn an_empty_key_one_with_spaces_or_an_unknown_provider_is_refused() {
-    let plugin = Plugin::new();
-    let empty = plugin.run(&["stage-key", "--item", "wandb", "--key", "  "]);
-    assert_eq!(
-        (empty.code, empty.err.trim()),
-        (1, "No key given; nothing saved.")
-    );
-    let spaced = plugin.run(&["stage-key", "--item", "wandb", "--key", "a b"]);
-    assert_eq!(
-        (spaced.code, spaced.err.trim()),
-        (1, "A key has no spaces; nothing saved.")
-    );
-    assert_eq!(
-        plugin
-            .run(&["stage-key", "--item", "claude", "--key", "k"])
-            .code,
-        2
-    );
-}
-
-#[test]
-fn stage_key_and_status_delete_a_held_key_the_page_abandoned() {
-    let plugin = Plugin::new();
-    std::fs::create_dir_all(plugin.state()).unwrap();
-    let stale = plugin.state().join("staged-wandb-key");
-    let fresh = plugin.state().join("staged-openai-key");
-    for path in [&stale, &fresh] {
-        std::fs::write(path, "k\n").unwrap();
-    }
-    let old = SystemTime::now() - Duration::from_secs(301);
-    std::fs::File::options()
-        .write(true)
-        .open(&stale)
-        .unwrap()
-        .set_modified(old)
-        .unwrap();
-    assert_eq!(plugin.run(&["status"]).code, 0);
-    assert!(!stale.exists());
-    assert!(fresh.exists());
-    std::fs::File::options()
-        .write(true)
-        .open(&fresh)
-        .unwrap()
-        .set_modified(old)
-        .unwrap();
-    plugin
-        .run(&["stage-key", "--item", "wandb", "--key", "new"])
-        .json();
-    assert!(!fresh.exists());
-    assert!(stale.exists());
 }
