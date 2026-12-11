@@ -14,15 +14,22 @@ import { Suggestions } from "./Suggestions";
 import { STATUS_WORDS } from "./words";
 
 /** One hill climb, once experiment-status for it is read: on its own page, or `embedded` beside
- * the chat whose agent made it, where the chat page shows a failed read. `onOpenLarger` shows a
- * result's chart in the page's own larger place, as the chat page's right side does. */
+ * the chat whose agent made it, where the chat's panel shows a failed read above it. `onOpenLarger`
+ * shows a result's chart in the page's own larger place, as the chat page's right side does. */
 export function ExperimentPage(props: { store: PageStore; experimentId: string; embedded?: boolean; onOpenLarger?: (view: View) => void }) {
   const store = props.store;
   return (
     <Show
       when={store.state.experiment?.detail.experiment_id === props.experimentId ? store.state.experiment : null}
       fallback={
-        <Show when={!props.embedded && store.state.loadError} fallback={<p class="m-hint" role="status">Reading the hill climb…</p>}>
+        <Show
+          when={props.embedded ? null : store.state.loadError}
+          fallback={
+            <Show when={!(props.embedded && store.state.chatPanelError)}>
+              <p class="m-hint" role="status">Reading the hill climb…</p>
+            </Show>
+          }
+        >
           {(error) => (
             <p class="m-error" role="alert">
               {error()}
