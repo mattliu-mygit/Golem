@@ -1,5 +1,6 @@
 import { createRoot, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as fixtures from "./fixtures";
 import { CallError, type PageMessage } from "./protocol";
 import { createPageStore, HOLD_MS } from "./store";
 
@@ -109,5 +110,57 @@ describe("the page store", () => {
     } finally {
       root.removeAttribute("data-theme");
     }
+  });
+
+  // Prompting Time runs a page's calls at once, so their replies can land in any order.
+  describe("reads that reply out of order", () => {
+    const settle = async () => {
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+      flush();
+    };
+    const run = (status: string) => ({ format: 1, run: { ...fixtures.detail(fixtures.cards()[0]), run_id: "run-1", status } });
+    const runs = (ids: string[]) => ({ format: 1, runs: ids.map((run_id) => ({ ...fixtures.cards()[0], run_id })) });
+
+    it("keeps the newer of two reads of the open run when the older replies last", async () => {
+      const { send, lastCall, store } = storeWithHost();
+      send({ type: "open", route: "/runs/run-1" });
+      const older = lastCall("run");
+      send({ type: "changed", files: ["runs-changed"] });
+      const newer = lastCall("run");
+      send({ type: "result", reply_to: newer, json: run("complete") });
+      await settle();
+      send({ type: "result", reply_to: older, json: run("scoring") });
+      await settle();
+      expect(store.state.run?.status).toBe("complete");
+    });
+
+    it("keeps the newer of two reads of the run list when the older replies last", async () => {
+      const { send, lastCall, store } = storeWithHost();
+      send({ type: "open", route: "/" });
+      const older = lastCall("runs");
+      send({ type: "changed", files: ["runs-changed"] });
+      const newer = lastCall("runs");
+      send({ type: "result", reply_to: newer, json: runs(["run-new", "run-1"]) });
+      await settle();
+      send({ type: "result", reply_to: older, json: runs(["run-1"]) });
+      await settle();
+      expect(store.state.runs?.runs.map((card) => card.run_id)).toEqual(["run-new", "run-1"]);
+    });
+
+    it("drops a read of a route the user left, and of a span the user changed", async () => {
+      const { send, lastCall, store } = storeWithHost();
+      send({ type: "open", route: "/runs/run-1" });
+      const left = lastCall("run");
+      send({ type: "open", route: "/runs/run-2" });
+      send({ type: "result", reply_to: left, json: run("complete") });
+      await settle();
+      expect(store.state.run).toBeNull();
+
+      const today = lastCall("runs");
+      store.setSpan("all");
+      send({ type: "result", reply_to: today, json: runs(["run-1"]) });
+      await settle();
+      expect(store.state.runs).toBeNull();
+    });
   });
 });
