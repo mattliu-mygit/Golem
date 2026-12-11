@@ -38,6 +38,9 @@ const FINAL_ARCHIVE: &str = "/root/.golem-final-workspace.tar";
 const MAX_TRANSCRIPT_CHARACTERS: usize = 200_000;
 const MAX_PROCESS_OUTPUT_BYTES: u64 = 200_000;
 const MIN_SMOL_VERSION: (u32, u32, u32) = (1, 6, 13);
+/// The oldest Smol CLI Golem has branched machines with (`machine start --branchable`,
+/// `machine branch`); which release introduced branching was not checked.
+pub const MIN_BRANCHING_SMOL_VERSION: (u32, u32, u32) = (1, 32, 2);
 const FILE_CHUNK_BYTES: usize = 90 * 1024;
 const FILE_WRITE_BATCH_CHUNKS: usize = 6;
 const FILE_TRANSFER_ATTEMPTS: usize = 3;
@@ -111,20 +114,15 @@ pub trait Machine: Send + Sync {
     fn delete(&self) -> Result<(), String>;
 }
 
-/// How the guest may use a shared host folder.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Access {
-    ReadOnly,
-    ReadWrite,
-}
-
-/// What a new machine gets besides its image and network: memory, shared host folders
-/// (host path, guest path, access), and the only hosts it may reach.
+/// What a new machine gets besides its image and network: memory, read-only shared host
+/// folders (host path, guest path), the only hosts it may reach, and whether it starts as a
+/// source that `CliMachine::branch` copies. A branch keeps its source's folders and hosts.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MachineSpec {
     pub memory_mib: Option<u64>,
-    pub volumes: Vec<(PathBuf, String, Access)>,
+    pub volumes: Vec<(PathBuf, String)>,
     pub allow_hosts: Vec<String>,
+    pub branchable: bool,
 }
 
 /// Creates and starts a machine: its name, image, and whether it has network.
@@ -637,20 +635,28 @@ impl PairRunner for SmolRunner {
 static SMOL_VERSION: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^smol (\d+)\.(\d+)\.(\d+)\b").unwrap());
 
-/// Smol CLI 1.6.13 or newer; 1.32 appends "(engine smolvm ...)".
-pub fn validate_smol_version(text: &str) -> Result<(), String> {
+/// Smol CLI `min` or newer; 1.32 appends "(engine smolvm ...)".
+pub fn validate_smol_version(text: &str, min: (u32, u32, u32)) -> Result<(), String> {
     let found = SMOL_VERSION.captures(text).map(|c| {
         let part = |i: usize| c[i].parse::<u32>().unwrap_or(0);
         (part(1), part(2), part(3))
     });
     match found {
-        Some(version) if version >= MIN_SMOL_VERSION => Ok(()),
-        _ => Err("Smol CLI 1.6.13 or newer is required".into()),
+        Some(version) if version >= min => Ok(()),
+        _ => Err(format!(
+            "Smol CLI {}.{}.{} or newer is required",
+            min.0, min.1, min.2
+        )),
     }
 }
 
 /// The `smol` on `PATH`, else `~/.local/bin/smol`, at a supported version.
 pub fn smol_executable() -> Result<String, String> {
+    smol_executable_at_least(MIN_SMOL_VERSION)
+}
+
+/// `smol_executable`, at version `min` or newer.
+pub fn smol_executable_at_least(min: (u32, u32, u32)) -> Result<String, String> {
     let on_path = std::env::var_os("PATH").and_then(|paths| {
         std::env::split_paths(&paths)
             .map(|p| p.join("smol"))
@@ -674,7 +680,7 @@ pub fn smol_executable() -> Result<String, String> {
     .ok()
     .filter(|o| o.code == Some(0))
     .ok_or("Smol CLI version could not be resolved")?;
-    validate_smol_version(version.stdout.trim())?;
+    validate_smol_version(version.stdout.trim(), min)?;
     Ok(executable)
 }
 
@@ -693,8 +699,8 @@ fn process_error(output: &super::process::Output) -> String {
     })
 }
 
-/// `-v host:guest:ro|rw`. Smol splits the value on `:`, so neither path may contain one.
-fn volume_arg(host: &Path, guest: &str, access: Access) -> Result<String, String> {
+/// `-v host:guest:ro`. Smol splits the value on `:`, so neither path may contain one.
+fn volume_arg(host: &Path, guest: &str) -> Result<String, String> {
     let host = host
         .to_str()
         .filter(|h| h.starts_with('/') && !h.contains(':'))
@@ -702,11 +708,7 @@ fn volume_arg(host: &Path, guest: &str, access: Access) -> Result<String, String
     if !guest.starts_with('/') || guest.contains(':') {
         return Err("Smol shared folder guest path must be absolute without ':'".into());
     }
-    let access = match access {
-        Access::ReadOnly => "ro",
-        Access::ReadWrite => "rw",
-    };
-    Ok(format!("{host}:{guest}:{access}"))
+    Ok(format!("{host}:{guest}:ro"))
 }
 
 impl CliMachine {
@@ -727,7 +729,7 @@ impl CliMachine {
         let volumes = spec
             .volumes
             .iter()
-            .map(|(host, guest, access)| volume_arg(host, guest, *access))
+            .map(|(host, guest)| volume_arg(host, guest))
             .collect::<Result<Vec<_>, _>>()?;
         let machine = CliMachine {
             executable: executable.into(),
@@ -762,7 +764,11 @@ impl CliMachine {
                 ));
             }
             *machine.data_dir.lock().unwrap() = machine.resolve_data_dir()?;
-            let started = machine.smol(&["machine", "start", "--name", name, "--local"])?;
+            let mut start = vec!["machine", "start", "--name", name, "--local"];
+            if spec.branchable {
+                start.push("--branchable");
+            }
+            let started = machine.smol(&start)?;
             if started.code != Some(0) {
                 return Err(format!(
                     "Smol machine startup failed: {}",
@@ -780,6 +786,38 @@ impl CliMachine {
             return Err(error);
         }
         Ok(machine)
+    }
+
+    /// A running copy of this running branchable machine, named `name`: its disk and memory
+    /// copied on write, so it starts in under a second and nothing it does reaches this machine
+    /// or its other branches. One that fails to start is removed.
+    pub fn branch(&self, name: &str) -> Result<CliMachine, String> {
+        let child = CliMachine {
+            executable: self.executable.clone(),
+            name: name.into(),
+            data_dir: Default::default(),
+        };
+        let started = (|| {
+            let branched = child.smol(&[
+                "machine", "branch", "--from", &self.name, "--name", name, "--local",
+            ])?;
+            if branched.code != Some(0) {
+                return Err(format!(
+                    "Smol machine branch failed: {}",
+                    process_error(&branched)
+                ));
+            }
+            *child.data_dir.lock().unwrap() = child.resolve_data_dir()?;
+            Ok(())
+        })();
+        if let Err(error) = started {
+            if child.data_dir.lock().unwrap().is_none() {
+                *child.data_dir.lock().unwrap() = child.resolve_data_dir().ok().flatten();
+            }
+            let _ = child.delete();
+            return Err(error);
+        }
+        Ok(child)
     }
 
     /// The machine's cache folder on macOS, which `machine rm` can leave behind with its disk
@@ -1599,14 +1637,20 @@ pub(crate) mod tests {
     #[test]
     fn the_smol_version_must_be_current() {
         for old in ["smol 1.6.12", "smol 1.5.99", "smolvm 2.0.0", ""] {
-            assert!(validate_smol_version(old).is_err(), "{old}");
+            assert!(
+                validate_smol_version(old, MIN_SMOL_VERSION).is_err(),
+                "{old}"
+            );
         }
         for current in [
             "smol 1.6.13",
             "smol 1.32.0 (engine smolvm 0.9)",
             "smol 2.0.0",
         ] {
-            assert!(validate_smol_version(current).is_ok(), "{current}");
+            assert!(
+                validate_smol_version(current, MIN_SMOL_VERSION).is_ok(),
+                "{current}"
+            );
         }
     }
 
@@ -1852,16 +1896,58 @@ esac"#,
         let spec = MachineSpec {
             memory_mib: None,
             volumes: vec![
-                (PathBuf::from("/tmp/item"), "/in".into(), Access::ReadOnly),
-                (PathBuf::from("/tmp/out"), "/out".into(), Access::ReadWrite),
+                (PathBuf::from("/tmp/item"), "/in".into()),
+                (PathBuf::from("/tmp/skill"), "/skill".into()),
             ],
             allow_hosts: vec!["api.devin.ai".into(), "api.anthropic.com".into()],
+            branchable: false,
         };
         CliMachine::create(&smol, "m1", "img@sha256:x", true, &spec).unwrap();
         let recorded = std::fs::read_to_string(dir.path().join("argv")).unwrap();
         assert_eq!(
             recorded.lines().next().unwrap(),
-            "machine create --name m1 --image img@sha256:x --net -v /tmp/item:/in:ro -v /tmp/out:/out:rw --allow-host api.devin.ai --allow-host api.anthropic.com"
+            "machine create --name m1 --image img@sha256:x --net -v /tmp/item:/in:ro -v /tmp/skill:/skill:ro --allow-host api.devin.ai --allow-host api.anthropic.com"
+        );
+    }
+
+    #[test]
+    fn a_branchable_machine_starts_as_a_source_and_its_branches_are_deleted_on_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = crate::state::expand_user("~/Library/Caches/smolvm/vms/0123456789abcdef");
+        let smol = stand_in(
+            dir.path(),
+            &format!(
+                r#"case "$1 $2" in
+  "machine data-dir") echo {};;
+  "machine branch") if [ "$6" = bad ]; then echo "no memfd" >&2; exit 1; fi;;
+esac"#,
+                data.display()
+            ),
+        );
+        let spec = MachineSpec {
+            branchable: true,
+            ..Default::default()
+        };
+        let source = CliMachine::create(&smol, "src", "img@sha256:x", true, &spec).unwrap();
+        let child = source.branch("kid").unwrap();
+        assert_eq!(child.name, "kid");
+        let error = source.branch("bad").err().unwrap();
+        assert!(error.contains("no memfd"), "{error}");
+        let recorded = std::fs::read_to_string(dir.path().join("argv")).unwrap();
+        let commands: Vec<&str> = recorded
+            .lines()
+            .filter(|line| !line.contains("data-dir"))
+            .collect();
+        assert_eq!(
+            commands,
+            [
+                "machine create --name src --image img@sha256:x --net",
+                "machine start --name src --local --branchable",
+                "machine branch --from src --name kid --local",
+                "machine branch --from src --name bad --local",
+                "machine stop --name bad --local",
+                "machine rm --name bad --yes --local",
+            ]
         );
     }
 
@@ -1876,7 +1962,7 @@ esac"#,
             ("/tmp/a", "/in:rw"),
         ] {
             let spec = MachineSpec {
-                volumes: vec![(PathBuf::from(host), guest.into(), Access::ReadOnly)],
+                volumes: vec![(PathBuf::from(host), guest.into())],
                 ..Default::default()
             };
             assert!(

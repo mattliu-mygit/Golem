@@ -190,3 +190,25 @@ while `example.com` fails to resolve (`--allow-host` "implies --net").
 Status: Golem's chunked `--secret-env` transfer, transfer retries, and disk
 image detach are no longer needed on 1.39.2, but stay while Golem accepts
 CLI 1.6.13 and newer. Raising the minimum to 1.39.2 would allow removing them.
+
+## CLI 1.32.2 branching, labels, and allowed hosts
+
+Environment: Apple Silicon macOS under heavy load, CLI 1.32.2 (engine smolvm 1.32.2), the
+446 MB `codex-0.162.1-python3.smolmachine` runtime, observed 2026-12-10.
+
+- Creating a machine from the `.smolmachine` took 10 to 277 seconds across six tries (the
+  machine's load average was 25 to 170); `machine start` took 1 to 8 seconds.
+- `machine start --branchable` then `machine branch --from <source> --name <child> --local` made a
+  running child in 0.3 to 0.5 seconds, four at once in 1.7 seconds. A file one child wrote was
+  absent from another; the source's read-only `-v` folder was readable in the child.
+  `machine branch` takes no `-v` (children inherit the source's folders), and the source can't be
+  deleted while a child exists (`has dependent fork(s) ... delete descendants first`).
+- `machine create --label golem=bench` succeeded, but `machine ls --json` and
+  `machine status --json` showed `"labels": {}`.
+- `--allow-host api.devin.ai`, with or without `--net`, did not limit traffic: in a machine made
+  from the `.smolmachine`, `fetch("https://example.com")` returned 200. The 1.39.2 check above
+  (`--net --allow-host api.github.com` blocking example.com) used the `alpine` image.
+
+Status: tool-using experiment calls branch one warm machine per skill folder and move their files
+through guest commands, needing CLI 1.32.2 or newer. Golem names machines after their owner
+instead of labeling them. The allowed-hosts limit is not in effect on 1.32.2 with this runtime.
