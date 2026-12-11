@@ -1,4 +1,4 @@
-import { createSignal, For, Show } from "solid-js";
+import { createSignal, For, Show, untrack } from "solid-js";
 import { plural } from "../../run/words";
 import { meanOf, type VizItemScores } from "../vizTypes";
 import { one } from "./common";
@@ -67,7 +67,8 @@ export function ItemArmHeatmap(props: { items: readonly VizItemScores[]; arms: r
                     </th>
                     <For each={props.arms}>
                       {(arm) => {
-                        const score = meanOf(row.scores[arm] ?? []);
+                        // Read once: a new read of the result makes new rows, and so new cells.
+                        const score = untrack(() => meanOf(row.scores[arm] ?? []));
                         return (
                           <td
                             class={{ "m-heat-dark": shade(score) > 36 }}
