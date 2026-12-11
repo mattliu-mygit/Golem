@@ -6,7 +6,7 @@
       "ditto_view": 2,
       "kind": "ranking",
       "title": "opus-high orders the most rung pairs right",
-      "summary": "By rung pairs ordered right, opus-high ranks first at 6 of 6 pairs and panel last at 0 of 6 pairs; no other judge is within noise of first, over 2 items.",
+      "summary": "opus-high is first; no other judge is within noise, over 2 items.",
       "metrics": [
         {
           "id": "pairwise_order",
@@ -17,7 +17,7 @@
             "level": 0.95,
             "method": "resampling the 2 items"
           },
-          "summary": "By rung pairs ordered right, opus-high ranks first at 6 of 6 pairs and panel last at 0 of 6 pairs; no other judge is within noise of first, over 2 items."
+          "summary": "opus-high is first; no other judge is within noise, over 2 items."
         },
         {
           "id": "separation",
@@ -28,7 +28,7 @@
             "level": 0.95,
             "method": "resampling the 2 items"
           },
-          "summary": "By smallest gap between neighboring rungs, opus-high ranks first at 2.00 and opus-medium last at -1.00; no other judge is within noise of first, over 2 items."
+          "summary": "opus-high is first; no other judge is within noise, over 2 items."
         },
         {
           "id": "rank_correlation",
@@ -39,7 +39,7 @@
             "level": 0.95,
             "method": "resampling the 2 items"
           },
-          "summary": "By rank correlation with the known order (tau-b per item), opus-high ranks first at 1.00 and opus-medium last at 0.33; no other judge is within noise of first, over 2 items."
+          "summary": "opus-high is first; no other judge is within noise, over 2 items."
         },
         {
           "id": "exact_order",
@@ -50,7 +50,7 @@
             "level": 0.95,
             "method": "resampling the 2 items"
           },
-          "summary": "By items ordered exactly right, opus-high ranks first at 2 of 2 items and panel last at 0 of 2 items; no other judge is within noise of first, over 2 items."
+          "summary": "opus-high is first; no other judge is within noise, over 2 items."
         }
       ],
       "metric_default": "pairwise_order",
@@ -280,8 +280,9 @@
     "view": {
       "ditto_view": 2,
       "kind": "ladder",
-      "title": "Only opus-high's mean closeness keeps the known order",
-      "summary": "Mean closeness per rung, best rung first; opus-high, first by rung pairs ordered right, in color and the other 3 judges in gray.",
+      "title": "Only opus-high keeps the known order",
+      "summary": "Mean closeness per rung; opus-high in color, the other 3 in gray.",
+      "note": "A judge keeps the known order when its mean falls from each rung to the next. opus-high draws in color: it is first by rung pairs ordered right.",
       "metric": {
         "label": "closeness",
         "better": "higher"
@@ -349,7 +350,8 @@
       "ditto_view": 2,
       "kind": "dist",
       "title": "Only opus-high's scores separate every rung",
-      "summary": "Each dot is one item's closeness on one rung, colored by rung; a judge separates the rungs when every score on a rung is above every score on the next. opus-high first, the leader.",
+      "summary": "2 items, one dot per item on each rung.",
+      "note": "Each dot is one item's closeness on one rung. A judge separates the rungs when every score on a rung is above every score on the next. opus-high is first, as the leader.",
       "metric": {
         "label": "closeness",
         "better": "higher"
@@ -449,16 +451,15 @@
     "view": {
       "ditto_view": 2,
       "kind": "experiment",
-      "title": "Pairs of judges give closeness within 0.5 on 16 of 36 shared scores",
-      "summary": "Most alike: opus-low and opus-medium, on 6 of 6 scores; least alike: the other 5 pairs, on 2 of 6 each. Over 2 items.",
+      "title": "Judges agree within 0.5 on 16 of 36 shared scores",
+      "summary": "Least alike: the other 5 pairs, on 2 of 6 each; over 2 items.",
       "data": {
         "question": "Do the judges give the same closeness scores to the same items and arms?",
         "compared": "4 judges, each pair over the item and arm scores both gave, by the share of scores within 0.5",
-        "verdict": "No one judge stands out from the rest to check.",
         "leaderboard": {
           "kind": "ranking",
           "title": "opus-high and panel disagree with the other judges most",
-          "summary": "opus-high and panel are more than 0.5 from another judge on 12 of 18 scores each; opus-low and opus-medium on 8 of 18.",
+          "summary": "12 of 18 scores each are more than 0.5 from another judge's.",
           "metric": {
             "label": "share of scores more than 0.5 apart",
             "unit": "share",
@@ -519,13 +520,13 @@
           {
             "kind": "heatmap",
             "title": "opus-low and opus-medium agree most often",
-            "summary": "Each cell is the share of the two judges' shared closeness scores within 0.5 of each other.",
+            "summary": "Most alike: opus-low and opus-medium, on 6 of 6 scores; least alike: the other 5 pairs, on 2 of 6 each.",
             "metric": {
               "label": "scores within 0.5",
               "unit": "share",
               "better": "higher"
             },
-            "note": "Each cell also gives the quadratic weighted kappa. Raw agreement and kappa differ when most scores are the same value; read both.",
+            "note": "Each cell is the share of the two judges' shared closeness scores within 0.5 of each other, and also gives the quadratic weighted kappa. Raw agreement and kappa differ when most scores are the same value; read both.",
             "data": {
               "mode": "matrix",
               "symmetric": true,
@@ -657,8 +658,8 @@
       "ditto_view": 2,
       "kind": "scatter",
       "title": "opus-low, opus-high, and panel are the best for their time",
-      "summary": "3 of 4 judges are on the frontier, where no other judge is both faster and better on rung pairs ordered right: opus-low, opus-high, and panel.",
-      "note": "The frontier uses point values; a step within its range of the frontier is on it within noise.",
+      "summary": "Another judge is at least as fast and as good as opus-medium.",
+      "note": "On the frontier, no other judge is both faster and better on rung pairs ordered right. The frontier uses point values; a judge within its range of the frontier is on it within noise.",
       "data": {
         "x": {
           "label": "time per item",

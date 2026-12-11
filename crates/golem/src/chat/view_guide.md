@@ -14,7 +14,7 @@ Every view has:
 
 - `"ditto_view": 2` and a `kind` (below). (Views with 1 still draw.)
 - `title` (up to 200 characters) and `summary`: the finding in one sentence, shown above the chart.
-- Views are often drawn compact, in a side panel: the first 5 rows and "and N more", without `note`, with "Maximize" for the rest. Make the title a short sentence that states the finding ("opus-high orders the rungs best", not "Judges by metric"), and put the numbers behind it in `summary`; the rows that matter most go first, by the sort or by your order.
+- Views are often drawn compact, in a side panel: the first 5 rows and "and N more", without `note`, with "Maximize" for the rest. Make the title a short sentence that states the finding ("opus-high orders the rungs best", not "Judges by metric"), and keep `summary` to one short line the title doesn't already say, such as the count behind it ("over 2 items"). How to read the chart ("each dot is one item") goes in `note`, which the larger view shows. The rows that matter most go first, by the sort or by your order.
 - From fewer than about 20 values, give counts, not decimals: `"count": "4 of 6"` on a row (shown in place of the value), and "over 2 items" in the summary.
 - `metric` (optional): `{ "label", "unit", "better": "higher" | "lower" | "target", "target", "min", "max", "decimals", "scale": "log", "interval": { "level": 0.95, "method": "resampling the 5 items" } }`. `better: "target"` needs `target` (the best value, such as 0 for a bias).
 - `metrics` (optional, on ranking, intervals, ladder, experiment) instead of `metric`: a list of metrics, each with an `id` and the fields of `metric` (and an optional `summary` for when it is picked), plus `metric_default`. The reader picks the metric and the order (best first or worst first). Each row then gives `by_metric`: `{ "<metric id>": number | null | { "value", "lo", "hi", "n", "count": "41/45", "rank_range": [1, 4], "tone", "words" } }`, not `value`. Compute rank ranges and tones yourself, per metric. A ladder may have both: `metric` is its rung axis, `metrics` sort its members.
@@ -101,7 +101,7 @@ Axes may have `"unit"`, `"scale": "log"` (values above 0), and `"better": "highe
 { "ditto_view": 2, "kind": "table", "title": "Cost per judge", "summary": "swe-2 is the cheapest.", "data": { "columns": [{ "label": "Judge" }, { "label": "Cost", "unit": "USD", "decimals": 2 }], "rows": [["swe-2-medium", 0.42], ["claude-opus-4-8-medium", 1.9]] } }
 ```
 
-**experiment**: `data` holds `question`, `compared` (what is compared, by which metric), `verdict` (the answer in a sentence), an optional `leaderboard` (a ranking view), and `views` (other views, without `ditto_view`). With `metrics` on the experiment, its children may list metric ids (`"metrics": ["pairs", "gap"]`); one picker drives them all, and a highlight in one child highlights the same id in the others.
+**experiment**: `data` holds `question`, `compared` (what is compared, by which metric), an optional `verdict` (the answer in a sentence; leave it out when the leaderboard's title says it), an optional `leaderboard` (a ranking view), and `views` (other views, without `ditto_view`). With `metrics` on the experiment, its children may list metric ids (`"metrics": ["pairs", "gap"]`); one picker drives them all, and a highlight in one child highlights the same id in the others.
 
 ## Limits
 
