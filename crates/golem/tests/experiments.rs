@@ -804,7 +804,7 @@ exit 0
 "#;
 
 #[test]
-fn a_starting_daemon_deletes_only_the_machines_an_earlier_daemon_of_its_database_left() {
+fn a_starting_daemon_deletes_only_its_database_s_and_old_golems_leftover_machines() {
     let world = World::new();
     let root = world.plugin.folder.path();
     common::fake_bin(root, &[("smol", LISTING_SMOL)]);
@@ -817,6 +817,7 @@ fn a_starting_daemon_deletes_only_the_machines_an_earlier_daemon_of_its_database
         {"name": branch, "parent_machine": ours},
         {"name": "golem-ffffffff-warm-0a0b0c0d", "parent_machine": null},
         {"name": "hillclimb-0a0b0c0d", "parent_machine": null},
+        {"name": "hillclimb-0a0b0c0", "parent_machine": null},
         {"name": "devbox"},
     ]);
     write(world.bin.join("machines.json"), &machines);
@@ -832,10 +833,11 @@ fn a_starting_daemon_deletes_only_the_machines_an_earlier_daemon_of_its_database
             .map(str::to_string)
             .collect::<Vec<_>>()
     };
-    world.wait_for("both leftovers to be deleted", || removed().len() == 2);
+    world.wait_for("the leftovers to be deleted", || removed().len() == 3);
     stop(daemon);
-    // The branch goes first: Smol refuses to delete a machine that still has branches.
-    assert_eq!(removed(), [branch, ours]);
+    // The branch goes first: Smol refuses to delete a machine that still has branches. A machine
+    // with the old name `hillclimb-<random>` goes too, whichever daemon left it.
+    assert_eq!(removed(), [branch, ours, "hillclimb-0a0b0c0d".to_string()]);
 }
 
 #[test]
