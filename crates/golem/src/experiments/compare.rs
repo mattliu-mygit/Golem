@@ -79,8 +79,9 @@ pub struct Study {
 
 /// Agreement between ranked steps, ordered so steps that agree sit together.
 pub struct Agreement {
+    pub ids: Vec<String>,
     pub labels: Vec<String>,
-    /// One row per step in `labels` order; none on the diagonal and for pairs with no shared score.
+    /// One row per step in `ids` order; none on the diagonal and for pairs with no shared score.
     pub cells: Vec<Vec<Option<PairAgreement>>>,
 }
 
@@ -578,6 +579,7 @@ fn agreement(scored: &[(&Row, &Grid)]) -> Option<Agreement> {
         placed.push(next);
     }
     Some(Agreement {
+        ids: placed.iter().map(|&i| scored[i].0.id.clone()).collect(),
         labels: placed.iter().map(|&i| scored[i].0.label.clone()).collect(),
         cells: placed
             .iter()

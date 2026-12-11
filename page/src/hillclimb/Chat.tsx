@@ -60,7 +60,7 @@ export function ChatPage(props: { store: PageStore; chatId: string }) {
  * as a card whose options answer it, and failures. Under it, a line says what the agent is doing
  * while it isn't the user's turn, and the composer sends a message, the screen's one primary
  * action, or stops the agent's turn while it waits, works, or asks permission. The agent's
- * ditto-view blocks draw compact, and Open larger on one of them, or on a chart in the shown
+ * ditto-view blocks draw compact, and Maximize on one of them, or on a chart in the shown
  * result, opens the panel and draws it full there until Back to experiment.
  */
 function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
@@ -101,7 +101,7 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
   };
   const climb = () => props.store.state.chatClimb;
   // A chart opened larger, from the chat or the shown result, replaces the right side until Back,
-  // which returns the focus to the Open larger that showed it. The hill climb stays mounted,
+  // which returns the focus to the Maximize button that showed it. The hill climb stays mounted,
   // hidden, so its folds and that button are still there.
   const [larger, setLarger] = createSignal<View | null>(null);
   let opener: HTMLElement | null = null;

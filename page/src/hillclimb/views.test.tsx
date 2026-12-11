@@ -77,13 +77,13 @@ describe("charts in the chat", () => {
     expect(message.querySelector("pre code")).toBeNull();
     expect(await screen.findByRole("article", { name: "Hill climb" })).toBeInTheDocument();
 
-    const open = within(message).getByRole("button", { name: "Open larger" });
+    const open = within(message).getByRole("button", { name: "Maximize" });
     open.focus();
     click(open);
     const larger = await screen.findByRole("region", { name: "Chart: Judges by pairs in order" });
     const back = within(larger).getByRole("button", { name: "Back to experiment" });
     await waitFor(() => expect(document.activeElement).toBe(back));
-    expect(within(larger).queryByRole("button", { name: "Open larger" })).not.toBeInTheDocument();
+    expect(within(larger).queryByRole("button", { name: "Maximize" })).not.toBeInTheDocument();
     expect(screen.queryByRole("article", { name: "Hill climb" })).not.toBeInTheDocument();
 
     click(back);
@@ -102,10 +102,10 @@ describe("charts in the chat", () => {
     const panel = document.querySelector<HTMLElement>("aside.m-hc-panel")!;
     expect(panel).not.toBeVisible();
     const message = within(log).getAllByRole("article", { name: "Assistant message" }).at(-1)!;
-    click(await within(message).findByRole("button", { name: "Open larger" }));
+    click(await within(message).findByRole("button", { name: "Maximize" }));
     expect(panel).toBeVisible();
     const larger = within(panel).getByRole("region", { name: "Chart: Judges by pairs in order" });
-    expect(within(larger).queryByRole("button", { name: "Open larger" })).not.toBeInTheDocument();
+    expect(within(larger).queryByRole("button", { name: "Maximize" })).not.toBeInTheDocument();
   });
 
   it("opens a chart from the shown result larger, and Esc goes back", async () => {
@@ -114,7 +114,7 @@ describe("charts in the chat", () => {
       experimentResults: (card) => ({ ...fixtures.experimentResults(card), views: [fixtures.AGENT_TABLE_VIEW] }),
     });
     const added = await screen.findByRole("region", { name: "Added by the agent" });
-    click(within(added).getByRole("button", { name: "Open larger" }));
+    click(within(added).getByRole("button", { name: "Maximize" }));
     const larger = await screen.findByRole("region", { name: "Chart: Ties per judge" });
     expect(within(larger).getByText("Only the panel ties every rung.")).toBeInTheDocument();
     key(within(larger).getByRole("button", { name: "Back to experiment" }), "Escape");

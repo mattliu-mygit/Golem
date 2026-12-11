@@ -547,10 +547,11 @@ and the browser remembers the choice. Each tab's header carries its actions as b
   also gives each step's mean score per arm, since a single number hides why
   a judge leads, and marks the result as having nothing to install. Golem
   computes every statistic; Ditto only draws. The result carries chart
-  views in Ditto's view format (version 2, which needs Ditto 0.3.0): Golem
-  builds them from the leaderboard, including each step's raw scores per
-  rung, how often each pair of steps agree, and quality against cost or time
-  per item, and the agent may attach more (`experiment-view-add`), which Golem checks for a
+  views in Ditto's view format (version 2; the options Golem uses need Ditto
+  0.4.0): Golem builds them from the leaderboard, as Ditto's gallery study
+  draws them, including the ladder with the leader highlighted, each step's
+  raw scores colored by rung, how often each step disagrees with the others
+  over the matrix of every pair, and quality against cost or time per item, and the agent may attach more (`experiment-view-add`), which Golem checks for a
   known kind, known fields, `metrics` only on kinds Ditto lets pick a metric, and size and keeps in the experiment's folder, so
   the page labels them as the agent's. A view saved before that check keeps
   its file; the page gets it without the `metrics` its kind can't use, unless
@@ -586,7 +587,7 @@ and the browser remembers the choice. Each tab's header carries its actions as b
   writing charts (`ditto-view` blocks, which the chat draws), and experiments it
   creates link to the chat. The chat's experiments show in a panel on the
   right that folds to a labeled rail (a click, ⌘\\, or Esc) and stays as the
-  user left it. Charts draw compact in the chat and the panel; Open larger
+  user left it. Charts draw compact in the chat and the panel; Maximize
   draws one full in the panel until Back to experiment. The panel shows the newest experiment until the user
   picks another of the chat's experiments, which stays picked while the agent
   works. Sending a

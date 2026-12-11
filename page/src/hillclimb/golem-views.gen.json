@@ -16,9 +16,7 @@
           "interval": {
             "level": 0.95,
             "method": "resampling the 2 items"
-          },
-          "min": 0,
-          "max": 1
+          }
         },
         {
           "id": "separation",
@@ -38,9 +36,7 @@
           "interval": {
             "level": 0.95,
             "method": "resampling the 2 items"
-          },
-          "min": -1,
-          "max": 1
+          }
         },
         {
           "id": "exact_order",
@@ -50,9 +46,7 @@
           "interval": {
             "level": 0.95,
             "method": "resampling the 2 items"
-          },
-          "min": 0,
-          "max": 1
+          }
         }
       ],
       "metric_default": "pairwise_order",
@@ -275,11 +269,14 @@
       "ditto_view": 2,
       "kind": "ladder",
       "title": "Each step's mean closeness per rung of the known order",
-      "summary": "Mean closeness per arm, best rung first; a lower rung scored above a higher one is out of order. opus-high leads by rung pairs ordered right.",
+      "summary": "opus-high, first by rung pairs ordered right, in color; the other 3 steps in gray. Pick another step in the list to put it in color.",
       "metric": {
         "label": "closeness",
         "better": "higher"
       },
+      "highlight": [
+        "j_high"
+      ],
       "data": {
         "order": [
           [
@@ -340,121 +337,94 @@
       "ditto_view": 2,
       "kind": "dist",
       "title": "Every item's closeness from each step, by rung",
-      "summary": "Each dot is one item's closeness for one rung, best rung first, so a step that separates rungs shows apart clusters; opus-high first, the leader by the default metric.",
+      "summary": "One row per step; each dot is one item's closeness on one rung, colored by rung. A step that separates rungs shows its colors apart; opus-high first, the leader by the default metric.",
       "metric": {
         "label": "closeness",
         "better": "higher"
       },
       "data": {
         "mode": "points",
-        "facet_label": "step",
+        "stack": "across",
+        "group_label": "rung",
         "rows": [
           {
-            "id": "j_high/best",
-            "label": "best",
-            "facet": "opus-high",
+            "id": "j_high",
+            "label": "opus-high",
             "values": [
               5.0,
-              5.0
-            ]
-          },
-          {
-            "id": "j_high/mid",
-            "label": "mid",
-            "facet": "opus-high",
-            "values": [
+              5.0,
               3.0,
-              3.0
-            ]
-          },
-          {
-            "id": "j_high/worst",
-            "label": "worst",
-            "facet": "opus-high",
-            "values": [
+              3.0,
               1.0,
               1.0
+            ],
+            "groups": [
+              "best",
+              "best",
+              "mid",
+              "mid",
+              "worst",
+              "worst"
             ]
           },
           {
-            "id": "j_low/best",
-            "label": "best",
-            "facet": "opus-low",
+            "id": "j_low",
+            "label": "opus-low",
             "values": [
               5.0,
-              5.0
-            ]
-          },
-          {
-            "id": "j_low/mid",
-            "label": "mid",
-            "facet": "opus-low",
-            "values": [
+              5.0,
               2.0,
-              2.0
-            ]
-          },
-          {
-            "id": "j_low/worst",
-            "label": "worst",
-            "facet": "opus-low",
-            "values": [
+              2.0,
               3.0,
               3.0
+            ],
+            "groups": [
+              "best",
+              "best",
+              "mid",
+              "mid",
+              "worst",
+              "worst"
             ]
           },
           {
-            "id": "j_slow/best",
-            "label": "best",
-            "facet": "opus-medium",
+            "id": "j_slow",
+            "label": "opus-medium",
             "values": [
               5.0,
-              5.0
-            ]
-          },
-          {
-            "id": "j_slow/mid",
-            "label": "mid",
-            "facet": "opus-medium",
-            "values": [
+              5.0,
               2.0,
-              2.0
+              2.0,
+              3.0,
+              3.0
+            ],
+            "groups": [
+              "best",
+              "best",
+              "mid",
+              "mid",
+              "worst",
+              "worst"
             ]
           },
           {
-            "id": "j_slow/worst",
-            "label": "worst",
-            "facet": "opus-medium",
+            "id": "judge",
+            "label": "panel",
             "values": [
               3.0,
-              3.0
-            ]
-          },
-          {
-            "id": "judge/best",
-            "label": "best",
-            "facet": "panel",
-            "values": [
+              3.0,
+              3.0,
+              3.0,
               3.0,
               3.0
-            ]
-          },
-          {
-            "id": "judge/mid",
-            "label": "mid",
-            "facet": "panel",
-            "values": [
-              3.0,
-              3.0
-            ]
-          },
-          {
-            "id": "judge/worst",
-            "label": "worst",
-            "facet": "panel",
-            "values": [
-              3.0,
-              3.0
+            ],
+            "groups": [
+              "best",
+              "best",
+              "mid",
+              "mid",
+              "worst",
+              "worst"
             ]
           }
         ]
@@ -466,131 +436,200 @@
     "source": "golem",
     "view": {
       "ditto_view": 2,
-      "kind": "heatmap",
-      "title": "How often each pair of steps agree on closeness",
-      "summary": "Most alike: opus-low and opus-medium (100%); least alike: opus-high and panel (33%), as the share of closeness scores within 0.5 of each other.",
-      "metric": {
-        "label": "scores within 0.5",
-        "unit": "share",
-        "better": "higher",
-        "min": 0,
-        "max": 1
-      },
-      "note": "Each cell also gives the quadratic weighted kappa. Raw agreement and kappa differ when most scores are the same value; read both.",
+      "kind": "experiment",
+      "title": "How well the steps agree on closeness",
+      "summary": "Half the pairs of steps agree on 33% of closeness scores or more.",
       "data": {
-        "mode": "matrix",
-        "symmetric": true,
-        "rows": [
-          "opus-low",
-          "opus-medium",
-          "opus-high",
-          "panel"
-        ],
-        "columns": [
-          "opus-low",
-          "opus-medium",
-          "opus-high",
-          "panel"
-        ],
-        "row_label": "step",
-        "column_label": "step",
-        "cells": [
-          [
-            null,
-            {
-              "value": 1.0,
-              "n": 6,
-              "extra": {
-                "weighted kappa": 1.0
+        "question": "Do the steps give the same closeness scores to the same items and arms?",
+        "compared": "4 steps, each pair over the item and arm scores both gave, by the share of scores within 0.5",
+        "verdict": "No step disagrees with the others more than the rest: 67% of scores more than 0.5 apart, on average.",
+        "leaderboard": {
+          "kind": "ranking",
+          "title": "How often each step disagrees with the other steps",
+          "summary": "opus-high disagrees with the others most (67% of scores more than 0.5 apart, on average); opus-medium least (44%).",
+          "metric": {
+            "label": "mean share of scores more than 0.5 apart",
+            "unit": "share",
+            "decimals": 3
+          },
+          "note": "Each step against each of the other 3, over the item and arm scores both gave. The line runs from the step's most alike partner to its least alike one.",
+          "data": {
+            "show_extra": "row",
+            "rows": [
+              {
+                "id": "j_high",
+                "label": "opus-high",
+                "value": 0.667,
+                "lo": 0.667,
+                "hi": 0.667,
+                "extra": {
+                  "Disagrees most with": "panel"
+                }
+              },
+              {
+                "id": "judge",
+                "label": "panel",
+                "value": 0.667,
+                "lo": 0.667,
+                "hi": 0.667,
+                "extra": {
+                  "Disagrees most with": "opus-high"
+                }
+              },
+              {
+                "id": "j_low",
+                "label": "opus-low",
+                "value": 0.444,
+                "lo": 0.0,
+                "hi": 0.667,
+                "extra": {
+                  "Disagrees most with": "panel"
+                }
+              },
+              {
+                "id": "j_slow",
+                "label": "opus-medium",
+                "value": 0.444,
+                "lo": 0.0,
+                "hi": 0.667,
+                "extra": {
+                  "Disagrees most with": "panel"
+                }
               }
+            ]
+          }
+        },
+        "views": [
+          {
+            "kind": "heatmap",
+            "title": "How often each pair of steps agree on closeness",
+            "summary": "Most alike: opus-low and opus-medium (100%); least alike: opus-low and opus-high (33%), as the share of closeness scores within 0.5 of each other.",
+            "metric": {
+              "label": "scores within 0.5",
+              "unit": "share",
+              "better": "higher"
             },
-            {
-              "value": 0.3333333333333333,
-              "n": 6,
-              "extra": {
-                "weighted kappa": 0.6153846153846154
-              }
-            },
-            {
-              "value": 0.3333333333333333,
-              "n": 6,
-              "extra": {
-                "weighted kappa": 0.0
-              }
+            "note": "Each cell also gives the quadratic weighted kappa. Raw agreement and kappa differ when most scores are the same value; read both.",
+            "data": {
+              "mode": "matrix",
+              "symmetric": true,
+              "rows": [
+                "opus-low",
+                "opus-medium",
+                "opus-high",
+                "panel"
+              ],
+              "columns": [
+                "opus-low",
+                "opus-medium",
+                "opus-high",
+                "panel"
+              ],
+              "row_label": "step",
+              "column_label": "step",
+              "cell_label": "the share of item and arm scores where the row's step and the column's step gave closeness within 0.5 of each other",
+              "scale": "data",
+              "numbers": "select",
+              "cells": [
+                [
+                  null,
+                  {
+                    "value": 1.0,
+                    "n": 6,
+                    "extra": {
+                      "weighted kappa": 1.0
+                    }
+                  },
+                  {
+                    "value": 0.3333333333333333,
+                    "n": 6,
+                    "extra": {
+                      "weighted kappa": 0.6153846153846154
+                    }
+                  },
+                  {
+                    "value": 0.3333333333333333,
+                    "n": 6,
+                    "extra": {
+                      "weighted kappa": 0.0
+                    }
+                  }
+                ],
+                [
+                  {
+                    "value": 1.0,
+                    "n": 6,
+                    "extra": {
+                      "weighted kappa": 1.0
+                    }
+                  },
+                  null,
+                  {
+                    "value": 0.3333333333333333,
+                    "n": 6,
+                    "extra": {
+                      "weighted kappa": 0.6153846153846154
+                    }
+                  },
+                  {
+                    "value": 0.3333333333333333,
+                    "n": 6,
+                    "extra": {
+                      "weighted kappa": 0.0
+                    }
+                  }
+                ],
+                [
+                  {
+                    "value": 0.3333333333333333,
+                    "n": 6,
+                    "extra": {
+                      "weighted kappa": 0.6153846153846154
+                    }
+                  },
+                  {
+                    "value": 0.3333333333333333,
+                    "n": 6,
+                    "extra": {
+                      "weighted kappa": 0.6153846153846154
+                    }
+                  },
+                  null,
+                  {
+                    "value": 0.3333333333333333,
+                    "n": 6,
+                    "extra": {
+                      "weighted kappa": 0.0
+                    }
+                  }
+                ],
+                [
+                  {
+                    "value": 0.3333333333333333,
+                    "n": 6,
+                    "extra": {
+                      "weighted kappa": 0.0
+                    }
+                  },
+                  {
+                    "value": 0.3333333333333333,
+                    "n": 6,
+                    "extra": {
+                      "weighted kappa": 0.0
+                    }
+                  },
+                  {
+                    "value": 0.3333333333333333,
+                    "n": 6,
+                    "extra": {
+                      "weighted kappa": 0.0
+                    }
+                  },
+                  null
+                ]
+              ]
             }
-          ],
-          [
-            {
-              "value": 1.0,
-              "n": 6,
-              "extra": {
-                "weighted kappa": 1.0
-              }
-            },
-            null,
-            {
-              "value": 0.3333333333333333,
-              "n": 6,
-              "extra": {
-                "weighted kappa": 0.6153846153846154
-              }
-            },
-            {
-              "value": 0.3333333333333333,
-              "n": 6,
-              "extra": {
-                "weighted kappa": 0.0
-              }
-            }
-          ],
-          [
-            {
-              "value": 0.3333333333333333,
-              "n": 6,
-              "extra": {
-                "weighted kappa": 0.6153846153846154
-              }
-            },
-            {
-              "value": 0.3333333333333333,
-              "n": 6,
-              "extra": {
-                "weighted kappa": 0.6153846153846154
-              }
-            },
-            null,
-            {
-              "value": 0.3333333333333333,
-              "n": 6,
-              "extra": {
-                "weighted kappa": 0.0
-              }
-            }
-          ],
-          [
-            {
-              "value": 0.3333333333333333,
-              "n": 6,
-              "extra": {
-                "weighted kappa": 0.0
-              }
-            },
-            {
-              "value": 0.3333333333333333,
-              "n": 6,
-              "extra": {
-                "weighted kappa": 0.0
-              }
-            },
-            {
-              "value": 0.3333333333333333,
-              "n": 6,
-              "extra": {
-                "weighted kappa": 0.0
-              }
-            },
-            null
-          ]
+          }
         ]
       }
     }
@@ -618,6 +657,7 @@
         },
         "frontier": true,
         "labels": "frontier",
+        "intervals": "selected",
         "points": [
           {
             "id": "j_low",
@@ -655,7 +695,7 @@
             "y_hi": 0.0
           }
         ],
-        "connect": "group"
+        "connect": "selected"
       }
     }
   },
