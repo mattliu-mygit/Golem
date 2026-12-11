@@ -597,7 +597,7 @@ and the browser remembers the choice. Each tab's header carries its actions as b
   creates link to the chat. The chat's experiments show in a panel on the
   right that folds to a labeled rail (a click, ⌘\\, or Esc) and stays as the
   user left it. Charts draw compact in the chat and the panel; Maximize
-  draws one full in the panel until Back to experiment. The panel shows the newest experiment until the user
+  opens Ditto's dialog with one drawn full. The panel shows the newest experiment until the user
   picks another of the chat's experiments, which stays picked while the agent
   works. Sending a
   message only saves it; the daemon relays the agent's reply, tool calls, and

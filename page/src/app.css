@@ -1114,20 +1114,13 @@ ol {
   display: none;
 }
 
-/* A chart opened larger widens the panel past Ditto's 560 pixels, so it draws full, with every row
-   and column, instead of compact again. */
-.m-hc-panel:has(> .m-hc-larger) {
-  inline-size: min(760px, 54vw);
-}
-
 .m-hc-panel-bar {
   display: flex;
   justify-content: flex-end;
   padding: var(--s-space-8) var(--s-space-16) 0;
 }
 
-.m-hc-panel-bar + .m-hc-side-body .m-hc-pane,
-.m-hc-panel-bar + .m-hc-larger {
+.m-hc-panel-bar + .m-hc-side-body .m-hc-pane {
   padding-block-start: 0;
 }
 
@@ -1409,12 +1402,4 @@ ol {
 
 .pt-markdown th {
   white-space: nowrap;
-}
-
-/* A chart opened larger in the chat page's panel, in place of the hill climb. */
-.m-hc-larger {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-space-16);
-  padding: var(--s-space-16) var(--s-space-24) var(--s-space-48);
 }

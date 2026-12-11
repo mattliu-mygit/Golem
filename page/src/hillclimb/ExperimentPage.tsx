@@ -1,6 +1,5 @@
 import { Show } from "solid-js";
 import { Button } from "solid-ditto";
-import type { View } from "solid-ditto/viz";
 import { createFeedback, FeedbackLine } from "../feedback";
 import { shortTime } from "../format";
 import { PageHeader } from "../PageHeader";
@@ -14,9 +13,8 @@ import { Suggestions } from "./Suggestions";
 import { STATUS_WORDS } from "./words";
 
 /** One hill climb, once experiment-status for it is read: on its own page, or `embedded` beside
- * the chat whose agent made it, where the chat's panel shows a failed read above it. `onOpenLarger`
- * shows a result's chart in the page's own larger place, as the chat page's right side does. */
-export function ExperimentPage(props: { store: PageStore; experimentId: string; embedded?: boolean; onOpenLarger?: (view: View) => void }) {
+ * the chat whose agent made it, where the chat's panel shows a failed read above it. */
+export function ExperimentPage(props: { store: PageStore; experimentId: string; embedded?: boolean }) {
   const store = props.store;
   return (
     <Show
@@ -38,7 +36,7 @@ export function ExperimentPage(props: { store: PageStore; experimentId: string; 
         </Show>
       }
     >
-      {(shown) => <ExperimentBody store={store} shown={shown()} embedded={props.embedded ?? false} onOpenLarger={props.onOpenLarger} />}
+      {(shown) => <ExperimentBody store={store} shown={shown()} embedded={props.embedded ?? false} />}
     </Show>
   );
 }
@@ -52,7 +50,7 @@ export function ExperimentPage(props: { store: PageStore; experimentId: string; 
  * cancelled one; Prompting Time confirms Start and Resume first. Beside a chat, the header is the
  * pane's own, and its action is plain, since the chat's Send is that screen's primary action.
  */
-function ExperimentBody(props: { store: PageStore; shown: HillClimb; embedded: boolean; onOpenLarger?: (view: View) => void }) {
+function ExperimentBody(props: { store: PageStore; shown: HillClimb; embedded: boolean }) {
   const detail = () => props.shown.detail;
   const status = () => detail().status;
   const feedback = createFeedback();
@@ -121,7 +119,7 @@ function ExperimentBody(props: { store: PageStore; shown: HillClimb; embedded: b
         )}
       </Show>
       {/* With a result, it comes first; the plan, cost, and progress that led to it follow as one dim line each. */}
-      <Show when={props.shown.results}>{(results) => <ResultSection store={props.store} detail={detail()} results={results()} onOpenLarger={props.onOpenLarger} />}</Show>
+      <Show when={props.shown.results}>{(results) => <ResultSection store={props.store} detail={detail()} results={results()} />}</Show>
       <PlanSection store={props.store} detail={detail()} plan={props.shown.plan} />
       <Show when={costEstimate() || detail().cost_actual}>
         <CostSection estimate={costEstimate()} actual={detail().cost_actual} folded={status() !== "draft"} />

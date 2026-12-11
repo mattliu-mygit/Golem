@@ -357,7 +357,7 @@ describe("a chat's experiment panel", () => {
   it("folds to a rail that says what it holds, opens again by click or ⌘\\, and Esc folds it", async () => {
     renderWithFakeHost(withStudy);
     const panel = await screen.findByRole("complementary", { name: "Experiment" });
-    await within(panel).findByText("opus-high orders the most rung pairs right");
+    await within(panel).findByRole("figure", { name: "opus-high orders the most rung pairs right" });
     fireEvent.click(within(panel).getByRole("button", { name: "Fold ▸" }));
     expect(panel).not.toBeVisible();
     const rail = screen.getByRole("button", { name: /^Experiment · Done · Does more thinking make Opus a better judge\?/ });
@@ -375,7 +375,7 @@ describe("a chat's experiment panel", () => {
   it("puts a finished study's result first, then its plan, cost, and progress as one line each, calling the steps judges", async () => {
     renderWithFakeHost(withStudy);
     const panel = await screen.findByRole("complementary", { name: "Experiment" });
-    await within(panel).findByText("opus-high orders the most rung pairs right");
+    await within(panel).findByRole("figure", { name: "opus-high orders the most rung pairs right" });
     const sections = within(panel)
       .getAllByRole("region")
       .map((region) => region.getAttribute("aria-label"))
