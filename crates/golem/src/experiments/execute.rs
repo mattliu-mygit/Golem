@@ -151,7 +151,10 @@ pub fn recover(store: &ExperimentStore) {
 pub fn run(store: &ExperimentStore, id: &str, cancel: &AtomicBool) {
     let cancelled = || matches!(store.get(id), Ok(Some(found)) if found.status == "cancelled");
     let error = match execute(store, id, cancel) {
-        Ok(()) => return,
+        Ok(()) => {
+            crate::telemetry::export_experiment(store, id);
+            return;
+        }
         Err(Stop::Cancelled) if cancelled() => {
             event(
                 store,
@@ -160,6 +163,7 @@ pub fn run(store: &ExperimentStore, id: &str, cancel: &AtomicBool) {
                 "Stopped the experiment's calls: it was cancelled",
                 json!({"phase": "cancelled"}),
             );
+            crate::telemetry::export_experiment(store, id);
             return;
         }
         Err(Stop::Cancelled) => {
@@ -175,6 +179,7 @@ pub fn run(store: &ExperimentStore, id: &str, cancel: &AtomicBool) {
         Err(Stop::Failed(error)) => error,
     };
     if cancelled() {
+        crate::telemetry::export_experiment(store, id);
         return;
     }
     eprintln!("Experiment {id} failed: {error}");
@@ -188,6 +193,7 @@ pub fn run(store: &ExperimentStore, id: &str, cancel: &AtomicBool) {
     if let Err(conflict) = store.fail(id, &error, None) {
         eprintln!("Experiment {id} could not be failed: {conflict}");
     }
+    crate::telemetry::export_experiment(store, id);
 }
 
 fn execute(store: &ExperimentStore, id: &str, cancel: &AtomicBool) -> Result<(), Stop> {

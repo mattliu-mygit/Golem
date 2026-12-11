@@ -22,8 +22,16 @@ regex = "1"
 tempfile = "3"
 libc = "0.2"
 ureq.workspace = true
+opentelemetry = { version = "0.33.1", default-features = false, features = ["trace"] }
+opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["trace"] }
+opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["trace", "http-proto"] }
+opentelemetry-http = { version = "0.33.1", default-features = false }
+http = "1"
+bytes = "1"
+async-trait = "0.1"
 
 [dev-dependencies]
+opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["trace", "testing"] }
 jsonschema = { version = "0.63", default-features = false }
 tempfile = "3"
 rusqlite = { version = "0.43", features = ["bundled"] }

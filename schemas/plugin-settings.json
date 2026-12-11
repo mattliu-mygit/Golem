@@ -30,6 +30,12 @@
       "description": "An https:// URL, such as a Slack incoming webhook, that Tools' regression check posts new alerts to. Blank logs them only.",
       "type": "string"
     },
+    "otel_export": {
+      "title": "OpenTelemetry export",
+      "description": "on sends each finished experiment, with its steps, calls, usage, and judge scores, as an OTLP trace to OTEL_EXPORTER_OTLP_ENDPOINT (default http://localhost:4318) with the headers in OTEL_EXPORTER_OTLP_HEADERS, both from the environment or the repository's .env. Prompts and answers are not sent. Applies when Golem next starts.",
+      "type": "string",
+      "enum": ["off", "on"]
+    },
     "ces": {
       "title": "CES scope",
       "description": "Where Golem reads sessions and writes Scores. Blank fields use the adapter's ~/.weave-agent-adapter/evaluations.json.",

@@ -341,6 +341,36 @@ Golem copies each arm's skill folder into the experiment's `pinned-skills/`; a t
 machine reads that copy, `experiment-results` names each copy's SHA-256 in `skill_snapshots`, and a
 resumed experiment whose copy is gone fails rather than reading the live folder.
 
+### Export experiments as OpenTelemetry traces
+
+Golem can send each finished experiment (done, failed, or cancelled) to any OTLP backend, such as
+W&B Weave, traceroot, or Jaeger. It is off by default. To turn it on, set **OpenTelemetry export**
+to `on` in Golem's settings (`"otel_export": "on"` in `settings.json`) and put the standard
+variables in the environment or the repository's `.env`:
+
+```bash
+OTEL_EXPORTER_OTLP_ENDPOINT=https://collector.example.com   # Golem posts to <endpoint>/v1/traces
+OTEL_EXPORTER_OTLP_HEADERS=authorization=Bearer%20<token>   # comma-separated key=value pairs
+OTEL_SERVICE_NAME=golem                                     # optional; golem by default
+```
+
+Golem sends OTLP over HTTP with protobuf; `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`,
+`OTEL_EXPORTER_OTLP_TRACES_HEADERS`, and `OTEL_EXPORTER_OTLP_TIMEOUT` work too, and without an
+endpoint it posts to `http://localhost:4318`. The setting applies when the daemon next starts.
+
+Each experiment is one trace: an `experiment <id>` span with its status, primary metric, verdict,
+and each arm's comparison with the base (`golem.comparison.<arm>.delta`, `.lo`, `.hi`, ...); a
+`step <name>` span per step; and a span per call, named `chat <model>` or, for a tool-using call,
+`invoke_agent <model>`. Call spans use the GenAI semantic conventions (`gen_ai.operation.name`,
+`gen_ai.provider.name`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`,
+`gen_ai.usage.output_tokens`, and the cache token counts) plus `golem.call.id`, `golem.item.id`,
+`golem.arm.id` or `golem.judge.number`, `golem.call.attempts`, `golem.call.status`, and
+`golem.cost_usd` when the provider reported a cost. A failed call's span has an error status. A
+judge call carries one `gen_ai.evaluation.result` event per arm and metric, with
+`gen_ai.evaluation.name` and `gen_ai.evaluation.score.value`. Each span covers its call's last
+attempt; step and experiment spans cover their calls. Prompts and answers are not sent, and
+evaluation runs are not exported.
+
 ## Model-backed features
 
 Deterministic scoring and trace inspection need only W&B access. Judging, reflection, and

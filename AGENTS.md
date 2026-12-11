@@ -118,7 +118,8 @@ then run all gates before declaring completion.
   runs from a saved plan (`experiments/`, with cost estimates in `experiments/cost.rs` and
   API list prices under `prices` in `data/catalog.json`), the Hill climbs page's chat, an ACP
   session with the agent harness the `chat_harness` setting names, which the
-  daemon hosts (`chat/`), review and promotion (`review`,
+  daemon hosts (`chat/`), the optional OTLP trace export of finished experiments
+  (`telemetry`), review and promotion (`review`,
   `targets`), the A/B sandbox (`challenges/`), and the page types
 - `page/` — the page Prompting Time shows; its tests sit beside `page/src/`
 

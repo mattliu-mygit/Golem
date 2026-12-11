@@ -13,7 +13,7 @@ fn get_settings_prints_blank_fields_and_the_default_port() {
     let plugin = Plugin::new();
     assert_eq!(
         plugin.run(&["get-settings"]).out,
-        "{\"run_db\": \"\", \"target_registry\": \"\", \"sandbox_runtime\": \"\", \"alert_webhook\": \"\", \"port\": 8787, \"ces\": {\"url\": \"\", \"scope_ref\": \"\", \"dataset_id\": \"\"}, \"models\": {\"judges\": [], \"ab_judges\": [], \"proposal_writer\": \"\", \"proposal_evaluator\": \"\"}}\n"
+        "{\"run_db\": \"\", \"target_registry\": \"\", \"sandbox_runtime\": \"\", \"alert_webhook\": \"\", \"otel_export\": \"off\", \"port\": 8787, \"ces\": {\"url\": \"\", \"scope_ref\": \"\", \"dataset_id\": \"\"}, \"models\": {\"judges\": [], \"ab_judges\": [], \"proposal_writer\": \"\", \"proposal_evaluator\": \"\"}}\n"
     );
 }
 
@@ -83,6 +83,14 @@ fn save_settings_refuses_what_does_not_fit_and_keeps_the_saved_file() {
         (
             json!({"alert_webhook": "http://x"}),
             "alert_webhook must be blank or an https:// URL",
+        ),
+        (
+            json!({"otel_export": true}),
+            "otel_export must be off or on",
+        ),
+        (
+            json!({"otel_export": "yes"}),
+            "otel_export must be off or on",
         ),
         (json!([1]), "the settings must be a JSON object"),
         (
