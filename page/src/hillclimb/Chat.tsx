@@ -51,7 +51,7 @@ export function ChatPage(props: { store: PageStore; chatId: string }) {
 /**
  * The chat in a centered reading column, and on the right a panel with the hill climbs the chat's
  * agent made, which folds to a rail naming the shown one and its status: a click on either, ⌘\
- * (Ctrl+\), or Esc for the open panel folds or opens it, and the browser keeps the choice. With
+ * (Ctrl+\), or Esc for the open panel folds or opens it, and the page keeps the choice. With
  * more than one hill climb, the climb chart and a list of them, newest first, pick the one shown
  * below, the newest until the user picks another; the pick stays while the agent writes. The shown
  * one has its plan, progress, and result as its own page shows them; with none, a line says the
@@ -116,7 +116,7 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
     opener?.focus();
     opener = null;
   };
-  // Whether the experiment's panel is open or folded to its rail, kept per browser.
+  // Whether the experiment's panel is open or folded to its rail, as rememberedOpen keeps it.
   const [panelOpen, setPanelOpen] = rememberedOpen(PANEL_KEY);
   let rail: HTMLButtonElement | undefined;
   let fold: HTMLButtonElement | undefined;

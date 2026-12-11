@@ -346,4 +346,24 @@ describe("a chat's experiment panel", () => {
     expect(within(panel).getByRole("button", { name: /^Progress · / })).toBeInTheDocument();
     expect(within(panel).queryByRole("heading", { name: "Cost" })).not.toBeInTheDocument();
   });
+
+  it("keeps the panel folded in the next chat when storage throws, as in Prompting Time's sandboxed frame", async () => {
+    const storage = globalThis.localStorage;
+    const denied = () => {
+      throw new DOMException("The operation is insecure.", "SecurityError");
+    };
+    Object.defineProperty(globalThis, "localStorage", { value: { getItem: denied, setItem: denied, clear: () => {} }, configurable: true });
+    try {
+      const host = renderWithFakeHost({ openOnReady: "/hillclimbs/chat/chat-000done" });
+      const panel = await screen.findByRole("complementary", { name: "Experiment" });
+      fireEvent.click(within(panel).getByRole("button", { name: "Fold ▸" }));
+      expect(panel).not.toBeVisible();
+
+      host.open("/hillclimbs/chat/chat-000ask1");
+      expect(await screen.findByRole("heading", { name: "Make agents reply in Slack and on GitHub the way I would" })).toBeInTheDocument();
+      expect(document.querySelector("aside.m-hc-panel")).not.toBeVisible();
+    } finally {
+      Object.defineProperty(globalThis, "localStorage", { value: storage, configurable: true });
+    }
+  });
 });
