@@ -1,6 +1,6 @@
 import { createSignal, For, Show, untrack } from "solid-js";
 import { Button, CopyButton, Select, TextField } from "solid-ditto";
-import { ViewBlock, type View } from "solid-ditto/viz";
+import { ViewBlock } from "solid-ditto/viz";
 import { createFeedback, FeedbackLine } from "../feedback";
 import { signed } from "../format";
 import { plural } from "../run/words";
@@ -153,13 +153,12 @@ function Install(props: { store: PageStore; detail: Experiment; results: Experim
 /**
  * Chart views in Ditto's format, each checked as it is drawn: one an agent attached that Ditto
  * can't draw shows its problems instead. They draw compact, since the chat page's side panel is
- * narrow; `onOpenLarger` draws a view full in the page's own larger place, and without it
- * Maximize opens Ditto's dialog.
+ * narrow, and Maximize opens Ditto's dialog with one drawn full.
  */
-function Views(props: { views: ExperimentView[]; onOpenLarger?: (view: View) => void }) {
+function Views(props: { views: ExperimentView[] }) {
   return (
     <For each={props.views} keyed={(entry) => entry.id}>
-      {(entry) => <ViewBlock source={JSON.stringify(entry().view)} mode="compact" onOpenLarger={props.onOpenLarger} />}
+      {(entry) => <ViewBlock source={JSON.stringify(entry().view)} mode="compact" />}
     </For>
   );
 }
@@ -173,7 +172,7 @@ function Views(props: { views: ExperimentView[]; onOpenLarger?: (view: View) => 
  * views the agent attached, the items the judges disagreed on most in a fold, and, for a finished
  * experiment whose arms could be installed, Install for an arm the accept rule took.
  */
-export function ResultSection(props: { store: PageStore; detail: Experiment; results: ExperimentResults; onOpenLarger?: (view: View) => void }) {
+export function ResultSection(props: { store: PageStore; detail: Experiment; results: ExperimentResults }) {
   const results = () => props.results;
   const views = (source: ExperimentView["source"]) => (results().views ?? []).filter((entry) => entry.source === source);
   const bySource = () =>
@@ -208,7 +207,7 @@ export function ResultSection(props: { store: PageStore; detail: Experiment; res
             summary={() => (
               <>
                 <Show when={views("golem").length > 0} fallback={<DiffChart comparison={comparison()} />}>
-                  <Views views={views("golem")} onOpenLarger={props.onOpenLarger} />
+                  <Views views={views("golem")} />
                 </Show>
                 <Show when={bySource()}>{(text) => <p class="m-quiet">By source, a rough look: {text()}</p>}</Show>
               </>
@@ -223,14 +222,14 @@ export function ResultSection(props: { store: PageStore; detail: Experiment; res
       <h3>Result</h3>
       <Show when={results().compare?.subject === "steps"} fallback={arms()}>
         <Show when={views("golem").length > 0} fallback={<p>No ranking: {results().error ?? `no step has a score on ${results().primary_metric} yet`}.</p>}>
-          <Views views={views("golem")} onOpenLarger={props.onOpenLarger} />
+          <Views views={views("golem")} />
         </Show>
         {measured()}
       </Show>
       <Show when={views("agent").length > 0}>
         <section class="m-sub" aria-label="Added by the agent">
           <h4>Added by the agent</h4>
-          <Views views={views("agent")} onOpenLarger={props.onOpenLarger} />
+          <Views views={views("agent")} />
         </section>
       </Show>
       <Show when={results().disagreements.length > 0}>

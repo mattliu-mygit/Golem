@@ -66,7 +66,7 @@ describe("a step comparison's result", () => {
 });
 
 describe("charts in the chat", () => {
-  it("draws an agent's ditto-view block, opens it larger in the right side, and Back returns to the hill climb", async () => {
+  it("draws an agent's ditto-view block, and Maximize opens Ditto's dialog with it drawn full", async () => {
     renderWithFakeHost({
       openOnReady: "/hillclimbs/chat/chat-000done",
       chatItems: { "chat-000done": (items) => [...items, { seq: 9, at: "2026-12-04T16:08:00+00:00", kind: "agent", text: VIEW_BLOCK }] },
@@ -77,48 +77,23 @@ describe("charts in the chat", () => {
     expect(message.querySelector("pre code")).toBeNull();
     expect(await screen.findByRole("article", { name: "Hill climb" })).toBeInTheDocument();
 
-    const open = within(message).getByRole("button", { name: "Maximize" });
-    open.focus();
-    click(open);
-    const larger = await screen.findByRole("region", { name: "Chart: Judges by pairs in order" });
-    const back = within(larger).getByRole("button", { name: "Back to experiment" });
-    await waitFor(() => expect(document.activeElement).toBe(back));
-    expect(within(larger).queryByRole("button", { name: "Maximize" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("article", { name: "Hill climb" })).not.toBeInTheDocument();
-
-    click(back);
-    expect(screen.queryByRole("region", { name: "Chart: Judges by pairs in order" })).not.toBeInTheDocument();
-    expect(screen.getByRole("article", { name: "Hill climb" })).toBeVisible();
-    expect(document.activeElement).toBe(open);
+    click(within(message).getByRole("button", { name: "Maximize" }));
+    const dialog = await screen.findByRole("dialog", { name: "Judges by pairs in order" });
+    expect(within(dialog).queryByRole("button", { name: "Maximize" })).not.toBeInTheDocument();
+    expect(screen.getByRole("article", { name: "Hill climb" })).toBeInTheDocument();
   });
 
-  it("opens the folded experiment panel to show a chart from the chat drawn full", async () => {
-    globalThis.localStorage.setItem("golem.hillclimb.experiment-panel", "0");
-    renderWithFakeHost({
-      openOnReady: "/hillclimbs/chat/chat-000done",
-      chatItems: { "chat-000done": (items) => [...items, { seq: 9, at: "2026-12-04T16:08:00+00:00", kind: "agent", text: VIEW_BLOCK }] },
-    });
-    const log = await screen.findByRole("log", { name: "Conversation" });
-    const panel = document.querySelector<HTMLElement>("aside.m-hc-panel")!;
-    expect(panel).not.toBeVisible();
-    const message = within(log).getAllByRole("article", { name: "Assistant message" }).at(-1)!;
-    click(await within(message).findByRole("button", { name: "Maximize" }));
-    expect(panel).toBeVisible();
-    const larger = within(panel).getByRole("region", { name: "Chart: Judges by pairs in order" });
-    expect(within(larger).queryByRole("button", { name: "Maximize" })).not.toBeInTheDocument();
-  });
-
-  it("opens a chart from the shown result larger, and Esc goes back", async () => {
+  it("opens a chart from the shown result in Ditto's dialog, with its note, and Esc closes it", async () => {
     renderWithFakeHost({
       openOnReady: "/hillclimbs/chat/chat-000done",
       experimentResults: (card) => ({ ...fixtures.experimentResults(card), views: [fixtures.AGENT_TABLE_VIEW] }),
     });
     const added = await screen.findByRole("region", { name: "Added by the agent" });
     click(within(added).getByRole("button", { name: "Maximize" }));
-    const larger = await screen.findByRole("region", { name: "Chart: Ties per judge" });
-    expect(within(larger).getByText("Only the panel ties every rung.")).toBeInTheDocument();
-    key(within(larger).getByRole("button", { name: "Back to experiment" }), "Escape");
-    expect(screen.queryByRole("region", { name: "Chart: Ties per judge" })).not.toBeInTheDocument();
+    const dialog = await screen.findByRole("dialog", { name: "Ties per judge" });
+    expect(within(dialog).getByText("Only the panel ties every rung.")).toBeInTheDocument();
+    key(dialog, "Escape");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Ties per judge" })).not.toBeInTheDocument());
     expect(screen.getByRole("region", { name: "Added by the agent" })).toBeVisible();
   });
 });
