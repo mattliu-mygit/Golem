@@ -1,7 +1,8 @@
 //! Experiments end to end: the daemon runs a two-arm, three-item experiment, its pilot first,
 //! through a stand-in `devin` CLI; a pilot failure stops it before the full run, a killed daemon's
-//! successor resumes it without repeating succeeded calls, and a failed call is recorded as
-//! failed. Experiments are written straight into the run database, as the run tests write runs.
+//! successor resumes it without repeating succeeded calls, a failed call is recorded as failed,
+//! and a cancel stops a call in flight. Experiments are written straight into the run database,
+//! as the run tests write runs.
 
 mod common;
 
@@ -927,4 +928,31 @@ fn a_call_whose_answers_never_fit_still_counts_the_usage_its_tries_reported() {
         (&json!(2), &json!(0.01)),
         "{spent}"
     );
+}
+
+#[test]
+fn cancelling_an_experiment_stops_its_call_in_flight() {
+    let world = World::new();
+    world.touch("gate-draft-i1-labeled");
+    let daemon = world.daemon();
+    world.start();
+    world.wait_for("the held draft to start", || {
+        world.bin.join("inflight-draft-i1-labeled").exists()
+    });
+    world.plugin.run(&["experiment-cancel", "--item", ID]);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let stopped = || {
+        world
+            .details("call_cancelled")
+            .iter()
+            .any(|details| details["call_id"] == "draft/i1/labeled")
+    };
+    while !stopped() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let held = stopped();
+    std::fs::remove_file(world.bin.join("gate-draft-i1-labeled")).unwrap();
+    stop(daemon);
+    assert!(held, "the held draft kept running after the cancel");
+    assert_eq!(world.status(), "cancelled");
 }
