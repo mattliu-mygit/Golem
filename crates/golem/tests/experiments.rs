@@ -742,7 +742,7 @@ fn a_killed_daemons_successor_resumes_without_repeating_succeeded_calls() {
 /// `machine create`, so a tool-using call ends before any agent runs.
 const FAKE_SMOL: &str = r#"#!/bin/sh
 dir=$(cd "$(dirname "$0")" && pwd)
-[ "$1" = --version ] && echo "smol 1.6.13" && exit 0
+[ "$1" = --version ] && echo "smol 1.32.2" && exit 0
 echo "$*" >>"$dir/smol.log"
 [ "$1 $2" = "machine create" ] && exit 1
 exit 0
@@ -778,7 +778,7 @@ fn a_tool_using_draft_shares_the_copy_of_the_skill_folder_taken_at_start() {
         .filter(|line| line.starts_with("machine create"))
         .collect();
     assert!(!creates.is_empty(), "{log}{}", world.column("error"));
-    // Each machine shares its arm's copy at /skill, never the arm's own folder.
+    // Each warm machine shares its arm's copy at /skill, never the arm's own folder.
     for line in creates {
         let shared = line
             .split(" -v ")

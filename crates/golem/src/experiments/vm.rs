@@ -1,23 +1,36 @@
-//! Tool-using calls (a step with `"tools": true`), each in its own Smol machine:
+//! Tool-using calls (a step with `"tools": true`), each in its own Smol machine, a branch of a
+//! warm machine the experiment starts once per provider and skill folder:
 //!
 //! ```text
-//! host: stage the item's files (items/<id>.json and its context files, never answers/ unless
-//!       the plan's hidden_answers exception let a context file come from there)
-//! smol machine create   -v <staged>/in:/in:ro  [-v <skill_dir>:/skill:ro]  -v <staged>/out:/out:rw
-//!                       --allow-host <the provider's API hosts only>
-//! guest: command -v devin                    (the image must have the agent)
-//! guest: write ~/.local/share/devin/credentials.toml, umask 077, from a secret env variable
-//! guest: devin -p --permission-mode dangerous --respect-workspace-trust false -- <prompt>
-//! host: delete the machine (always: success, failure, timeout, cancel), then read
-//!       <staged>/out/answer.json, a plain file only, as the call's answer
+//! first call:  smol machine create  [-v <skill_dir>:/skill:ro]
+//!                                   --allow-host <the provider's API hosts only>
+//!              smol machine start --branchable                     (the warm machine)
+//! each call:   smol machine branch --from <warm machine>           (under a second)
+//!              guest: unpack the item's files into /in (items/<id>.json and its context files,
+//!                     never answers/ unless the plan's hidden_answers exception let a context
+//!                     file come from there), make /out
+//!              guest: command -v devin                    (the image must have the agent)
+//!              guest: write ~/.local/share/devin/credentials.toml, umask 077, from a secret env
+//!                     variable
+//!              guest: devin -p --permission-mode dangerous --respect-workspace-trust false -- …
+//!              guest: read /out/answer.json, a plain file only, as the call's answer
+//!              host: delete the branch (always: success, failure, timeout, cancel)
+//! the end:     delete the warm machines (when the experiment's Sandbox is dropped)
 //! ```
+//!
+//! Creating a machine from the runtime's image took 10 to 280 seconds on a busy Mac (Smol CLI
+//! 1.32.2, a 446 MB `.smolmachine`); a branch took under a second. A branch keeps its source's
+//! shared folders, so the call's files go in and its answer comes out through guest commands
+//! rather than per-call shared folders.
 //!
 //! On the Mac a full-tool `devin -p` could read anything the user can, reach any host, and use
 //! the user's keys; in the machine only the call's files exist, traffic is limited to the model
-//! API, and the agent's sessions vanish with the machine.
+//! API, and the agent's sessions vanish with the branch. Branches copy the warm machine on
+//! write, so nothing one call writes reaches the warm machine or another call.
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use golem_eval::judges::cli::Provider;
 use serde_json::{Map, Value, json};
@@ -25,11 +38,11 @@ use serde_json::{Map, Value, json};
 use super::dataset::Item;
 use super::plan::{Plan, Problem, problem};
 use crate::challenges::runtime::{self, SandboxRuntime};
-use crate::challenges::safe_error;
 use crate::challenges::smol::{
-    Access, Cancelled, CliMachine, ExecError, ExecOptions, ExecResult, Machine, MachineSpec,
-    machine_name, smol_executable,
+    Cancelled, CliMachine, ExecError, ExecOptions, ExecResult, MIN_BRANCHING_SMOL_VERSION, Machine,
+    MachineSpec, machine_name, smol_executable_at_least,
 };
+use crate::challenges::{Failure, safe_error, tar};
 
 /// The hosts a machine running Devin may reach.
 ///
@@ -53,12 +66,16 @@ const LOGIN_SCRIPT: &str = "set -e; umask 077; mkdir -p \"$HOME/.local/share/dev
 printf %s \"$DEVIN_CREDS\" > \"$HOME/.local/share/devin/credentials.toml\"";
 /// The guest's PATH when the runtime sets none; Devin's installer puts it in `~/.local/bin`.
 const GUEST_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
-const IN: &str = "/in";
 const SKILL: &str = "/skill";
-const OUT: &str = "/out";
+/// Where the call's files arrive as one archive, unpacked into /in.
+const INPUT_ARCHIVE: &str = "/tmp/golem-in.tar";
+const UNPACK_SCRIPT: &str = "set -e; mkdir -p /in /out; tar -xf \"$1\" -C /in; rm -f \"$1\"";
 /// Where the agent starts; the runtime document's `PWD`.
 const WORKDIR: &str = "/workspace";
-const ANSWER: &str = "answer.json";
+const ANSWER: &str = "/out/answer.json";
+/// Prints `link`, `missing`, `special`, or the answer's size in bytes.
+const ANSWER_CHECK: &str = "if [ -L \"$1\" ]; then echo link; elif [ ! -e \"$1\" ]; then echo missing; \
+elif [ ! -f \"$1\" ]; then echo special; else wc -c < \"$1\"; fi";
 const MAX_ANSWER_BYTES: u64 = 1024 * 1024;
 /// Timeout of each setup command in the machine.
 const SETUP_TIMEOUT_SECONDS: u64 = 60;
@@ -127,14 +144,42 @@ pub fn check_runtime(
     }
 }
 
-/// Creates and starts a machine: its name, image, and what it gets.
+/// A running machine calls branch from.
+pub trait Source: Send + Sync {
+    /// A running copy named `name`.
+    fn branch(&self, name: &str) -> Result<Box<dyn Machine>, String>;
+    fn delete(&self) -> Result<(), String>;
+}
+
+impl Source for CliMachine {
+    fn branch(&self, name: &str) -> Result<Box<dyn Machine>, String> {
+        Ok(Box::new(CliMachine::branch(self, name)?))
+    }
+
+    fn delete(&self) -> Result<(), String> {
+        Machine::delete(self)
+    }
+}
+
+/// Creates and starts a warm machine: its name, image, and what it gets.
 pub type Factory =
-    Box<dyn Fn(&str, &str, &MachineSpec) -> Result<Box<dyn Machine>, String> + Send + Sync>;
+    Box<dyn Fn(&str, &str, &MachineSpec) -> Result<Box<dyn Source>, String> + Send + Sync>;
 /// A provider's stored login, as the text of its file.
 pub type Login = Box<dyn Fn(Provider) -> Result<String, String> + Send + Sync>;
 
+/// A warm machine and its name.
+struct Warm {
+    name: String,
+    machine: Box<dyn Source>,
+}
+
+/// One warm machine's slot: empty until a call creates it, then the machine or why it didn't
+/// start, which every later call with the same provider and skill folder reuses.
+type Slot = Arc<OnceLock<Result<Arc<Warm>, String>>>;
+
 /// Where tool-using calls run: the runtime's image, memory, and timeout, the guest environment,
-/// and how machines start and logins are read (tests replace both).
+/// how warm machines start and logins are read (tests replace both), and the warm machines,
+/// by provider and skill folder, which are deleted when the Sandbox is dropped.
 pub struct Sandbox {
     pub image: String,
     pub memory_mib: u64,
@@ -144,6 +189,27 @@ pub struct Sandbox {
     pub env: BTreeMap<String, String>,
     pub factory: Factory,
     pub login: Login,
+    warm: Mutex<BTreeMap<(&'static str, Option<PathBuf>), Slot>>,
+}
+
+impl Drop for Sandbox {
+    /// Deletes the warm machines; every call has deleted its branch by now, and Smol refuses to
+    /// delete a machine that still has branches. A daemon killed first leaves them to the next
+    /// daemon's start (`smol::leftover_machines`).
+    fn drop(&mut self) {
+        let warm = std::mem::take(self.warm.get_mut().unwrap_or_else(|e| e.into_inner()));
+        for slot in warm.into_values() {
+            if let Some(Ok(warm)) = slot.get()
+                && let Err(error) = warm.machine.delete()
+            {
+                eprintln!(
+                    "Smol machine cleanup failed for {}: {}",
+                    warm.name,
+                    safe_error(&error)
+                );
+            }
+        }
+    }
 }
 
 impl Sandbox {
@@ -161,15 +227,62 @@ impl Sandbox {
             // Network on, so the agent reaches its model; the spec's allowed hosts limit it.
             factory: Box::new(|name, image, spec| {
                 Ok(Box::new(CliMachine::create(
-                    &smol_executable()?,
+                    &smol_executable_at_least(MIN_BRANCHING_SMOL_VERSION)?,
                     name,
                     image,
                     true,
                     spec,
-                )?) as Box<dyn Machine>)
+                )?) as Box<dyn Source>)
             }),
             login: Box::new(stored_login),
+            warm: Mutex::default(),
         }
+    }
+
+    /// The warm machine for `provider`'s calls sharing `skill` (canonical) at /skill, created
+    /// and started by the first such call, which logs it; calls arriving meanwhile wait for it.
+    fn warm(
+        &self,
+        provider: Provider,
+        hosts: &[&str],
+        skill: Option<PathBuf>,
+        log: Log,
+    ) -> Result<Arc<Warm>, VmError> {
+        let slot = self
+            .warm
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry((provider.name(), skill.clone()))
+            .or_default()
+            .clone();
+        let mut created = false;
+        let warm = slot.get_or_init(|| {
+            created = true;
+            let spec = MachineSpec {
+                memory_mib: Some(self.memory_mib),
+                volumes: skill
+                    .into_iter()
+                    .map(|dir| (dir, SKILL.to_string()))
+                    .collect(),
+                allow_hosts: hosts.iter().map(|host| host.to_string()).collect(),
+                branchable: true,
+            };
+            let name = machine_name("warm");
+            (self.factory)(&name, &self.image, &spec)
+                .map(|machine| Arc::new(Warm { name, machine }))
+                .map_err(|error| safe_error(&error))
+        });
+        let warm = warm.clone().map_err(|error| {
+            VmError::Failed(format!("the warm Smol machine didn't start: {error}"))
+        })?;
+        if created {
+            log(
+                "vm_warm_created",
+                format!("Warm machine {} created", warm.name),
+                json!({"machine": warm.name, "image": self.image}),
+            );
+        }
+        Ok(warm)
     }
 }
 
@@ -201,7 +314,8 @@ pub struct Call<'a> {
     pub skill_dir: Option<&'a Path>,
     pub prompt: &'a str,
     pub cancelled: Cancelled<'a>,
-    /// Told when the machine is created, when the agent exits, and when the machine is deleted.
+    /// Told when the warm machine is created, when the call's branch is, when the agent exits,
+    /// and when the branch is deleted.
     pub log: Log<'a>,
 }
 
@@ -215,42 +329,12 @@ pub enum VmError {
     Unusable(String),
 }
 
-/// The call's host folders, removed when dropped.
-struct Staging {
-    _dir: tempfile::TempDir,
-    input: PathBuf,
-    output: PathBuf,
-}
-
-/// Copies the item's JSON and its context files into a fresh folder the machine reads at /in,
-/// beside an empty one it writes at /out.
-fn stage(item: &Item) -> Result<Staging, String> {
-    let dir = tempfile::Builder::new()
-        .prefix("golem-vm-")
-        .tempdir()
-        .map_err(|error| format!("the call's folders could not be made: {error}"))?;
-    // Smol shares host paths as given; macOS's temporary folder is behind a symlink.
-    let root = dir
-        .path()
-        .canonicalize()
-        .map_err(|error| format!("the call's folders could not be made: {error}"))?;
-    let (input, output) = (root.join("in"), root.join("out"));
-    std::fs::create_dir_all(&output)
-        .map_err(|error| format!("the call's folders could not be made: {error}"))?;
-    let write = |relative: &Path, text: &str| -> Result<(), String> {
-        let path = input.join(relative);
-        std::fs::create_dir_all(path.parent().unwrap_or(input.as_path()))
-            .and_then(|()| std::fs::write(&path, text))
-            .map_err(|error| format!("{} could not be staged: {error}", relative.display()))
-    };
+/// The item's JSON and its context files, as one archive the machine unpacks into /in.
+fn inputs(item: &Item) -> Result<Vec<u8>, String> {
     let fields = serde_json::to_string_pretty(&item.fields).map_err(|error| error.to_string())?;
-    write(
-        &Path::new("items").join(format!("{}.json", item.id)),
-        &fields,
-    )?;
+    let mut files = vec![(format!("items/{}.json", item.id), fields.as_str())];
     for (relative, text) in &item.context {
-        let path = Path::new(relative);
-        let plain = path
+        let plain = Path::new(relative)
             .components()
             .all(|part| matches!(part, Component::Normal(_)));
         if relative.is_empty() || !plain {
@@ -259,16 +343,21 @@ fn stage(item: &Item) -> Result<Staging, String> {
                  copied into the machine"
             ));
         }
-        write(path, text)?;
+        files.push((relative.clone(), text.as_str()));
     }
-    Ok(Staging {
-        _dir: dir,
-        input,
-        output,
-    })
+    let entries: Vec<tar::Entry> = files
+        .iter()
+        .map(|(path, text)| tar::Entry {
+            path,
+            content: text.as_bytes(),
+            mode: 0o644,
+        })
+        .collect();
+    Ok(tar::write(&entries))
 }
 
-/// Runs one call in a fresh machine and returns the JSON object it wrote to /out/answer.json.
+/// Runs one call in a fresh branch of its warm machine and returns the JSON object it wrote to
+/// /out/answer.json.
 pub fn run(sandbox: &Sandbox, call: &Call) -> Result<Map<String, Value>, VmError> {
     let Some(hosts) = hosts(call.provider) else {
         return Err(VmError::Failed(format!(
@@ -279,26 +368,25 @@ pub fn run(sandbox: &Sandbox, call: &Call) -> Result<Map<String, Value>, VmError
     if (call.cancelled)() {
         return Err(VmError::Cancelled);
     }
-    let staging = stage(call.item).map_err(VmError::Failed)?;
+    let inputs = inputs(call.item).map_err(VmError::Failed)?;
     let login = (sandbox.login)(call.provider).map_err(VmError::Failed)?;
-    let mut volumes = vec![(staging.input.clone(), IN.to_string(), Access::ReadOnly)];
-    if let Some(dir) = call.skill_dir {
-        let shared = dir.canonicalize().map_err(|error| {
-            VmError::Failed(format!(
-                "the skill folder {} can't be shared: {error}",
-                dir.display()
-            ))
-        })?;
-        volumes.push((shared, SKILL.to_string(), Access::ReadOnly));
+    let skill = call
+        .skill_dir
+        .map(|dir| {
+            dir.canonicalize().map_err(|error| {
+                VmError::Failed(format!(
+                    "the skill folder {} can't be shared: {error}",
+                    dir.display()
+                ))
+            })
+        })
+        .transpose()?;
+    let warm = sandbox.warm(call.provider, hosts, skill, call.log)?;
+    if (call.cancelled)() {
+        return Err(VmError::Cancelled);
     }
-    volumes.push((staging.output.clone(), OUT.to_string(), Access::ReadWrite));
-    let spec = MachineSpec {
-        memory_mib: Some(sandbox.memory_mib),
-        volumes,
-        allow_hosts: hosts.iter().map(|host| host.to_string()).collect(),
-    };
     let name = machine_name("hillclimb");
-    let machine = (sandbox.factory)(&name, &sandbox.image, &spec).map_err(|error| {
+    let machine = warm.machine.branch(&name).map_err(|error| {
         VmError::Failed(format!(
             "the Smol machine didn't start: {}",
             safe_error(&error)
@@ -306,12 +394,11 @@ pub fn run(sandbox: &Sandbox, call: &Call) -> Result<Map<String, Value>, VmError
     })?;
     (call.log)(
         "vm_created",
-        format!("Machine {name} created"),
-        json!({"machine": name, "image": sandbox.image}),
+        format!("Machine {name} created from {}", warm.name),
+        json!({"machine": name, "image": sandbox.image, "warm_machine": warm.name}),
     );
-    let ran = work(sandbox, call, &*machine, &login, &name);
-    // The machine goes whatever happened, so a failure, timeout, or cancel leaves none behind,
-    // and the answer is read only once nothing in the machine can change it.
+    let answer = work(sandbox, call, &*machine, &inputs, &login, &name);
+    // The branch goes whatever happened, so a failure, timeout, or cancel leaves none behind.
     match machine.delete() {
         Ok(()) => (call.log)(
             "vm_deleted",
@@ -328,8 +415,7 @@ pub fn run(sandbox: &Sandbox, call: &Call) -> Result<Map<String, Value>, VmError
             );
         }
     }
-    ran?;
-    read_answer(&staging.output.join(ANSWER))
+    answer
 }
 
 fn options<'a>(
@@ -379,14 +465,23 @@ fn shell(script: &str, args: &[&str]) -> Vec<String> {
     command
 }
 
-/// In the machine `name`: checks the image has Devin, writes Devin's login, and runs the agent.
+fn transfer_failure(failure: Failure, what: &str) -> VmError {
+    match failure {
+        Failure::Cancelled => VmError::Cancelled,
+        other => VmError::Failed(format!("{what}: {}", safe_error(&other.to_string()))),
+    }
+}
+
+/// In the machine `name`: unpacks the call's files, checks the image has Devin, writes Devin's
+/// login, runs the agent, and reads its answer.
 fn work(
     sandbox: &Sandbox,
     call: &Call,
     machine: &dyn Machine,
+    inputs: &[u8],
     login: &str,
     name: &str,
-) -> Result<(), VmError> {
+) -> Result<Map<String, Value>, VmError> {
     let setup = |command: Vec<String>, env: BTreeMap<String, String>, what: &str| {
         machine
             .exec(
@@ -395,6 +490,21 @@ fn work(
             )
             .map_err(|error| exec_failure(error, what, SETUP_TIMEOUT_SECONDS))
     };
+    machine
+        .write_file(INPUT_ARCHIVE, inputs, Some(0o600), call.cancelled)
+        .map_err(|failure| transfer_failure(failure, "copying the call's files in"))?;
+    let unpacked = setup(
+        shell(UNPACK_SCRIPT, &[INPUT_ARCHIVE]),
+        sandbox.env.clone(),
+        "unpacking the call's files",
+    )?;
+    if unpacked.exit_code != 0 {
+        return Err(VmError::Failed(format!(
+            "the call's files could not be unpacked in the machine (exit {}): {}",
+            unpacked.exit_code,
+            tail(&unpacked)
+        )));
+    }
     let found = setup(
         shell("command -v \"$1\" >/dev/null", &[DEVIN]),
         sandbox.env.clone(),
@@ -455,7 +565,12 @@ fn work(
             tail(&done)
         )));
     }
-    Ok(())
+    let checked = setup(
+        shell(ANSWER_CHECK, &[ANSWER]),
+        sandbox.env.clone(),
+        "checking /out/answer.json",
+    )?;
+    read_answer(machine, checked.stdout.trim(), call.cancelled)
 }
 
 /// The text inside a reply fenced whole as ```json ... ```, else the reply.
@@ -470,21 +585,31 @@ fn unfenced(text: &str) -> &str {
     text
 }
 
-/// The answer the agent wrote: a plain file (a symlink the agent made is never followed out
-/// of the folder), at most 1 MiB, holding one JSON object.
-fn read_answer(path: &Path) -> Result<Map<String, Value>, VmError> {
+/// The answer the agent wrote, given what `ANSWER_CHECK` printed: a plain file (a symlink is
+/// never followed), at most 1 MiB, holding one JSON object.
+fn read_answer(
+    machine: &dyn Machine,
+    checked: &str,
+    cancelled: Cancelled,
+) -> Result<Map<String, Value>, VmError> {
     let unusable = |why: &str| VmError::Unusable(why.to_string());
-    let Ok(found) = std::fs::symlink_metadata(path) else {
-        return Err(unusable("the agent wrote no /out/answer.json"));
+    let size: u64 = match checked {
+        "missing" => return Err(unusable("the agent wrote no /out/answer.json")),
+        "link" | "special" => return Err(unusable("/out/answer.json is not a plain file")),
+        size => size
+            .parse()
+            .map_err(|_| unusable("/out/answer.json's size could not be read"))?,
     };
-    if !found.is_file() {
-        return Err(unusable("/out/answer.json is not a plain file"));
-    }
-    if found.len() > MAX_ANSWER_BYTES {
+    if size > MAX_ANSWER_BYTES {
         return Err(unusable("/out/answer.json is over 1 MiB"));
     }
-    let text = std::fs::read_to_string(path)
-        .map_err(|error| unusable(&format!("/out/answer.json could not be read: {error}")))?;
+    let bytes = machine
+        .read_file(ANSWER, cancelled)
+        .map_err(|failure| match failure {
+            Failure::Cancelled => VmError::Cancelled,
+            other => unusable(&format!("/out/answer.json could not be read: {other}")),
+        })?;
+    let text = String::from_utf8_lossy(&bytes);
     match serde_json::from_str(unfenced(&text)) {
         Ok(Value::Object(answer)) => Ok(answer),
         _ => Err(unusable("/out/answer.json is not one JSON object")),
@@ -494,31 +619,74 @@ fn read_answer(path: &Path) -> Result<Map<String, Value>, VmError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::challenges::Failure;
-    use crate::challenges::smol::tests::FakeMachine;
-    use serde_json::json;
-    use std::sync::{Arc, Mutex};
+    use std::collections::BTreeSet;
 
-    type Behavior = Arc<dyn Fn(&MachineSpec, &str) -> Result<ExecResult, ExecError> + Send + Sync>;
+    type Behavior = Arc<dyn Fn(&mut Guest, &str) -> Result<ExecResult, ExecError> + Send + Sync>;
     type Execs = Arc<Mutex<Vec<(Vec<String>, BTreeMap<String, String>)>>>;
+    type Log = Arc<Mutex<Vec<String>>>;
 
     const LOGIN: &str = "token = \"s3cret-login\"\n";
+    const GUEST_LOGIN: &str = "/root/.local/share/devin/credentials.toml";
 
-    /// A FakeMachine whose every command and environment is recorded.
-    struct Recorder {
-        inner: FakeMachine,
-        execs: Execs,
+    /// A fake guest's files by path, and which of those paths are symlinks.
+    #[derive(Default)]
+    struct Guest {
+        files: BTreeMap<String, Vec<u8>>,
+        links: BTreeSet<String>,
     }
 
-    impl Machine for Recorder {
+    impl Guest {
+        fn text(&self, path: &str) -> Option<String> {
+            Some(String::from_utf8(self.files.get(path)?.clone()).unwrap())
+        }
+
+        fn write(&mut self, path: &str, text: &str) {
+            self.files.insert(path.into(), text.as_bytes().to_vec());
+        }
+    }
+
+    /// What every fake machine of one World shares: the event log, the recorded guest commands,
+    /// the agent's behavior, and the executables the image lacks.
+    #[derive(Clone)]
+    struct Shared {
+        log: Log,
+        execs: Execs,
+        behavior: Behavior,
+        missing: Vec<String>,
+    }
+
+    /// A branch with an in-memory guest that runs this module's guest scripts.
+    struct FakeBranch {
+        name: String,
+        shared: Shared,
+        guest: Mutex<Guest>,
+    }
+
+    fn exited(code: i32, stdout: &str) -> ExecResult {
+        ExecResult {
+            exit_code: code,
+            stdout: stdout.into(),
+            stderr: String::new(),
+        }
+    }
+
+    impl Machine for FakeBranch {
         fn write_file(
             &self,
             path: &str,
             data: &[u8],
-            mode: Option<u32>,
+            _mode: Option<u32>,
             cancelled: Cancelled,
         ) -> Result<(), Failure> {
-            self.inner.write_file(path, data, mode, cancelled)
+            if cancelled() {
+                return Err(Failure::Cancelled);
+            }
+            self.guest
+                .lock()
+                .unwrap()
+                .files
+                .insert(path.into(), data.to_vec());
+            Ok(())
         }
 
         fn exec(
@@ -527,57 +695,122 @@ mod tests {
             options: Option<&ExecOptions>,
         ) -> Result<ExecResult, ExecError> {
             let env = options.map(|o| o.env.clone()).unwrap_or_default();
-            self.execs.lock().unwrap().push((command.to_vec(), env));
-            self.inner.exec(command, options)
+            self.shared
+                .execs
+                .lock()
+                .unwrap()
+                .push((command.to_vec(), env.clone()));
+            let mut guest = self.guest.lock().unwrap();
+            if command[0] == DEVIN {
+                return (self.shared.behavior)(&mut guest, command.last().unwrap());
+            }
+            let script = command[2].as_str();
+            if script == UNPACK_SCRIPT {
+                let archive = guest.files.remove(INPUT_ARCHIVE).unwrap();
+                let limits = tar::Limits {
+                    files: 100,
+                    file_bytes: 1 << 20,
+                    total_bytes: 1 << 20,
+                };
+                for file in tar::read(&archive, &limits).unwrap() {
+                    guest
+                        .files
+                        .insert(format!("/in/{}", file.path), file.content);
+                }
+                Ok(exited(0, ""))
+            } else if script.starts_with("command -v") {
+                let found = !self.shared.missing.contains(&command[4]);
+                Ok(exited(if found { 0 } else { 1 }, ""))
+            } else if script == LOGIN_SCRIPT {
+                guest.write(GUEST_LOGIN, &env[LOGIN_ENV]);
+                Ok(exited(0, ""))
+            } else if script == ANSWER_CHECK {
+                let path = &command[4];
+                let found = if guest.links.contains(path) {
+                    "link".to_string()
+                } else if let Some(bytes) = guest.files.get(path) {
+                    bytes.len().to_string()
+                } else {
+                    "missing".to_string()
+                };
+                Ok(exited(0, &format!("{found}\n")))
+            } else {
+                panic!("unexpected guest command {command:?}");
+            }
         }
 
-        fn read_file(&self, path: &str, cancelled: Cancelled) -> Result<Vec<u8>, Failure> {
-            self.inner.read_file(path, cancelled)
+        fn read_file(&self, path: &str, _: Cancelled) -> Result<Vec<u8>, Failure> {
+            let guest = self.guest.lock().unwrap();
+            guest
+                .files
+                .get(path)
+                .cloned()
+                .ok_or_else(|| Failure::Error(format!("no {path}")))
         }
 
         fn delete(&self) -> Result<(), String> {
-            self.inner.delete()
+            let log = &self.shared.log;
+            log.lock().unwrap().push(format!("{} delete", self.name));
+            Ok(())
+        }
+    }
+
+    struct FakeWarm {
+        name: String,
+        shared: Shared,
+    }
+
+    impl Source for FakeWarm {
+        fn branch(&self, name: &str) -> Result<Box<dyn Machine>, String> {
+            let log = &self.shared.log;
+            log.lock()
+                .unwrap()
+                .push(format!("{} branch {name}", self.name));
+            Ok(Box::new(FakeBranch {
+                name: name.into(),
+                shared: self.shared.clone(),
+                guest: Mutex::default(),
+            }))
+        }
+
+        fn delete(&self) -> Result<(), String> {
+            let log = &self.shared.log;
+            log.lock().unwrap().push(format!("{} delete", self.name));
+            Ok(())
         }
     }
 
     struct World {
-        log: Arc<Mutex<Vec<String>>>,
+        log: Log,
+        /// Each warm machine created: its name, image, and spec.
         specs: Arc<Mutex<Vec<(String, String, MachineSpec)>>>,
         execs: Execs,
         sandbox: Sandbox,
     }
 
-    /// A sandbox whose machines are FakeMachines missing `missing`; `devin` runs `behavior` with
-    /// the machine's spec, so it can read /in and write /out on the host.
+    /// A sandbox whose warm machines branch FakeBranches missing `missing`, and whose `devin`
+    /// runs `behavior` with the branch's guest.
     fn world(
         missing: &[&str],
-        behavior: impl Fn(&MachineSpec, &str) -> Result<ExecResult, ExecError> + Send + Sync + 'static,
+        behavior: impl Fn(&mut Guest, &str) -> Result<ExecResult, ExecError> + Send + Sync + 'static,
     ) -> World {
-        let log = Arc::new(Mutex::new(Vec::new()));
-        let specs = Arc::new(Mutex::new(Vec::new()));
-        let execs: Execs = Arc::new(Mutex::new(Vec::new()));
-        let behavior: Behavior = Arc::new(behavior);
-        let missing: Vec<String> = missing.iter().map(|s| s.to_string()).collect();
-        let (shared_log, shared_specs, shared_execs) = (log.clone(), specs.clone(), execs.clone());
+        let shared = Shared {
+            log: Arc::default(),
+            execs: Arc::default(),
+            behavior: Arc::new(behavior),
+            missing: missing.iter().map(|s| s.to_string()).collect(),
+        };
+        let specs: Arc<Mutex<Vec<(String, String, MachineSpec)>>> = Arc::default();
+        let (log, execs, made) = (shared.log.clone(), shared.execs.clone(), specs.clone());
         let factory: Factory = Box::new(move |name, image, spec| {
-            shared_log.lock().unwrap().push(format!("create {name}"));
-            shared_specs
-                .lock()
+            shared.log.lock().unwrap().push(format!("create {name}"));
+            made.lock()
                 .unwrap()
                 .push((name.to_string(), image.to_string(), spec.clone()));
-            let (behavior, spec) = (behavior.clone(), spec.clone());
-            Ok(Box::new(Recorder {
-                inner: FakeMachine {
-                    name: name.into(),
-                    log: shared_log.clone(),
-                    files: Mutex::new(BTreeMap::new()),
-                    agent: Arc::new(move |prompt: &str| behavior(&spec, prompt)),
-                    version: String::new(),
-                    missing: missing.clone(),
-                    fail_unpack: false,
-                },
-                execs: shared_execs.clone(),
-            }) as Box<dyn Machine>)
+            Ok(Box::new(FakeWarm {
+                name: name.into(),
+                shared: shared.clone(),
+            }) as Box<dyn Source>)
         });
         let sandbox = Sandbox {
             image: format!("ghcr.io/x/runtime@sha256:{}", "a".repeat(64)),
@@ -593,6 +826,7 @@ mod tests {
             .collect(),
             factory,
             login: Box::new(|_| Ok(LOGIN.to_string())),
+            warm: Mutex::default(),
         };
         World {
             log,
@@ -602,30 +836,25 @@ mod tests {
         }
     }
 
-    fn exited(code: i32, stderr: &str) -> ExecResult {
-        ExecResult {
-            exit_code: code,
-            stdout: String::new(),
-            stderr: stderr.into(),
+    fn answering(
+        answer: &'static str,
+    ) -> impl Fn(&mut Guest, &str) -> Result<ExecResult, ExecError> + Send + Sync + 'static {
+        move |guest: &mut Guest, _: &str| {
+            guest.write(ANSWER, answer);
+            Ok(exited(0, ""))
         }
     }
 
-    /// The host folder shared at `guest`.
-    fn host(spec: &MachineSpec, guest: &str) -> PathBuf {
-        spec.volumes
-            .iter()
-            .find(|(_, shared, _)| shared == guest)
-            .unwrap()
-            .0
-            .clone()
-    }
-
-    fn answering(
-        answer: &'static str,
-    ) -> impl Fn(&MachineSpec, &str) -> Result<ExecResult, ExecError> + Send + Sync + 'static {
-        move |spec: &MachineSpec, _: &str| {
-            std::fs::write(host(spec, OUT).join(ANSWER), answer).unwrap();
-            Ok(exited(0, ""))
+    fn failing(
+        code: i32,
+        stderr: &'static str,
+    ) -> impl Fn(&mut Guest, &str) -> Result<ExecResult, ExecError> + Send + Sync + 'static {
+        move |_: &mut Guest, _: &str| {
+            Ok(ExecResult {
+                exit_code: code,
+                stdout: String::new(),
+                stderr: stderr.into(),
+            })
         }
     }
 
@@ -651,7 +880,7 @@ mod tests {
         Fixture { dir, skill, item }
     }
 
-    const QUIET: Log<'static> = &|_: &str, _: String, _: Value| {};
+    const QUIET: super::Log<'static> = &|_: &str, _: String, _: Value| {};
 
     fn call<'a>(fixture: &'a Fixture, cancelled: Cancelled<'a>) -> Call<'a> {
         Call {
@@ -665,12 +894,15 @@ mod tests {
         }
     }
 
+    fn deletes(world: &World) -> usize {
+        let log = world.log.lock().unwrap();
+        log.iter().filter(|line| line.ends_with(" delete")).count()
+    }
+
     #[test]
-    fn a_call_reports_its_machine_created_the_agents_exit_and_the_machine_deleted() {
+    fn a_call_reports_the_warm_machine_its_branch_the_agents_exit_and_the_branch_deleted() {
         let fixture = fixture();
-        let world = world(&[], |_: &MachineSpec, _: &str| {
-            Ok(exited(1, "usage_limit_reached"))
-        });
+        let world = world(&[], failing(1, "usage_limit_reached"));
         let never = || false;
         let seen: Mutex<Vec<(String, String, Value)>> = Mutex::new(Vec::new());
         let log = |phase: &str, message: String, details: Value| {
@@ -683,45 +915,52 @@ mod tests {
             ..call(&fixture, &never)
         };
         assert!(run(&world.sandbox, &call).is_err());
+        assert!(run(&world.sandbox, &call).is_err());
         let seen = seen.into_inner().unwrap();
         let phases: Vec<&str> = seen.iter().map(|(phase, ..)| phase.as_str()).collect();
-        assert_eq!(phases, ["vm_created", "vm_agent_exited", "vm_deleted"]);
-        let name = world.specs.lock().unwrap()[0].0.clone();
+        // Only the first call creates the warm machine.
+        assert_eq!(
+            phases,
+            [
+                "vm_warm_created",
+                "vm_created",
+                "vm_agent_exited",
+                "vm_deleted",
+                "vm_created",
+                "vm_agent_exited",
+                "vm_deleted"
+            ]
+        );
+        let warm = world.specs.lock().unwrap()[0].0.clone();
         assert_eq!(
             seen[0].2,
-            json!({"machine": name, "image": world.sandbox.image})
+            json!({"machine": warm, "image": world.sandbox.image})
         );
-        assert_eq!(seen[1].1, format!("devin exited 1 in machine {name}"));
-        assert_eq!(seen[1].2, json!({"machine": name, "exit_code": 1}));
-        assert_eq!(seen[2].2, json!({"machine": name}));
-    }
-
-    fn deletes(world: &World) -> usize {
-        let log = world.log.lock().unwrap();
-        log.iter().filter(|line| line.ends_with(" delete")).count()
+        let name = seen[1].2["machine"].as_str().unwrap().to_string();
+        assert_ne!(name, seen[4].2["machine"].as_str().unwrap());
+        assert_eq!(
+            seen[1].2,
+            json!({"machine": name, "image": world.sandbox.image, "warm_machine": warm})
+        );
+        assert_eq!(seen[2].1, format!("devin exited 1 in machine {name}"));
+        assert_eq!(seen[2].2, json!({"machine": name, "exit_code": 1}));
+        assert_eq!(seen[3].2, json!({"machine": name}));
     }
 
     #[test]
-    fn a_call_runs_in_a_machine_sharing_its_folders_and_reaching_only_the_model_api() {
+    fn a_call_runs_in_a_branch_holding_its_files_and_reaching_only_the_model_api() {
         let fixture = fixture();
-        let world = world(&[], |spec: &MachineSpec, prompt: &str| {
-            let input = host(spec, IN);
+        let world = world(&[], |guest: &mut Guest, prompt: &str| {
             assert_eq!(
-                std::fs::read_to_string(input.join("context/thread.txt")).unwrap(),
+                guest.text("/in/context/thread.txt").unwrap(),
                 "Earlier messages"
             );
-            let item: Value = serde_json::from_str(
-                &std::fs::read_to_string(input.join("items/i1.json")).unwrap(),
-            )
-            .unwrap();
+            let item: Value =
+                serde_json::from_str(&guest.text("/in/items/i1.json").unwrap()).unwrap();
             assert_eq!(item["situation"], "Should we ship?");
-            assert!(!input.join("answers").exists());
+            assert!(!guest.files.keys().any(|path| path.contains("answers")));
             assert_eq!(prompt, "Write the reply to /out/answer.json");
-            std::fs::write(
-                host(spec, OUT).join(ANSWER),
-                "```json\n{\"reply\": \"Ship it\"}\n```\n",
-            )
-            .unwrap();
+            guest.write(ANSWER, "```json\n{\"reply\": \"Ship it\"}\n```\n");
             Ok(exited(0, ""))
         });
         let never = || false;
@@ -730,32 +969,23 @@ mod tests {
 
         let specs = world.specs.lock().unwrap();
         assert_eq!(specs.len(), 1);
-        let (name, image, spec) = &specs[0];
+        let (warm, image, spec) = &specs[0];
         assert_eq!(image, &world.sandbox.image);
-        assert_eq!(spec.memory_mib, Some(4096));
-        let shared: Vec<(&str, Access)> = spec
-            .volumes
-            .iter()
-            .map(|(_, guest, access)| (guest.as_str(), *access))
-            .collect();
         assert_eq!(
-            shared,
-            [
-                ("/in", Access::ReadOnly),
-                ("/skill", Access::ReadOnly),
-                ("/out", Access::ReadWrite)
-            ]
+            spec,
+            &MachineSpec {
+                memory_mib: Some(4096),
+                volumes: vec![(fixture.skill.canonicalize().unwrap(), "/skill".into())],
+                allow_hosts: DEVIN_HOSTS.iter().map(|host| host.to_string()).collect(),
+                branchable: true,
+            }
         );
-        assert_eq!(spec.volumes[1].0, fixture.skill.canonicalize().unwrap());
-        assert_eq!(spec.allow_hosts, DEVIN_HOSTS);
-        // The call's host folders are gone once it ends.
-        assert!(!spec.volumes[0].0.exists() && !spec.volumes[2].0.exists());
 
         let execs = world.execs.lock().unwrap();
         let first: Vec<&str> = execs.iter().map(|(c, _)| c[0].as_str()).collect();
-        assert_eq!(first, ["/bin/sh", "/bin/sh", "devin"]);
+        assert_eq!(first, ["/bin/sh", "/bin/sh", "/bin/sh", "devin", "/bin/sh"]);
         assert_eq!(
-            &execs[2].0,
+            &execs[3].0,
             &[
                 "devin",
                 "-p",
@@ -770,8 +1000,95 @@ mod tests {
             ]
         );
         let log = world.log.lock().unwrap();
-        assert_eq!(log.first().unwrap(), &format!("create {name}"));
-        assert_eq!(log.last().unwrap(), &format!("{name} delete"));
+        let name = log[1].rsplit(' ').next().unwrap();
+        assert_eq!(
+            *log,
+            [
+                format!("create {warm}"),
+                format!("{warm} branch {name}"),
+                format!("{name} delete")
+            ]
+        );
+    }
+
+    #[test]
+    fn calls_branch_one_warm_machine_per_skill_folder_which_goes_when_the_sandbox_does() {
+        let fixture = fixture();
+        let other = fixture.dir.path().join("base");
+        std::fs::create_dir_all(&other).unwrap();
+        let world = world(&[], answering(r#"{"reply": "x"}"#));
+        let never = || false;
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| run(&world.sandbox, &call(&fixture, &never)).unwrap());
+            }
+        });
+        let base = Call {
+            skill_dir: Some(other.as_path()),
+            ..call(&fixture, &never)
+        };
+        run(&world.sandbox, &base).unwrap();
+        let none = Call {
+            skill_dir: None,
+            ..call(&fixture, &never)
+        };
+        run(&world.sandbox, &none).unwrap();
+        let skills: Vec<Vec<(PathBuf, String)>> = world
+            .specs
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(_, _, spec)| spec.volumes.clone())
+            .collect();
+        assert_eq!(
+            skills,
+            [
+                vec![(fixture.skill.canonicalize().unwrap(), "/skill".into())],
+                vec![(other.canonicalize().unwrap(), "/skill".into())],
+                vec![],
+            ]
+        );
+        let World { log, sandbox, .. } = world;
+        let branches: BTreeSet<String> = log
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|line| Some(line.split_once(" branch ")?.1.to_string()))
+            .collect();
+        assert_eq!(branches.len(), 6);
+        assert_eq!(log.lock().unwrap().len(), 3 + 6 * 2);
+        drop(sandbox);
+        let log = log.lock().unwrap();
+        // The warm machines go last, each after every branch of it.
+        let tail: Vec<&String> = log[log.len() - 3..].iter().collect();
+        assert!(
+            tail.iter()
+                .all(|line| line.contains("-warm-") && line.ends_with(" delete")),
+            "{log:?}"
+        );
+    }
+
+    #[test]
+    fn a_warm_machine_that_fails_to_start_fails_every_call_sharing_it_without_trying_again() {
+        let fixture = fixture();
+        let mut world = world(&[], answering("{}"));
+        let tries = Arc::new(Mutex::new(0));
+        let counted = tries.clone();
+        world.sandbox.factory = Box::new(move |_, _, _| {
+            *counted.lock().unwrap() += 1;
+            Err("Smol machine startup failed: no memfd".into())
+        });
+        let never = || false;
+        for _ in 0..2 {
+            assert_eq!(
+                run(&world.sandbox, &call(&fixture, &never)).unwrap_err(),
+                VmError::Failed(
+                    "the warm Smol machine didn't start: Smol machine startup failed: no memfd"
+                        .into()
+                )
+            );
+        }
+        assert_eq!(*tries.lock().unwrap(), 1);
     }
 
     #[test]
@@ -796,27 +1113,28 @@ mod tests {
                 "{command:?}"
             );
         }
-        let (_, agent_env) = execs.last().unwrap();
+        let (_, agent_env) = execs
+            .iter()
+            .find(|(command, _)| command[0] == DEVIN)
+            .unwrap();
         assert!(!agent_env.contains_key(LOGIN_ENV));
         assert!(
             !format!("{:?}", world.specs.lock().unwrap()).contains("s3cret"),
-            "the machine's spec carries no login"
+            "the warm machine's spec carries no login"
         );
     }
 
     #[test]
-    fn the_machine_is_deleted_whether_the_call_succeeds_fails_or_is_cancelled() {
+    fn the_branch_is_deleted_whether_the_call_succeeds_fails_or_is_cancelled() {
         let fixture = fixture();
         let never = || false;
         let cases: Vec<(World, VmError)> = vec![
             (
-                world(&[], |_: &MachineSpec, _: &str| {
-                    Ok(exited(1, "usage_limit_reached: org spend cap"))
-                }),
+                world(&[], failing(1, "usage_limit_reached: org spend cap")),
                 VmError::Failed("devin exited 1: usage_limit_reached: org spend cap".into()),
             ),
             (
-                world(&[], |_: &MachineSpec, _: &str| Ok(exited(0, ""))),
+                world(&[], |_: &mut Guest, _: &str| Ok(exited(0, ""))),
                 VmError::Unusable("the agent wrote no /out/answer.json".into()),
             ),
             (
@@ -824,7 +1142,7 @@ mod tests {
                 VmError::Unusable("/out/answer.json is not one JSON object".into()),
             ),
             (
-                world(&[], |_: &MachineSpec, _: &str| {
+                world(&[], |_: &mut Guest, _: &str| {
                     Err(ExecError::Timeout(
                         "Smol agent execution reached its timeout".into(),
                     ))
@@ -832,7 +1150,7 @@ mod tests {
                 VmError::Failed("devin reached the 600-second timeout".into()),
             ),
             (
-                world(&[], |_: &MachineSpec, _: &str| Err(ExecError::Cancelled)),
+                world(&[], |_: &mut Guest, _: &str| Err(ExecError::Cancelled)),
                 VmError::Cancelled,
             ),
         ];
@@ -846,9 +1164,24 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_over_1_mib_is_unusable() {
+        let fixture = fixture();
+        let world = world(&[], |guest: &mut Guest, _: &str| {
+            let big = format!("{{\"reply\": \"{}\"}}", "x".repeat(1024 * 1024));
+            guest.write(ANSWER, &big);
+            Ok(exited(0, ""))
+        });
+        let never = || false;
+        assert_eq!(
+            run(&world.sandbox, &call(&fixture, &never)).unwrap_err(),
+            VmError::Unusable("/out/answer.json is over 1 MiB".into())
+        );
+    }
+
+    #[test]
     fn an_image_without_devin_fails_clearly_before_the_login_goes_in() {
         let fixture = fixture();
-        let world = world(&["devin"], |_: &MachineSpec, _: &str| unreachable!());
+        let world = world(&["devin"], |_: &mut Guest, _: &str| unreachable!());
         let never = || false;
         let error = run(&world.sandbox, &call(&fixture, &never)).unwrap_err();
         assert_eq!(
@@ -865,12 +1198,11 @@ mod tests {
     }
 
     #[test]
-    fn a_symlinked_answer_is_not_followed_out_of_the_folder() {
+    fn a_symlinked_answer_is_not_followed() {
         let fixture = fixture();
-        let outside = fixture.dir.path().join("private.json");
-        std::fs::write(&outside, r#"{"reply": "a host secret"}"#).unwrap();
-        let world = world(&[], move |spec: &MachineSpec, _: &str| {
-            std::os::unix::fs::symlink(&outside, host(spec, OUT).join(ANSWER)).unwrap();
+        let world = world(&[], |guest: &mut Guest, _: &str| {
+            guest.write(ANSWER, r#"{"reply": "the login"}"#);
+            guest.links.insert(ANSWER.into());
             Ok(exited(0, ""))
         });
         let never = || false;
