@@ -152,8 +152,8 @@ function Install(props: { store: PageStore; detail: Experiment; results: Experim
 /**
  * Chart views in Ditto's format, each checked as it is drawn: one an agent attached that Ditto
  * can't draw shows its problems instead. They draw compact, since the chat page's side panel is
- * narrow; `onOpenLarger` draws a view full in the page's own larger place, and without it Open
- * larger opens Ditto's dialog.
+ * narrow; `onOpenLarger` draws a view full in the page's own larger place, and without it
+ * Maximize opens Ditto's dialog.
  */
 function Views(props: { views: ExperimentView[]; onOpenLarger?: (view: View) => void }) {
   return (

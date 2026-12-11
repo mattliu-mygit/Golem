@@ -137,7 +137,7 @@ build the dataset, write plans, read results, and choose the next test.
    or 2, a `kind` of ranking, intervals, ladder, heatmap, series, scatter, table, or, in version
    2, dist or bump, `title`, a one-sentence `summary`, `data`, and optional `metric` or, in
    version 2 and only on a ranking, intervals, ladder, or experiment, `metrics` with
-   `metric_default`, and `note`; a heatmap shows one metric, with up to 3 more values per cell in
+   `metric_default`, `highlight` (ids drawn highlighted at first), and `note`; a heatmap shows one metric, with up to 3 more values per cell in
    `extra`). Fix the problems it names and retry;
    `experiment-view-remove --item <id> --view <view_id>` removes one.
 

@@ -299,7 +299,7 @@ fn prompt(agent: &mut Agent, text: &str) -> Vec<Value> {
             "You are the agent in the chat on Golem's Hill climbs page, and the user writes to \
              you there. Follow the skill below. Run `golem` as {golem}; the experiments you \
              create from this chat show beside it.\n\n{SKILL}\n\n# Showing charts\n\nThe \
-             chat draws the charts you write in your replies, and Open larger shows one beside \
+             chat draws the charts you write in your replies, and Maximize shows one beside \
              the chat.\n\n{VIEW_GUIDE}"
         );
         blocks.push(json!({"type": "text", "text": preamble}));

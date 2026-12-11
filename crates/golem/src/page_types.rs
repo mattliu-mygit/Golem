@@ -643,8 +643,7 @@ pub struct ExperimentResultsResponse {
 }
 
 // A chart in Ditto's view format, built by Golem from the leaderboard (`ditto_view` 2) or attached
-// by an agent (`experiment-view-add`, 1 or 2). Ditto checks the view when it draws it; Ditto
-// 0.2.0 draws only version 1.
+// by an agent (`experiment-view-add`, 1 or 2). Ditto checks the view when it draws it.
 #[derive(TS, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExperimentViewResponse {
@@ -652,7 +651,7 @@ pub struct ExperimentViewResponse {
     #[ts(type = r#""golem" | "agent""#)]
     pub source: String,
     #[ts(
-        type = r#"{ ditto_view: 1 | 2; kind: "ranking" | "intervals" | "ladder" | "heatmap" | "series" | "scatter" | "table" | "dist" | "bump"; title: string; summary: string; [key: string]: unknown }"#
+        type = r#"{ ditto_view: 1 | 2; kind: "ranking" | "intervals" | "ladder" | "heatmap" | "series" | "scatter" | "table" | "dist" | "bump" | "experiment"; title: string; summary: string; [key: string]: unknown }"#
     )]
     pub view: HashMap<String, Value>,
 }
