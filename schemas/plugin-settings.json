@@ -32,7 +32,13 @@
     },
     "otel_export": {
       "title": "OpenTelemetry export",
-      "description": "on sends each finished experiment, with its steps, calls, usage, and judge scores, as an OTLP trace to OTEL_EXPORTER_OTLP_ENDPOINT (default http://localhost:4318) with the headers in OTEL_EXPORTER_OTLP_HEADERS, both from the environment or the repository's .env. Prompts and answers are not sent. Applies when Golem next starts.",
+      "description": "on sends each finished experiment, with its steps, calls, usage, and judge scores, as an OTLP trace to OTEL_EXPORTER_OTLP_ENDPOINT (default http://localhost:4318) with the headers in OTEL_EXPORTER_OTLP_HEADERS, both from the environment or the repository's .env. Prompts and answers are not sent unless OpenTelemetry prompts and answers is on. Applies when Golem next starts.",
+      "type": "string",
+      "enum": ["off", "on"]
+    },
+    "otel_export_content": {
+      "title": "OpenTelemetry prompts and answers",
+      "description": "on, with OpenTelemetry export on, records each experiment call's prompt and sends it and the call's answer with the call's span (gen_ai.input.messages and gen_ai.output.messages). They can hold your dataset and skill text, so turn it on only for a backend you trust with them. Applies when Golem next starts.",
       "type": "string",
       "enum": ["off", "on"]
     },
