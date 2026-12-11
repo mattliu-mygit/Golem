@@ -8,12 +8,14 @@ import type { PageStore } from "./store";
 type Provider = ProviderCheck["providers"][number];
 
 const CLIS = new Set(["claude", "codex", "devin"]);
-const KEYS = new Set(["wandb", "openai"]);
+/** The providers the check covers; a check saved before Golem dropped W&B and OpenAI keys still
+ * lists those, which the page leaves out until the next check. */
+const CHECKED = new Set(["claude", "codex", "devin", "cursor"]);
 const COMMANDS: Record<string, string> = { claude: "claude auth login", codex: "codex login", devin: "devin auth login" };
 const DEVICE_COMMAND = "codex login --device-auth";
 export const CODEX_WARNING = "Starting sign-in removes the current Codex login, even if you cancel.";
 
-/** Red for a provider that stops runs, green for one that works, no color otherwise. */
+/** Red for a provider that stops experiment steps, green for one that works, no color otherwise. */
 function dotFor(provider: Provider): Status {
   if (provider.state === "signed_in") return "success";
   return blocking(provider) ? "error" : "idle";
@@ -29,19 +31,18 @@ const SIGN_IN_WORDS: Record<SignIn["state"], string> = {
 };
 
 /**
- * Whether each provider Golem calls is signed in, from the last check, with Check all. A CLI
- * that isn't signed in gets Sign in, which runs its own login after Prompting Time's confirmation
- * and waits for the browser; Codex warns first, since starting its login removes the current one.
- * W&B and OpenAI get a field for a key, which Golem checks and saves; the page never shows it.
+ * Whether each CLI an experiment step can call is signed in, from the last check, with Check all.
+ * A CLI that isn't signed in gets Sign in, which runs its own login after Prompting Time's
+ * confirmation and waits for the browser; Codex warns first, since starting its login removes the
+ * current one.
  */
 export function Providers(props: { store: PageStore }) {
   const store = props.store;
-  // The provider whose Codex warning or key field is open.
+  // The provider whose Codex warning is open.
   const [asking, setAsking] = createSignal<string | null>(null);
   const [signingIn, setSigningIn] = createSignal<string | null>(null);
   const [deviceAuth, setDeviceAuth] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
-  const [saved, setSaved] = createSignal<string | null>(null);
 
   async function signIn(provider: string, device = false) {
     setAsking(null);
@@ -58,6 +59,7 @@ export function Providers(props: { store: PageStore }) {
   }
 
   const signInState = () => store.state.providers?.sign_in ?? null;
+  const shown = () => store.state.providers?.providers.filter((provider) => CHECKED.has(provider.id)) ?? [];
   const waiting = () => {
     const found = signInState();
     return found?.state === "waiting" ? found.provider : signingIn();
@@ -83,10 +85,9 @@ export function Providers(props: { store: PageStore }) {
           </p>
         )}
       </Show>
-      <Show when={saved()}>{(text) => <p class="m-hint">{text()}</p>}</Show>
-      <Show when={store.state.providers?.providers.length}>
+      <Show when={shown().length}>
         <ul class="m-list m-provider-list">
-          <For each={store.state.providers!.providers}>
+          <For each={shown()}>
             {(provider) => (
               <li>
                 <span class="m-status">
@@ -103,9 +104,6 @@ export function Providers(props: { store: PageStore }) {
                     >
                       {provider.state === "signed_in" ? "Sign in again" : "Sign in"}
                     </Button>
-                  </Show>
-                  <Show when={KEYS.has(provider.id)}>
-                    <Button onClick={() => setAsking(provider.id)}>{provider.state === "signed_in" ? "Replace key" : "Add key"}</Button>
                   </Show>
                 </span>
               </li>
@@ -133,17 +131,6 @@ export function Providers(props: { store: PageStore }) {
           </div>
         </div>
       </Show>
-      <Show when={asking() !== null && KEYS.has(asking()!)}>
-        <KeyPanel
-          store={store}
-          provider={store.state.providers!.providers.find((p) => p.id === asking())!}
-          onDone={(text) => {
-            setAsking(null);
-            setSaved(text);
-          }}
-          onCancel={() => setAsking(null)}
-        />
-      </Show>
       <Show when={waiting()}>
         {(provider) => (
           <SignInPanel
@@ -162,7 +149,7 @@ export function Providers(props: { store: PageStore }) {
           </p>
         )}
       </Show>
-      <p class="m-hint">Checks run each CLI's status command and ask W&B and OpenAI to list models; they call no model.</p>
+      <p class="m-hint">Checks run each CLI's status command; they call no model.</p>
       </div>
     </section>
   );
@@ -235,57 +222,6 @@ function SignInPanel(props: { store: PageStore; provider: string; command: strin
           </p>
         )}
       </Show>
-    </div>
-  );
-}
-
-function KeyPanel(props: { store: PageStore; provider: Provider; onDone: (saved: string) => void; onCancel: () => void }) {
-  const [key, setKey] = createSignal("");
-  const [saving, setSaving] = createSignal(false);
-  const [error, setError] = createSignal<string | null>(null);
-
-  async function save() {
-    setSaving(true);
-    setError(null);
-    try {
-      const saved = await props.store.setKey(props.provider.id, key().trim());
-      setKey("");
-      props.onDone(saved);
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <div class="m-panel" role="dialog" aria-label={`${props.provider.title} key`}>
-      <h3>{props.provider.state === "signed_in" ? "Replace" : "Add"} the {props.provider.title} key</h3>
-      <p class="m-quiet">
-        Golem checks the key with GET /v1/models, which costs nothing, then saves it. Afterwards the page shows only that a key works, never
-        the key.
-      </p>
-      <input
-        class="m-key"
-        type="password"
-        aria-label="API key"
-        autocomplete="off"
-        value={key()}
-        onInput={(event) => setKey(event.currentTarget.value)}
-      />
-      <Show when={error()}>
-        {(text) => (
-          <p class="m-error" role="alert">
-            {text()}
-          </p>
-        )}
-      </Show>
-      <div class="m-actions">
-        <Button variant="primary" onClick={save} disabled={saving() || props.store.held() || !key().trim()}>
-          {saving() ? "Checking…" : "Check and save"}
-        </Button>
-        <Button onClick={props.onCancel}>Cancel</Button>
-      </div>
     </div>
   );
 }

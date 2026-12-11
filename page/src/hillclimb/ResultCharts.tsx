@@ -1,6 +1,6 @@
 import { Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { plural } from "../run/words";
+import { plural } from "../format";
 import type { ExperimentComparison } from "../shared/types";
 import { ItemArmHeatmap } from "./charts/ItemArmHeatmap";
 import { JudgeAgreement } from "./charts/JudgeAgreement";

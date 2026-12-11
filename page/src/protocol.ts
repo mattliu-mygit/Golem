@@ -8,7 +8,7 @@
 //   ready                      The page listens. The host then sends the route the user opened, if any.
 //   call {id, action, args}    Runs one of the manifest's actions with args after its command. The host
 //                              answers with result or error, with the call's id as reply_to. An action
-//                              marked confirm (delete) runs only after the user confirms it in
+//                              marked confirm (chat-delete) runs only after the user confirms it in
 //                              Prompting Time, which adds --print and --expect itself.
 // Host -> page:
 //   result {reply_to, json}    What the action printed: JSON when it printed JSON, else the text.
@@ -18,7 +18,7 @@
 //                              confirm action refused), or run; absent when Prompting Time refused the
 //                              call itself. When Golem's command refused, exit_code (null on a
 //                              signal) and stderr, where it wrote its reason, say how.
-//   open {route}               The user opened an item or blocker of `status`: /runs/<run id> or /providers.
+//   open {route}               The user opened a blocker of `status`: /providers.
 //   changed {files}            Files changed in Golem's state folder, such as runs-changed, or null.
 //   theme {mode}               Whether Prompting Time shows light or dark ("light" or "dark"), once the
 //                              page is ready and whenever it switches. The page shows the same with
@@ -26,36 +26,12 @@
 //                              system's setting.
 //
 // The actions the page calls (bin/golem <action>); those marked * confirm first:
-//   runs [--since <time>]      every run since then, all without it, and each older run that
-//                              isn't done, as cards
-//   run --item <run id>        one run's detail: the card, and the run with each stage's
-//                              evidence and the settings Edit and rerun fills in
-//   trends                     Golem's analysis: score summaries, trends, A/B leaderboard, coaching
-//   delete* --item <run id>    deletes a run
-//   rerun* --item <run id>     starts a new run with that run's sessions and settings
-//   continue* --item <run id>  starts the stage a waiting run waits for (Card.next_stage)
-//                              These three and cancel take --item more than once for the runs
-//                              selected in the list, the three confirmed once together; rerun,
-//                              continue, and cancel then print a Batch, delete still a line of text.
-//   create-run* <setup JSON>   starts a new run from New run's {selection, config, auto_run}
-//   catalog                    the models and rubrics a new run can choose
-//   sessions [--limit n]       the newest sessions a new run can choose
-//   session-estimates <id>...  the selected sessions' judging token estimates, for capacity hints
 //   providers                  the last provider sign-in check, and the last or waiting sign-in
 //   check-providers            checks every provider now and prints the result
 //   sign-in* --item <cli> [--device-auth]   runs claude, codex, or devin's login and waits for it to
 //                              finish; codex --device-auth shows a link and a one-time code instead
 //   sign-in-code --item <cli> --code <code>   types a pasted code into the waiting sign-in
 //   sign-in-cancel --item <cli>               stops the waiting sign-in
-//   stage-key --item wandb|openai --key <key> holds a key for set-key, and exits at once
-//   set-key --item wandb|openai               checks the held key with GET /v1/models, then saves it
-//   cancel --item <run id>     cancels a run and stops the stage it runs
-//   select-candidate, save-draft, reset-draft, dismiss, promote* --item <run id> --revision <n>
-//                              the proposal review; each names the review revision the page read
-//                              (and --draft-revision while a draft is saved) and exits 10 when the
-//                              review changed since, so the page reads the run again
-//   score* --hours 24|168, backfill* --start <day> --end <day>, monitor*, insights --kind <kind>
-//   tools                      each tool's last run
 //   experiments                every hill climb, newest first
 //   experiment-status --item <experiment id>    one hill climb: plan, progress, events, comparison
 //   experiment-plan --item <id> [--revision <n> <plan JSON>]
@@ -80,102 +56,13 @@
 //   get-settings, save-settings <changes JSON>
 //                              reads and saves the settings Prompting Time's Settings tab edits
 
-import type { AnalysisResponse, ModelCatalog, ModelDescriptor, RubricCatalog, Run, SessionEstimates } from "./shared/types";
-
-export type { ModelDescriptor, SessionEstimates };
-
-/** `trends`: Golem's analysis. */
-export type Analysis = AnalysisResponse;
-
 export const PROTOCOL_VERSION = 2;
-
-export type Dot = "error" | "attention" | "success" | "running" | "idle";
-
-export interface Judge {
-  id: string;
-  label: string;
-  provider: string;
-}
-
-/** How the best proposal compared with the current instructions. Scores are the proposal
- * evaluator's predictions; `check` is the A/B check in the sandbox, null when none ran. */
-export interface Proposal {
-  current: number | null;
-  proposed: number | null;
-  change: number | null;
-  candidates: number;
-  check: { status: string; winner: string | null; reason: string | null } | null;
-  recommended: boolean;
-  note: string | null;
-}
-
-/** One run in `runs`; crates/golem/src/cards.rs writes it. */
-export interface Card {
-  run_id: string;
-  status: "created" | "scoring" | "judging" | "reflecting" | "complete" | "failed" | "cancelled";
-  label: string;
-  dot: Dot;
-  group: "failed" | "review" | "waiting" | "running" | "done" | null;
-  created_at: string;
-  updated_at: string;
-  title: string;
-  session_count: number | null;
-  turns: number | null;
-  judges: Judge[];
-  rated: number;
-  mean_score: number | null;
-  progress: string | null;
-  failure: { stage: string; stopped_at: string; cause: string } | null;
-  review_state: string;
-  proposal: Proposal | null;
-  deletable: boolean;
-  /** The stage Continue starts for a run that waits between stages, or null when it doesn't wait. */
-  next_stage: "scoring" | "judging" | "reflecting" | null;
-}
-
-/** What rerun, continue, and cancel print given several --item: each run's result, or why
- * Golem refused it. A request whose every run was refused fails instead. */
-export interface Batch {
-  format: 1;
-  results: ({ item: string; result: unknown } | { item: string; error: string })[];
-}
-
-/** `runs`: every run created at or after `since`, every run when it is null, and each older run
- * that isn't done, newest first; crates/golem/src/cards.rs `listing` writes it. `last_run_at`
- * dates the newest run that isn't a draft, listed or not. */
-export interface RunList {
-  format: 1;
-  since: string | null;
-  runs: Card[];
-  last_run_at: string | null;
-}
-
-/** The sessions a new run reads, as create-run takes them. */
-export interface Selection {
-  session_ids: string[];
-  since: string | null;
-  until: string | null;
-  timezone: string | null;
-}
-
-/** `run --item <id>`: the card, a summary of its stages, rubric ratings, and models
- * (crates/golem/src/run_view.rs), and the run's fields from run_page, fitted into about 1 MB, well
- * under the 8 MiB of output Prompting Time passes a page, so the page parses it quickly
- * (fit_run_view): a finished stage's progress is null, the cohort has only its counts, and
- * `shortened` says long texts and lists were cut. */
-export type RunDetail = Card &
-  Run & {
-    shortened: boolean;
-    stages: { stage: string; state: "done" | "running" | "failed" | "not_started"; message: string | null }[];
-    rubrics: { rubric: string; label: string; conversation_id: string; rating: number | null; review_status: string }[];
-    models: { proposal_writer: string | null; proposal_evaluator: string | null };
-  };
 
 /** What get-settings prints and save-settings takes (only the changed fields), described by
  * schemas/plugin-settings.json. */
 export type Settings = Record<string, unknown>;
 
-export type ProviderState = "signed_in" | "signed_out" | "no_key" | "not_installed" | "unknown";
+export type ProviderState = "signed_in" | "signed_out" | "not_installed" | "unknown";
 
 /** A sign-in the sign-in action runs or ran; `link` is the CLI's fallback sign-in link, or for a
  * Codex device-code sign-in, the page where the user enters `device_code`. */
@@ -195,53 +82,6 @@ export interface ProviderCheck {
   providers: { id: string; title: string; state: ProviderState; detail: string | null }[];
   /** `providers` prints the last sign-in; `check-providers` leaves it out. */
   sign_in?: SignIn | null;
-}
-
-/** `catalog`: the model and rubric catalogs. */
-export interface Catalog {
-  format: 1;
-  models: ModelCatalog;
-  rubrics: RubricCatalog;
-}
-
-export interface SessionSummary {
-  conversation_id: string;
-  turn_count: number;
-  last_activity: string | null;
-  /** The first prompt, cut to 240 characters. */
-  input_preview: string | null;
-}
-
-export interface SessionList {
-  sessions: SessionSummary[];
-  total: number;
-  truncated: boolean;
-  /** Whether a session's texts or evidence were cut to fit what Prompting Time reads. */
-  shortened: boolean;
-}
-
-/** One table of a tool's result, its cells already formatted. */
-export interface ToolTable {
-  title: string;
-  columns: string[];
-  rows: string[][];
-}
-
-/** One tool's last run, from `tools` or the tool's own action. The insights also carry their
- * results as tables, empty when there is nothing to show; the page shows `output` then. */
-export interface ToolRun {
-  state: "running" | "done" | "failed" | "stopped";
-  args: Record<string, unknown>;
-  started_at: string;
-  finished_at: string | null;
-  exit_code: number | null;
-  output: string | null;
-  tables?: ToolTable[];
-}
-
-export interface ToolRuns {
-  format: 1;
-  tools: Partial<Record<string, ToolRun>>;
 }
 
 export type PageMessage =

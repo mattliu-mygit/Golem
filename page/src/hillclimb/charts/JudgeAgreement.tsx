@@ -1,5 +1,5 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
-import { plural } from "../../run/words";
+import { plural } from "../../format";
 import type { VizItemScores } from "../vizTypes";
 import { pressKeys, scale } from "./common";
 

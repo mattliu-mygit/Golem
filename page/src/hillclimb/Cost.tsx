@@ -1,6 +1,6 @@
 import { For, Show } from "solid-js";
 import type { ExperimentCostActual, ExperimentCostEstimate, ExperimentCostSpan } from "../shared/types";
-import { plural } from "../run/words";
+import { plural } from "../format";
 import { Fold } from "./Fold";
 
 /** A token count in words, as Golem's summaries write them: 850, 3k, 3.1k, 31k, 1.2M. */

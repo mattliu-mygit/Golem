@@ -1,5 +1,5 @@
 import { For, Show } from "solid-js";
-import { clock, plural } from "../run/words";
+import { clock, plural } from "../format";
 import type { Experiment, ExperimentProgress } from "../shared/types";
 import { Fold } from "./Fold";
 

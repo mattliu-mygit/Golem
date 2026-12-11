@@ -1,6 +1,5 @@
 import { createMemo, createSignal, For, Show, untrack } from "solid-js";
-import { signed } from "../../format";
-import { plural } from "../../run/words";
+import { plural, signed } from "../../format";
 import type { ExperimentComparison } from "../../shared/types";
 import { armsOf, meanOf, type VizItemScores } from "../vizTypes";
 import { clearsWords, one, pressKeys, scale } from "./common";

@@ -13,10 +13,10 @@ const leaves = leafFields(fields);
 /** The settings Golem reads each time an action runs, the chat agent's among them, which each New
  * chat reads. Golem's daemon reads every other setting when it starts, so changing one needs a
  * restart. */
-const APPLY_NOW = new Set(["alert_webhook", "models", "chat_harness", "chat_harness_model", "chat_harness_command"]);
+const APPLY_NOW = new Set(["chat_harness", "chat_harness_model", "chat_harness_command"]);
 
 /** The field a refusal names: Golem's settings errors start with the setting's key, such as
- * "port must be a whole number from 1 to 65535" or "ces.url is not a text setting". */
+ * "otel_export must be off or on". */
 function fieldOf(reason: string): { key: string; text: string } | null {
   const text = reason.replace(/^Configuration error:\s*/, "");
   const name = /^([a-z_]+(?:\.[a-z_]+)?)\b/.exec(text)?.[1];
@@ -67,7 +67,7 @@ export function Settings(props: { store: PageStore }) {
 
   // Each prop is read in JSX, so the field follows the draft, the refusal, and saving.
   const error = (leaf: LeafField) => (refusal()?.key === fieldKey(leaf) ? refusal()!.text : undefined);
-  // A list, such as models.judges, is one item per line, drawn like TextField's label, hint, and error.
+  // A list, such as chat_harness_command, is one item per line, drawn like TextField's label, hint, and error.
   const list = (leaf: LeafField) => {
     const id = createUniqueId();
     return (
