@@ -329,6 +329,62 @@ fn cancelling_stops_the_cli_and_its_children_at_once() {
     assert!(!alive, "the CLI's background child was stopped with it");
 }
 
+/// A helper that ignores TERM would outlive a cancel that stops only once the CLI itself exits.
+#[test]
+fn cancelling_kills_a_child_that_ignores_term() {
+    use std::sync::atomic::Ordering;
+
+    let folder = tempfile::tempdir().unwrap();
+    let (home, bin) = (folder.path().join("home"), folder.path().join("bin"));
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&bin).unwrap();
+    write_executable(
+        &bin.join("claude"),
+        &format!(
+            "#!/bin/sh\n(trap '' TERM; exec sleep 30) </dev/null >/dev/null 2>&1 &\necho $! > {}\nsleep 30\n",
+            folder.path().join("child").display()
+        ),
+    );
+    let mut judge = CliJudge::new(Provider::Claude);
+    judge.paths = Paths::under(&home);
+    judge.source_env = source_env(
+        "/tmp",
+        &home.display().to_string(),
+        &bin.display().to_string(),
+    );
+    let judge = std::sync::Arc::new(judge);
+    let cancelling = judge.clone();
+    let started = folder.path().join("child");
+    std::thread::spawn(move || {
+        while !std::fs::read_to_string(&started).is_ok_and(|pid| pid.ends_with('\n')) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        cancelling.cancel.store(true, Ordering::SeqCst);
+    });
+
+    let found = judge.chat_json(
+        "claude-opus-5",
+        &[Message::new("user", "hi")],
+        None,
+        &|_| {},
+    );
+
+    assert!(matches!(found, Err(CliError::Cancelled)), "{found:?}");
+    let child = std::fs::read_to_string(folder.path().join("child")).unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    let alive = std::process::Command::new("kill")
+        .args(["-0", child.trim()])
+        .status()
+        .unwrap()
+        .success();
+    if alive {
+        let _ = std::process::Command::new("kill")
+            .args(["-9", child.trim()])
+            .status();
+    }
+    assert!(!alive, "the child that ignores TERM outlived the cancel");
+}
+
 /// Cursor's `agent` leaves a `worker-server` and a TypeScript language server running after it
 /// answers, and each call's own HOME means no later call reuses them.
 #[test]
