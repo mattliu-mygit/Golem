@@ -86,6 +86,10 @@ starts Golem's daemon (`bin/golem-run`) and shows its page. Sign in to at least 
 Codex, Devin, or Cursor on the page's Providers tab; experiment steps call those CLIs. The Hill
 climbs tab's chat runs the agent the **Chat agent** setting names (Devin by default).
 
+After you build and install a new `libexec/golem`, run `pkill -USR1 -f 'golem-run daemon'` to
+restart Golem onto the new build without Stop and Start in Prompting Time. The daemon re-executes
+in place once no experiment or chat turn runs, and reads its settings again.
+
 ## Settings and state
 
 The settings live in `$XDG_STATE_HOME/golem/settings.json` (default `~/.local/state/golem`), which
@@ -101,7 +105,7 @@ Prompting Time's Settings tab and the page's Settings tab both edit:
 - **Chat agent**, **Chat agent model**, and **Chat agent command**: the ACP agent new chats run.
 
 The daemon reads the run database, sandbox runtime, and export settings when it starts, so a change
-to them applies after Golem restarts. A settings file from before Golem was only hill climbing may
+to them applies after Golem restarts (or after `pkill -USR1 -f 'golem-run daemon'`). A settings file from before Golem was only hill climbing may
 still hold retired settings (`target_registry`, `alert_webhook`, `port`, `ces`, `models`); Golem
 skips them and drops them at the next save. Each experiment's dataset and arm skills live in
 `<state>/experiments/<id>/`, and each chat's working folder in `<state>/chats/<id>/`.

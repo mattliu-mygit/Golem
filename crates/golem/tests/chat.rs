@@ -927,3 +927,56 @@ fn deleting_a_chat_during_a_turn_has_the_daemon_cancel_the_turn_stop_the_harness
     );
     stop(daemon);
 }
+
+/// How many times the daemon's log says it started serving.
+fn servings(world: &World) -> usize {
+    std::fs::read_to_string(world.daemon_log())
+        .unwrap_or_default()
+        .matches("golem daemon: serving ")
+        .count()
+}
+
+fn wait_for_servings(world: &World, count: usize) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while servings(world) < count {
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for serving #{count}: {}",
+            std::fs::read_to_string(world.daemon_log()).unwrap_or_default()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn sigusr1_restarts_the_daemon_in_place_once_no_chat_turn_runs() {
+    let world = World::new();
+    let mut daemon = world.daemon();
+    wait_for_servings(&world, 1);
+    let id = world.new_chat();
+    world.send(&id, "Hello agent");
+    world.wait_for(&id, "needs_you");
+
+    // A turn waits on the user, so the restart waits too.
+    // SAFETY: signals the daemon this test started.
+    unsafe { libc::kill(daemon.id() as i32, libc::SIGUSR1) };
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(servings(&world), 1);
+    assert_eq!(world.read(&id)["status"], "needs_you");
+
+    // Once the turn ends, the daemon re-executes under the same process ID and serves again.
+    world.approve(&id, "allow");
+    world.wait_for(&id, "idle");
+    wait_for_servings(&world, 2);
+    assert!(
+        daemon.try_wait().unwrap().is_none(),
+        "the daemon kept its process"
+    );
+    let log = std::fs::read_to_string(world.daemon_log()).unwrap();
+    assert!(log.contains("golem daemon: restarting"), "{log}");
+
+    // The restarted daemon hosts the chat's next turn.
+    world.send(&id, "Hello again");
+    world.wait_for(&id, "needs_you");
+    stop(daemon);
+}

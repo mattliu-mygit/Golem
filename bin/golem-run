@@ -7,7 +7,9 @@
 # `<path>/golem-run daemon` and the daemon's own lock check (`take_run_lock`) and Prompting
 # Time's still find it. It holds the lock <state>/run.lock, with its process ID in
 # run.lock/pid, where <state> is $XDG_STATE_HOME/golem (default ~/.local/state/golem); a lock
-# whose process is gone, or is now another program, is stale and is taken over. SIGTERM stops it.
+# whose process is gone, or is now another program, is stale and is taken over. SIGUSR1 restarts
+# it onto the installed libexec/golem once no experiment or chat turn runs
+# (`pkill -USR1 -f 'golem-run daemon'`); SIGTERM stops it.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"

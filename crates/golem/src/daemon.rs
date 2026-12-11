@@ -15,7 +15,11 @@
 //! - An experiment cancelled in the database gets its cancel token within one poll; its CLI and
 //!   machine processes are stopped.
 //! - Every commit by anyone touches `<state>/runs-changed`, which Prompting Time watches.
-//! - SIGTERM, SIGINT, or SIGHUP cancel in-flight experiments, stop the chat harnesses, and exit.
+//! - SIGUSR1 re-executes the daemon, keeping its process ID and so its locks, once no experiment
+//!   or chat turn runs: the install flow sends it (`pkill -USR1 -f 'golem-run daemon'`) after
+//!   installing a new libexec/golem, so the new build takes over without Prompting Time's Stop and
+//!   Start, and it reads the settings again. SIGTERM, SIGINT, or SIGHUP cancel in-flight
+//!   experiments, stop the chat harnesses, and exit.
 
 use std::collections::HashMap;
 use std::os::fd::AsRawFd;
@@ -35,9 +39,14 @@ const POLL: Duration = Duration::from_millis(250);
 const MAX_EXPERIMENTS: usize = 3;
 
 static STOP: AtomicBool = AtomicBool::new(false);
+static RESTART: AtomicBool = AtomicBool::new(false);
 
 extern "C" fn on_stop(_: libc::c_int) {
     STOP.store(true, Ordering::SeqCst);
+}
+
+extern "C" fn on_restart(_: libc::c_int) {
+    RESTART.store(true, Ordering::SeqCst);
 }
 
 fn install_signals() {
@@ -46,6 +55,7 @@ fn install_signals() {
         for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
             libc::signal(signal, on_stop as *const () as libc::sighandler_t);
         }
+        libc::signal(libc::SIGUSR1, on_restart as *const () as libc::sighandler_t);
     }
 }
 
@@ -75,7 +85,7 @@ fn lock_pid(lock: &Path) -> Option<i32> {
         .ok()
 }
 
-/// Takes `<state>/run.lock` as bin/golem-run did.
+/// Takes `<state>/run.lock` as bin/golem-run did; a re-executed daemon already holds it.
 fn take_run_lock(state: &Path) -> Result<PathBuf> {
     std::fs::create_dir_all(state)?;
     let lock = state.join("run.lock");
@@ -312,18 +322,39 @@ fn remove_leftover_machines() {
     });
 }
 
+/// Re-executes this program with its own arguments, keeping its process ID and so the lock.
+fn reexec() -> Failure {
+    use std::os::unix::process::CommandExt;
+    let mut args = std::env::args_os();
+    let argv0 = args.next().unwrap_or_default();
+    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from(&argv0));
+    let error = std::process::Command::new(exe)
+        .arg0(argv0)
+        .args(args)
+        .exec();
+    Failure::Other(format!("could not restart: {error}"))
+}
+
 /// Runs the daemon until a stop signal; returns its exit code.
 pub fn run(db: &Path) -> Result<i32> {
     install_signals();
     let state = crate::state::state_dir();
     let lock = take_run_lock(&state)?;
-    let outcome = serve(db);
-    release_run_lock(&lock);
-    outcome.map(|()| 130)
+    match serve(db) {
+        Ok(true) => Err(reexec()),
+        Ok(false) => {
+            release_run_lock(&lock);
+            Ok(130)
+        }
+        Err(error) => {
+            release_run_lock(&lock);
+            Err(error)
+        }
+    }
 }
 
-/// Serves until stopped.
-fn serve(db: &Path) -> Result<()> {
+/// Serves until stopped; true when it should re-execute.
+fn serve(db: &Path) -> Result<bool> {
     let _db_lock = lock_database(db)?;
     let experiment_store =
         Arc::new(ExperimentStore::open(db).map_err(|e| configuration(e.to_string()))?);
@@ -358,7 +389,7 @@ fn serve(db: &Path) -> Result<()> {
             {
                 std::thread::sleep(Duration::from_millis(50));
             }
-            return Ok(());
+            return Ok(false);
         }
         let version: Option<i64> = watcher
             .query_row("PRAGMA data_version", [], |row| row.get(0))
@@ -370,6 +401,16 @@ fn serve(db: &Path) -> Result<()> {
             }
             seen = version;
             daemon.claim_waiting();
+        }
+        if RESTART.load(Ordering::SeqCst)
+            && daemon.flights.is_empty()
+            && !daemon.chats.busy(&daemon.instance).unwrap_or(true)
+        {
+            eprintln!(
+                "golem daemon: restarting to run the installed build and read settings again"
+            );
+            daemon.stop_hosts(Instant::now() + Duration::from_secs(5));
+            return Ok(true);
         }
         std::thread::sleep(POLL);
     }

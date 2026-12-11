@@ -39,6 +39,10 @@ cargo build --release --locked && mkdir -p libexec && install -m 755 target/rele
 cd page && npm ci
 ```
 
+After installing a new `libexec/golem`, `pkill -USR1 -f 'golem-run daemon'`
+restarts the running daemon onto the new build without Prompting Time's Stop
+and Start: it re-executes in place once no experiment or chat turn runs.
+
 ## Verification
 
 Run the Rust gates from the repository root (`cargo test` includes

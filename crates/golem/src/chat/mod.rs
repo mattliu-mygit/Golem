@@ -825,6 +825,17 @@ impl ChatStore {
         Ok(())
     }
 
+    /// Whether a chat `claim` holds has a turn under way or about to start.
+    pub fn busy(&self, claim: &str) -> StoreResult<bool> {
+        Ok(self.lock().query_row(
+            &format!(
+                "SELECT EXISTS (SELECT 1 FROM chats WHERE claim = ? AND status IN {UNFINISHED})"
+            ),
+            params![claim],
+            |row| row.get(0),
+        )?)
+    }
+
     /// Releases the chats an earlier daemon claimed. A turn it was running ended with it, since
     /// its harness stopped too, so it ends with an error; a message it hadn't sent waits for this
     /// daemon, whose harness loads the session again. The chats released, by ID.
@@ -1157,6 +1168,8 @@ mod tests {
         assert!(!store.claim("chat-a", "d2").unwrap());
         assert!(store.claim("chat-b", "d1").unwrap());
         assert!(store.list_waiting().unwrap().is_empty());
+        assert!(store.busy("d1").unwrap());
+        assert!(!store.busy("d2").unwrap());
         store.move_status("chat-a", "waiting", "running").unwrap();
         assert_eq!(store.recover().unwrap(), ["chat-a", "chat-b"]);
         assert_eq!(
