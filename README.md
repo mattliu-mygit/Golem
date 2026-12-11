@@ -219,7 +219,9 @@ macOS. The reasons are in [docs/upstream-smol-issues.md](docs/upstream-smol-issu
 Golem names every machine it makes `golem-<owner>-<kind>-<random>`, where `<owner>` is eight hex
 digits standing for the run database the daemon serves. A daemon killed mid-run leaves its
 machines behind, so a daemon that starts with a sandbox runtime set deletes the machines with its
-own owner (branches before the machine they came from) and leaves every other machine alone.
+own owner (branches before the machine they came from), and any machine with the name older
+Golem gave tool-using calls' machines, `hillclimb-<8 hex digits>`, and leaves every other machine
+alone.
 
 Managed instruction files inside the configured workspace stay under `/workspace`. Managed files
 under the host home, such as `~/.codex/AGENTS.md`, are mirrored to the same relative location under
