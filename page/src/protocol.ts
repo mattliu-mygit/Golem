@@ -66,6 +66,18 @@
 //   experiment-resume* --item <id>              start, cancel, and resume a hill climb
 //   skill-install* --item <id> --arm <arm> --name <skill> --label <label>
 //                              writes an arm's SKILL.md after backing up the skill's folder
+//   chats                      every chat with the orchestrator agent, newest first
+//   chat-new                   starts a chat with the agent the settings choose
+//   chat-read --item <chat id> one chat: its items, status, queue, and hill climbs
+//   chat-send --item <id> <text>, chat-approve --item <id> --request <id> --option <id>,
+//   chat-cancel --item <id>    sends a message, answers the agent's request, or stops its turn;
+//                              the daemon relays each to the agent
+//   chat-queue-edit --item <id> --queue <id> <text>, chat-queue-remove --item <id> --queue <id>,
+//   chat-queue-resume --item <id>, chat-steer --item <id> (--queue <id> | <text>)
+//                              changes the messages queued during a turn; chat-steer stops the
+//                              turn and sends one next
+//   get-settings, save-settings <changes JSON>
+//                              reads and saves the settings Prompting Time's Settings tab edits
 
 import type { AnalysisResponse, ModelCatalog, ModelDescriptor, RubricCatalog, Run, SessionEstimates } from "./shared/types";
 
@@ -248,8 +260,8 @@ export type PageMessage =
   | { version: typeof PROTOCOL_VERSION; type: "ready" }
   | { version: typeof PROTOCOL_VERSION; type: "call"; id: number; action: string; args: string[] };
 
-/** How far a failed call got, and when Golem's command refused, its exit code and stderr. */
-/** `truncated` is true when the action succeeded but printed more than the 8 MiB Prompting Time
+/** How far a failed call got, and when Golem's command refused, its exit code and stderr.
+ * `truncated` is true when the action succeeded but printed more than the 8 MiB Prompting Time
  * passes to a page, so the page got none of it. */
 export type ActionFailure = { stage?: "cancelled" | "preview" | "run"; exit_code?: number | null; stderr?: string; truncated?: true };
 

@@ -7,9 +7,9 @@ import type { ChatCardResponse, ChatResponse } from "../shared/api.gen";
 // page_types.rs renders the chat types into api.gen.ts, replace these interfaces with aliases in
 // shared/types.ts, as the experiment types are, and fix whatever names differ.
 
-/** Where a chat is: `waiting` for the daemon to hand the user's message to the agent, `working` on
- * the agent's turn, `needs_you` while the agent waits for a permission answer, `idle` once the turn
- * ended, or `failed` when the harness could not start or stopped. */
+/** Where a chat is: `waiting` for the daemon to hand the user's message to the agent, `running` the
+ * agent's turn, `needs_you` while the agent waits for an answer to a permission, a question, or a
+ * plan, `cancelling` after chat-cancel until the agent stops, or `idle` once the turn ended. */
 export type ChatStatus = "idle" | "waiting" | "running" | "needs_you" | "cancelling";
 
 interface ItemBase {
