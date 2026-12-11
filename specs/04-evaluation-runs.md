@@ -462,7 +462,8 @@ Prompting Time folds its own sidebar while a plugin page is open, so the page
 draws Golem's own tab sidebar (Runs, Hill climbs, Trends, New run,
 Providers, Tools, Settings) with
 Golem's status line, how many runs wait on the user, and how many providers
-stop runs. Each tab's header carries its actions as buttons and one ⋯ menu.
+stop runs. The sidebar folds to a labeled rail on every tab, by its « or ⌘B,
+and the browser remembers the choice. Each tab's header carries its actions as buttons and one ⋯ menu.
 
 - **Runs** lists the runs of a span the user picks (today until they pick the
   last 7 days, the last 30 days, or all time) and every older run that isn't
@@ -571,7 +572,7 @@ stop runs. Each tab's header carries its actions as buttons and one ⋯ menu.
   with the backup path, then shows where the backup went and the command that
   undoes it. Sections that are finished fold to one line once the experiment
   starts.
-  The page's chat on the left talks to the same orchestrator agent, hosted by
+  The page's chat, a centered reading column, talks to the same orchestrator agent, hosted by
   Golem's daemon as a live ACP session in the harness the `chat_harness`
   setting names (Devin by default, Claude Code or Codex through their ACP
   adapters at the npm versions Golem pins, Cursor's `agent acp`, or any
@@ -583,8 +584,10 @@ stop runs. Each tab's header carries its actions as buttons and one ⋯ menu.
   request. The agent runs in the chat's own folder with its own tools and
   sign-in; its first prompt carries the hill-climb skill and Ditto's guide to
   writing charts (`ditto-view` blocks, which the chat draws), and experiments it
-  creates link to the chat. Open larger on a chart in the chat or the shown
-  result draws it full size in place of the right side until Back to experiment. The right side shows the newest one until the user
+  creates link to the chat. The chat's experiments show in a panel on the
+  right that folds to a labeled rail (a click, ⌘\\, or Esc) and stays as the
+  user left it. Charts draw compact in the chat and the panel; Open larger
+  draws one full in the panel until Back to experiment. The panel shows the newest experiment until the user
   picks another of the chat's experiments, which stays picked while the agent
   works. Sending a
   message only saves it; the daemon relays the agent's reply, tool calls, and

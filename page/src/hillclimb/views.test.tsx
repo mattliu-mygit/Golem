@@ -92,6 +92,22 @@ describe("charts in the chat", () => {
     expect(document.activeElement).toBe(open);
   });
 
+  it("opens the folded experiment panel to show a chart from the chat drawn full", async () => {
+    globalThis.localStorage.setItem("golem.hillclimb.experiment-panel", "0");
+    renderWithFakeHost({
+      openOnReady: "/hillclimbs/chat/chat-000done",
+      chatItems: { "chat-000done": (items) => [...items, { seq: 9, at: "2026-12-04T16:08:00+00:00", kind: "agent", text: VIEW_BLOCK }] },
+    });
+    const log = await screen.findByRole("log", { name: "Conversation" });
+    const panel = document.querySelector<HTMLElement>("aside.m-hc-panel")!;
+    expect(panel).not.toBeVisible();
+    const message = within(log).getAllByRole("article", { name: "Assistant message" }).at(-1)!;
+    click(await within(message).findByRole("button", { name: "Open larger" }));
+    expect(panel).toBeVisible();
+    const larger = within(panel).getByRole("region", { name: "Chart: Judges by pairs in order" });
+    expect(within(larger).queryByRole("button", { name: "Open larger" })).not.toBeInTheDocument();
+  });
+
   it("opens a chart from the shown result larger, and Esc goes back", async () => {
     renderWithFakeHost({
       openOnReady: "/hillclimbs/chat/chat-000done",
