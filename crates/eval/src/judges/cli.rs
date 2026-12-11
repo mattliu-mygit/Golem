@@ -905,8 +905,8 @@ fn exited(pid: u32) -> std::io::Result<bool> {
 }
 
 /// Runs one CLI to its end, its timeout, or cancellation; returns stdout, stderr, and the exit
-/// code. The CLI runs in its own process group, which cancellation TERMs, then KILLs after 5 s,
-/// and which is KILLed when the CLI exits, so nothing it started outlives it.
+/// code. The CLI runs in its own process group, which cancellation TERMs, then KILLs once the CLI
+/// exits or 5 s pass, and which is KILLed when the CLI exits, so nothing it started outlives it.
 fn run_process(
     argv: &[String],
     stdin: &str,
@@ -957,14 +957,11 @@ fn run_process(
         if cancel.load(Ordering::SeqCst) {
             signal_group(pid, libc::SIGTERM);
             let waited = Instant::now();
-            while child.try_wait()?.is_none() {
-                if waited.elapsed() > Duration::from_secs(5) {
-                    signal_group(pid, libc::SIGKILL);
-                    let _ = child.wait();
-                    break;
-                }
+            while matches!(exited(pid), Ok(false)) && waited.elapsed() <= Duration::from_secs(5) {
                 std::thread::sleep(Duration::from_millis(20));
             }
+            signal_group(pid, libc::SIGKILL);
+            let _ = child.wait();
             return Err(CliError::Cancelled);
         }
         if Instant::now() > deadline {
