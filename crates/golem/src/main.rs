@@ -303,6 +303,13 @@ enum Action {
         #[arg(long = "item", value_name = "CHAT_ID")]
         item: String,
     },
+    /// Delete a chat after Prompting Time's confirmation; its experiments stay
+    ChatDelete {
+        #[arg(long = "item", value_name = "CHAT_ID")]
+        item: String,
+        #[command(flatten)]
+        confirm: confirm::Flags,
+    },
     /// Execute run stages, experiments, and chats until stopped (Prompting Time's start
     /// command, through bin/golem-run)
     Daemon,
@@ -856,6 +863,7 @@ fn run(action: Action) -> Result<()> {
             option,
         } => print_json(&chat::actions::approve(&run_db, &item, &request, &option)?),
         Action::ChatCancel { item } => print_json(&chat::actions::cancel(&run_db, &item)?),
+        Action::ChatDelete { item, confirm } => chat::actions::delete(&run_db, &item, &confirm)?,
         Action::Daemon => {
             telemetry::init(&settings);
             let code = runs::daemon::run(&run_db)?;

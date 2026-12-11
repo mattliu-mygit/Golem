@@ -1,21 +1,24 @@
 //! The plugin actions the page drives its chat with: create a chat, list chats, read one, send
 //! the agent a message or queue it, edit, remove, or steer a queued message, answer the agent's
-//! permission request, and cancel its turn. Each writes
+//! permission request, cancel its turn, and delete the chat. Each writes
 //! the run database and exits; the daemon's chat host does the agent's work, so no action spends
-//! anything, and none asks for a confirmation: the user's own message is the request, and what
-//! the agent wants to do that needs permission comes back as a permission request.
+//! anything, and only chat-delete asks for a confirmation: the user's own message is the request,
+//! and what the agent wants to do that needs permission comes back as a permission request.
 
 use std::path::Path;
 
 use serde_json::{Value, json};
 
 use super::harness::Harness;
-use super::{Chat, ChatStore, Steer, folder, new_id};
+use super::{Chat, ChatStore, Deletion, Steer, folder, new_id, remove_folder};
+use crate::confirm;
 use crate::failure::{Failure, Result, configuration, refused};
 use crate::runs::store::StoreError;
 
 /// How much of a chat's first message its title shows, in characters.
 const TITLE_CHARS: usize = 120;
+/// How much of the title chat-delete's confirmation quotes, in characters.
+const QUOTED_TITLE_CHARS: usize = 60;
 
 fn open(path: &Path) -> Result<ChatStore> {
     ChatStore::open(path).map_err(|e| configuration(e.to_string()))
@@ -28,10 +31,12 @@ fn refusal(error: StoreError) -> Failure {
     }
 }
 
+/// The chat, unless there is none or it is being deleted.
 fn chat(store: &ChatStore, id: &str) -> Result<Chat> {
     store
         .get(id)
         .map_err(refusal)?
+        .filter(|found| found.status != "deleting")
         .ok_or_else(|| refused(format!("There is no chat {id}.")))
 }
 
@@ -78,17 +83,19 @@ fn read_again(store: &ChatStore, id: &str) -> Result<Value> {
     view(store, &chat(store, id)?)
 }
 
+/// The chat's first message on one line, its spaces collapsed.
+fn first_message(store: &ChatStore, id: &str) -> Result<String> {
+    let first = store
+        .first_user_text(id)
+        .map_err(refusal)?
+        .unwrap_or_default();
+    Ok(first.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
 /// `chats`: one line per chat, newest first, titled by its first message, with the experiments its
 /// agent made, newest first.
 pub fn card(store: &ChatStore, found: &Chat) -> Result<Value> {
-    let first = store
-        .first_user_text(&found.chat_id)
-        .map_err(refusal)?
-        .unwrap_or_default();
-    let title: String = first
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
+    let title: String = first_message(store, &found.chat_id)?
         .chars()
         .take(TITLE_CHARS)
         .collect();
@@ -208,4 +215,86 @@ pub fn cancel(path: &Path, id: &str) -> Result<Value> {
     store.cancel(id).map_err(refusal)?;
     let _ = crate::notify_runs_changed();
     read_again(&store, id)
+}
+
+/// The chat-delete request the user confirms: what goes and what stays, so its fingerprint
+/// changes when either does. Its messages are the user's and the agent's, queued ones included;
+/// tool calls and requests go too but aren't counted.
+fn delete_request(path: &Path, store: &ChatStore, found: &Chat) -> Result<Value> {
+    let id = found.chat_id.as_str();
+    let items = store.items(id).map_err(refusal)?;
+    let messages = items
+        .iter()
+        .filter(|item| item["kind"] == "user" || item["kind"] == "agent")
+        .count()
+        + store.queued(id).map_err(refusal)?.len();
+    let experiments = store.experiments(id).map_err(refusal)?;
+    let first = first_message(store, id)?;
+    let named = if first.is_empty() {
+        id.to_string()
+    } else if first.chars().count() > QUOTED_TITLE_CHARS {
+        let cut: String = first.chars().take(QUOTED_TITLE_CHARS).collect();
+        format!("'{}…'", cut.trim_end())
+    } else {
+        format!("'{first}'")
+    };
+    let mut summary = format!("Delete chat {named}? ");
+    summary += &match messages {
+        0 => "It has no messages.".to_string(),
+        1 => "Its 1 message is deleted.".to_string(),
+        n => format!("Its {n} messages are deleted."),
+    };
+    match experiments.len() {
+        0 => {}
+        1 => summary += " Its 1 experiment is kept.",
+        n => summary += &format!(" Its {n} experiments are kept."),
+    }
+    // A waiting message the agent hasn't read is one of the messages deleted.
+    if matches!(
+        found.status.as_str(),
+        "running" | "needs_you" | "cancelling"
+    ) {
+        summary += " Golem stops its agent's turn first.";
+    }
+    Ok(json!({
+        "action": "chat-delete",
+        "chat_id": id,
+        "title": first.chars().take(TITLE_CHARS).collect::<String>(),
+        "created_at": found.created_at,
+        "summary": summary,
+        "folder": folder(id).display().to_string(),
+        "experiments_kept": experiments,
+        "run_database": path.display().to_string(),
+    }))
+}
+
+/// `chat-delete`, after Prompting Time's confirmation: deletes the chat's items, queue, and folder,
+/// and the link from its experiments, which stay. A chat the daemon hosts is left for the daemon,
+/// which stops its turn and harness first, and every action treats it as gone from now on.
+pub fn delete(path: &Path, id: &str, flags: &confirm::Flags) -> Result<()> {
+    let store = open(path)?;
+    let found = chat(&store, id)?;
+    let text = confirm::request_text("chat-delete", vec![delete_request(path, &store, &found)?]);
+    if !confirm::confirmed("chat-delete", &text, flags, &format!("delete {id}"))? {
+        return Ok(());
+    }
+    let deletion = store.delete(id).map_err(refusal)?;
+    let _ = crate::notify_runs_changed();
+    match deletion {
+        Deletion::Now => {
+            remove_folder(id).map_err(|error| {
+                Failure::Other(format!(
+                    "Deleted {id}, but not its folder {}: {error}",
+                    folder(id).display()
+                ))
+            })?;
+            println!("Deleted {id}.");
+        }
+        Deletion::ByDaemon => {
+            println!(
+                "Deleting {id}: Golem's daemon stops its agent, then deletes the chat and its folder."
+            )
+        }
+    }
+    Ok(())
 }

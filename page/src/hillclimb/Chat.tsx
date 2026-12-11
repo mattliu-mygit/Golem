@@ -4,6 +4,7 @@ import { ApprovalCard, ChatView, EmptyState, ErrorNotice, Message, Step, Steps, 
 import { Markdown } from "solid-ditto";
 import { VIEW_FENCE, ViewBlock } from "solid-ditto/viz";
 import { PageHeader } from "../PageHeader";
+import { CallError } from "../protocol";
 import { plural } from "../run/words";
 import type { ExperimentCard } from "../shared/types";
 import { rememberedOpen } from "../remembered";
@@ -61,7 +62,8 @@ export function ChatPage(props: { store: PageStore; chatId: string }) {
  * while it isn't the user's turn, and the composer sends a message, the screen's one primary
  * action, or stops the agent's turn while it waits, works, or asks permission. The agent's
  * ditto-view blocks draw compact, and Maximize on one of them, or on a chart in the shown
- * result, opens Ditto's dialog with it drawn full.
+ * result, opens Ditto's dialog with it drawn full. Delete chat, in the ⋯ menu, deletes the chat
+ * after Prompting Time's confirmation and goes to the Hill climbs list; its hill climbs stay.
  */
 function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
   const chat = () => props.chat;
@@ -186,8 +188,19 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
       );
     return null;
   };
+  const remove = async () => {
+    if (props.store.heldNow()) return;
+    setNotice(null);
+    try {
+      await props.store.deleteChat(chat().chat_id);
+    } catch (failure) {
+      // Cancelling Prompting Time's confirmation is the user's choice, not a failure.
+      if (!(failure instanceof CallError && failure.failure.stage === "cancelled")) setNotice({ title: "Not deleted:", why: message(failure) });
+    }
+  };
   const onMenu = (value: string) => {
-    if (value === "back") props.store.open("/hillclimbs");
+    if (value === "delete") void remove();
+    else if (value === "back") props.store.open("/hillclimbs");
     else if (value === "panel") togglePanel();
     else props.store.refresh();
   };
@@ -250,6 +263,7 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
     </div>
   );
   const menu = () => [
+    { value: "delete", label: "Delete chat", disabled: props.store.held(), description: "Its hill climbs stay" },
     { value: "back", label: "Back to hill climbs" },
     { value: "panel", label: "Experiment panel", type: "checkbox" as const, checked: panelOpen(), description: "⌘\\ opens or folds it; Esc folds it" },
     { value: "refresh", label: "Read again" },

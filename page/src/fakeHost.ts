@@ -119,6 +119,7 @@ const DECLARED = new Set([
   "chat-send",
   "chat-approve",
   "chat-cancel",
+  "chat-delete",
   "chat-queue-edit",
   "chat-queue-remove",
   "chat-queue-resume",
@@ -137,6 +138,7 @@ const CONFIRM = new Set([
   "experiment-start",
   "experiment-resume",
   "skill-install",
+  "chat-delete",
 ]);
 const REVIEW_ACTIONS = new Set(["select-candidate", "save-draft", "reset-draft", "promote", "dismiss"]);
 
@@ -314,6 +316,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         const card = experimentOf(item(args));
         if (card.status !== "done") throw refusal(`Experiment ${card.experiment_id} is ${card.status}; only a finished experiment's arm installs.`);
       }
+      if (action === "chat-delete") chatOf(item(args));
       if (!(await options.confirm?.(action, args))) throw new CallError("Nothing ran: the confirmation was cancelled.", { stage: "cancelled" });
     }
     switch (action) {
@@ -514,6 +517,14 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       case "chat-cancel": {
         const card = chatOf(item(args));
         return moveChat(card, itemsOf(card), "idle");
+      }
+      case "chat-delete": {
+        // As the action does: the chat goes, and its hill climbs stay, no longer linked to it.
+        const card = chatOf(item(args));
+        chats = chats.filter((chat) => chat !== card);
+        chatItems.delete(card.chat_id);
+        changed("runs-changed");
+        return `Deleted ${card.chat_id}.`;
       }
       case "chat-queue-remove":
       case "chat-queue-edit":

@@ -1,6 +1,6 @@
 import { fireEvent as dom, screen, waitFor, within } from "@testing-library/dom";
 import { flush } from "solid-js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import * as fixtures from "../fixtures";
 import type { ExperimentCard } from "../shared/types";
 import { renderWithFakeHost } from "../test/connect";
@@ -49,6 +49,28 @@ describe("the Hill climbs list's chats", () => {
 });
 
 describe("a chat", () => {
+  it("deletes from its ⋯ menu through Prompting Time's confirmation, goes to the list, and keeps its hill climbs", async () => {
+    const confirm = vi.fn(() => true);
+    const host = renderWithFakeHost({ confirm, openOnReady: "/hillclimbs/chat/chat-000ask1" });
+    fireEvent.click(await screen.findByRole("button", { name: "More actions for chat-000ask1" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^Delete chat/ }));
+    await waitFor(() => expect(confirm).toHaveBeenCalledWith("chat-delete", ["--item", "chat-000ask1"]));
+    // The page passes only the item; Prompting Time adds --print and --expect.
+    expect(host.calls()).toContainEqual(["chat-delete", "--item", "chat-000ask1"]);
+    expect(await screen.findByRole("heading", { name: "Hill climbs" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Not from a chat · 3" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Make agents reply in Slack and on GitHub the way I would" })).not.toBeInTheDocument();
+  });
+
+  it("stays on the chat, saying nothing, when the delete's confirmation is cancelled", async () => {
+    const host = renderWithFakeHost({ confirm: () => false, openOnReady: "/hillclimbs/chat/chat-000ask1" });
+    fireEvent.click(await screen.findByRole("button", { name: "More actions for chat-000ask1" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^Delete chat/ }));
+    await waitFor(() => expect(host.calls()).toContainEqual(["chat-delete", "--item", "chat-000ask1"]));
+    expect(screen.getByRole("heading", { name: "Make agents reply in Slack and on GitHub the way I would" })).toBeInTheDocument();
+    expect(screen.queryByText("Not deleted:")).not.toBeInTheDocument();
+  });
+
   it("shows the user's and the agent's messages and each tool call with its status, beside the chat's newest hill climb", async () => {
     const host = renderWithFakeHost({ openOnReady: "/hillclimbs/chat/chat-000ask1" });
     const log = await screen.findByRole("log", { name: "Conversation" });

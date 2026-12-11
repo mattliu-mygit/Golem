@@ -281,7 +281,9 @@ open:
   difference from the base with its interval and the items the judges disagreed on most), and the
   suggestions waiting on you. The chat on the left talks to the agent, which the daemon hosts as a
   live ACP session in the harness the `chat_harness` setting names; its replies, tool calls,
-  permission requests, and `ditto-view` charts appear in the chat.
+  permission requests, and `ditto-view` charts appear in the chat. Delete chat, in the chat's ⋯
+  menu, deletes its messages and folder, stopping a turn under way first; the experiments it made
+  stay, listed under no chat.
 - **Proposal review**, on a reflected run's page: choose which proposal to promote, read each
   changed file's diff against the current instructions, edit a draft of it, then Promote or
   Dismiss. Promote's confirmation lists each file it writes with its diff, and any warning: an
@@ -304,7 +306,7 @@ open:
 - **Tools**: `score`, `backfill`, `monitor` (posting to the alert webhook in the plugin's
   settings), and `analyze`'s subagent, judge-agreement, and segment insights, shown as tables.
 
-Rerun, Continue, New run, Delete, Promote, Sign in, Score, Backfill, Check now, and starting,
+Rerun, Continue, New run, Delete, Delete chat, Promote, Sign in, Score, Backfill, Check now, and starting,
 resuming, or installing from an experiment run only after Prompting Time's confirmation, which for
 several runs says how many; the page asks before it cancels more than one run. Chat messages are
 the exception: confirming every message would make the chat unusable, so the agent asks in the chat
