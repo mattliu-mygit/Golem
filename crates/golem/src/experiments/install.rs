@@ -10,7 +10,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use super::actions::{experiment, open};
-use super::plan::ID;
+use super::plan::{NOT_OBJECT_MEMBER, is_id};
 use super::snapshot::copy_dir;
 use crate::confirm;
 use crate::failure::{Result, refused};
@@ -24,10 +24,10 @@ pub fn install(
     flags: &confirm::Flags,
 ) -> Result<Option<Value>> {
     for (flag, value) in [("--name", name), ("--label", label)] {
-        if !ID.is_match(value) {
+        if !is_id(value) {
             return Err(refused(format!(
                 "{flag} {value:?} must be 1 to 128 letters, digits, _, ., or -, starting with a \
-                 letter or digit."
+                 letter or digit, {NOT_OBJECT_MEMBER}."
             )));
         }
     }

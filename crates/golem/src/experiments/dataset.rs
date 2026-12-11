@@ -21,7 +21,7 @@ use golem_ces::canonical_json;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-use super::plan::{ID, Plan, Problem, placeholders, problem};
+use super::plan::{NOT_OBJECT_MEMBER, Plan, Problem, is_id, placeholders, problem};
 
 pub const SPLITS: [&str; 3] = ["tune", "dev", "test"];
 
@@ -103,10 +103,13 @@ pub fn load(plan: &Plan) -> Result<Dataset, Vec<Problem>> {
     let mut owner: BTreeMap<&str, &str> = BTreeMap::new();
     for (name, ids) in &lists {
         for id in ids {
-            if !ID.is_match(id) {
+            if !is_id(id) {
                 problems.push(problem(
                     "invalid_item_id",
-                    format!("item id {id:?} must be 1 to 128 letters, digits, _, ., or -"),
+                    format!(
+                        "item id {id:?} must be 1 to 128 letters, digits, _, ., or -, \
+                         {NOT_OBJECT_MEMBER}"
+                    ),
                 ));
                 continue;
             }
@@ -478,6 +481,8 @@ mod tests {
         folder.split(json!({"tune": ["i1", "i9"], "dev": [], "test": []}));
         assert_eq!(folder.codes(json!({})), ["missing_item"]);
         folder.split(json!({"tune": ["../i1"], "dev": [], "test": []}));
+        assert_eq!(folder.codes(json!({})), ["invalid_item_id"]);
+        folder.split(json!({"tune": ["toString"], "dev": [], "test": []}));
         assert_eq!(folder.codes(json!({})), ["invalid_item_id"]);
     }
 
