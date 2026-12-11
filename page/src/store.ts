@@ -304,7 +304,7 @@ export function createPageStore(link: HostLink) {
     return Promise.all(reads);
   }
 
-  /** Reads Trends: the server's analysis, which reads CES and can take minutes, so it is read when
+  /** Reads Trends: Golem's analysis, which reads CES and can take minutes, so it is read when
    * Trends first opens and on Read again, not on every change. */
   async function readTrends() {
     const asked = route;
@@ -513,7 +513,7 @@ export function createPageStore(link: HostLink) {
         open(host.route);
         break;
       case "changed":
-        // New run and Trends read CES through the server, too slow to repeat each time a run
+        // New run and Trends read CES, too slow to repeat each time a run
         // writes progress; they read when they open and on Read again.
         void readSidebar();
         if (placeOf(route).kind !== "new" && placeOf(route).kind !== "trends") void readPlace();
