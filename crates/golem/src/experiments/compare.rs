@@ -68,6 +68,9 @@ pub struct Ranked {
 
 /// A step study's numbers beyond the leaderboard, each step in leaderboard order.
 pub struct Study {
+    /// What the views call the ranked steps: "judge" when none is a draft step, as in a study of
+    /// judges, else "step".
+    pub noun: &'static str,
     /// The score field the steps answer.
     pub field: String,
     /// How often each pair of ranked steps agree; none with fewer than two scored steps.
@@ -137,7 +140,7 @@ fn define(metric: Metric, field: &str, reference: &str) -> Defined {
         Metric::MeanDiff => (format!("{field} difference from {reference}"), "points"),
         Metric::PairwiseOrder => ("rung pairs ordered right".to_string(), "share"),
         Metric::Separation => (
-            "Smallest gap between neighboring rungs".to_string(),
+            "smallest gap between neighboring rungs".to_string(),
             "points",
         ),
         Metric::RankCorrelation => (
@@ -451,6 +454,11 @@ fn rank_steps(
         .map(|row| step_cost(row, default, calls))
         .collect();
     let study = Study {
+        noun: if subjects.iter().any(|step| step.kind == "draft") {
+            "step"
+        } else {
+            "judge"
+        },
         field: field.to_string(),
         agreement: agreement(&scored),
         spread,
@@ -1082,7 +1090,7 @@ mod tests {
         assert_eq!(ranked.leaderboard["metric_default"], "separation");
         assert_eq!(
             ranked.leaderboard["metric"]["label"],
-            "Smallest gap between neighboring rungs"
+            "smallest gap between neighboring rungs"
         );
         assert_eq!(
             ranked.compare["metrics"],

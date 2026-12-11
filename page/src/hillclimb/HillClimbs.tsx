@@ -9,7 +9,6 @@ import type { ExperimentCard } from "../shared/types";
 import type { PageStore } from "../store";
 import { ClimbHistory } from "./charts/ClimbHistory";
 import type { ChatCard } from "./chatTypes";
-import { VizSwitcher } from "./vizVariant";
 import { climbColor, climbPoints } from "./vizTypes";
 import { CHAT_STATUS_WORDS, harnessName, STATUS_WORDS } from "./words";
 
@@ -129,7 +128,6 @@ export function HillClimbs(props: { store: PageStore }) {
           </div>
         </Show>
       </div>
-      <VizSwitcher />
     </section>
   );
 }

@@ -1114,6 +1114,12 @@ ol {
   display: none;
 }
 
+/* A chart opened larger widens the panel past Ditto's 560 pixels, so it draws full, with every row
+   and column, instead of compact again. */
+.m-hc-panel:has(> .m-hc-larger) {
+  inline-size: min(760px, 54vw);
+}
+
 .m-hc-panel-bar {
   display: flex;
   justify-content: flex-end;
@@ -1288,6 +1294,12 @@ ol {
   flex-direction: column;
   gap: var(--s-space-16);
   padding: var(--s-space-16) var(--s-space-24) var(--s-space-48);
+}
+
+/* A finished section folded to one dim line: the plan, the cost, and the progress that led to a
+   result sit together under it. */
+.m-hc-line + .m-hc-line {
+  margin-block-start: calc(-1 * var(--s-space-8));
 }
 
 .m-hc-pane-head {

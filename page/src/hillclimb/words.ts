@@ -70,11 +70,21 @@ export interface PlanFacts {
   steps: PlanStep[];
   primary_metric: string;
   pilot_items: number | null;
+  /** The steps a study compares, such as judges, when the plan compares steps instead of arms; empty when Golem picks them. */
+  compared_steps: string[] | null;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 const records = (value: unknown) => (Array.isArray(value) ? value.filter(isRecord) : []);
+
+/** A study's compared steps as the plan's `compare.subjects` lists them (empty when it lists none and
+ * Golem picks them), or null when the plan compares arms. */
+function comparedSteps(plan: Record<string, unknown>): string[] | null {
+  const compare = isRecord(plan.compare) ? plan.compare : null;
+  if (compare?.subject !== "steps") return null;
+  return Array.isArray(compare.subjects) ? compare.subjects.filter((name): name is string => typeof name === "string") : [];
+}
 
 /** The plan as saved. A draft's plan may be any JSON object the agent saved, problems and all, so
  * each field the page shows is read on its own, and one missing or of the wrong kind reads empty. */
@@ -95,6 +105,7 @@ export function readPlan(plan: Record<string, unknown>): PlanFacts {
     })),
     primary_metric: text(plan.primary_metric),
     pilot_items: typeof plan.pilot_items === "number" ? plan.pilot_items : null,
+    compared_steps: comparedSteps(plan),
   };
 }
 
