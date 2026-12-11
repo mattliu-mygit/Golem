@@ -520,7 +520,7 @@ fn experiment_compare_checks_the_metrics_the_goal_picks() {
     });
     let result = json!({"base": "bad", "primary_metric": "score", "comparison": null,
                         "rows": [], "calls": {"total": 0, "succeeded": 0, "failed": 0},
-                        "ran_without": []});
+                        "ran_without": [], "skill_snapshots": {}});
     rusqlite::Connection::open(plugin.db())
         .unwrap()
         .execute(

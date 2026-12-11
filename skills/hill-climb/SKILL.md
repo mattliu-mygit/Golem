@@ -117,8 +117,8 @@ build the dataset, write plans, read results, and choose the next test.
 2. Poll `golem experiment-status --item <id>` every minute or two for `status`, `progress`,
    and `events`. If it stays `pilot` with no events, Golem's daemon isn't running: Prompting
    Time starts it, or run `bin/golem-run`.
-3. A failed pilot names its cause in `error`. Plans freeze at start, so fix the plan in a new
-   experiment. After a passing failure (an outage, a spend cap), run `experiment-resume` with
+3. A failed pilot names its cause in `error`. Plans and copies of the arms' skill folders
+   freeze at start, so fix the plan or a skill in a new experiment. After a passing failure (an outage, a spend cap), run `experiment-resume` with
    `--print` and `--expect`; succeeded calls are kept.
 4. Read `golem experiment-results --item <id>`: the `verdict`, each arm's `delta` and
    interval against the base, `accepted` (arms whose interval on the primary metric is above

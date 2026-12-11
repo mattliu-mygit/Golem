@@ -6,7 +6,7 @@
 
 mod common;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::time::{Duration, Instant};
 
@@ -172,9 +172,16 @@ impl World {
     }
 
     fn daemon(&self) -> Child {
+        self.daemon_with(&[])
+    }
+
+    /// `daemon` with more environment variables.
+    fn daemon_with(&self, env: &[(&str, &str)]) -> Child {
+        let mut env = env.to_vec();
+        env.push(("PATH", self.path.as_str()));
         let child = self
             .plugin
-            .command(&["daemon"], &[("PATH", self.path.as_str())])
+            .command(&["daemon"], &env)
             .stderr(std::process::Stdio::null())
             .spawn()
             .unwrap();
@@ -335,6 +342,14 @@ impl World {
         std::fs::write(self.bin.join(name), "").unwrap();
     }
 
+    /// The experiment's copy of `arm`'s skill folder.
+    fn snapshot(&self, arm: &str) -> PathBuf {
+        self.plugin
+            .folder
+            .path()
+            .join(format!("state/golem/experiments/{ID}/pinned-skills/{arm}"))
+    }
+
     fn finished(&self) -> bool {
         matches!(self.status().as_str(), "done" | "failed" | "cancelled")
     }
@@ -407,6 +422,21 @@ fn the_pilot_runs_first_then_every_item_and_each_arm_gets_its_judged_rows() {
         pinned["skills"]["labeled"],
         "SKILL-labeled: write plainly.\n"
     );
+    // The result names the copy of each arm's skill folder the experiment took at its start.
+    let snapshots = &result["skill_snapshots"];
+    for arm in ["base", "labeled"] {
+        assert!(
+            snapshots[arm]
+                .as_str()
+                .is_some_and(|digest| digest.len() == 64),
+            "{snapshots}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(world.snapshot(arm).join("SKILL.md")).unwrap(),
+            format!("SKILL-{arm}: write plainly.\n")
+        );
+    }
+    assert_eq!(&pinned["skill_snapshots"], snapshots);
     assert_eq!(
         world.milestones(),
         [
@@ -705,6 +735,90 @@ fn a_killed_daemons_successor_resumes_without_repeating_succeeded_calls() {
     assert_eq!(
         (&resumed[0]["succeeded_calls"], &resumed[0]["failed_calls"]),
         (&json!(7), &json!(0))
+    );
+}
+
+/// A stand-in for the Smol CLI that appends each command to smol.log beside it and fails
+/// `machine create`, so a tool-using call ends before any agent runs.
+const FAKE_SMOL: &str = r#"#!/bin/sh
+dir=$(cd "$(dirname "$0")" && pwd)
+[ "$1" = --version ] && echo "smol 1.6.13" && exit 0
+echo "$*" >>"$dir/smol.log"
+[ "$1 $2" = "machine create" ] && exit 1
+exit 0
+"#;
+
+#[test]
+fn a_tool_using_draft_shares_the_copy_of_the_skill_folder_taken_at_start() {
+    let world = World::new();
+    let root = world.plugin.folder.path();
+    common::fake_bin(root, &[("smol", FAKE_SMOL)]);
+    let home = root.join("home");
+    std::fs::create_dir_all(home.join(".local/share/devin")).unwrap();
+    std::fs::write(home.join(".local/share/devin/credentials.toml"), "token").unwrap();
+    let digest = format!("sha256:{}", "a".repeat(64));
+    let runtime = root.join("runtime.json");
+    write(
+        runtime.clone(),
+        &json!({"schema_version": "1", "workspace_root": root, "image": format!("ghcr.io/x/r@{digest}"),
+                "image_digest": digest, "timeout_seconds": 60, "network_enabled": true,
+                "environment_overrides": {"HOME": "/root", "PWD": "/workspace"},
+                "executables": ["devin"]}),
+    );
+    let mut plan = world.plan();
+    plan["steps"][0]["tools"] = json!(true);
+    let daemon = world.daemon_with(&[("SMOLMACHINES_RUNTIME", runtime.to_str().unwrap())]);
+    world.start_plan(&plan);
+    world.wait_for("the experiment to finish", || world.finished());
+    stop(daemon);
+    assert_eq!(world.status(), "failed");
+    let log = std::fs::read_to_string(world.bin.join("smol.log")).unwrap();
+    let creates: Vec<&str> = log
+        .lines()
+        .filter(|line| line.starts_with("machine create"))
+        .collect();
+    assert!(!creates.is_empty(), "{log}{}", world.column("error"));
+    // Each machine shares its arm's copy at /skill, never the arm's own folder.
+    for line in creates {
+        let shared = line
+            .split(" -v ")
+            .find_map(|volume| volume.split(' ').next()?.strip_suffix(":/skill:ro"))
+            .unwrap_or_else(|| panic!("no /skill in {line}"));
+        let arm = Path::new(shared).file_name().unwrap().to_str().unwrap();
+        assert_eq!(
+            Path::new(shared),
+            world.snapshot(arm).canonicalize().unwrap(),
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn resuming_refuses_when_the_copy_of_a_skill_folder_is_gone() {
+    let world = World::new();
+    world.touch("fail-draft-i1-base");
+    let daemon = world.daemon();
+    world.start();
+    world.wait_for("the pilot to fail", || world.finished());
+    assert_eq!(world.status(), "failed");
+    std::fs::remove_file(world.bin.join("fail-draft-i1-base")).unwrap();
+    std::fs::remove_dir_all(world.snapshot("labeled")).unwrap();
+    world
+        .db()
+        .execute(
+            "UPDATE experiments SET status = 'pilot', stage_claim = NULL, error = NULL, \
+             result = NULL WHERE experiment_id = ?",
+            [ID],
+        )
+        .unwrap();
+    world.wait_for("the resumed experiment to finish", || world.finished());
+    stop(daemon);
+    assert_eq!(world.status(), "failed");
+    let error = world.column("error");
+    let error = error.as_str().unwrap();
+    assert!(
+        error.contains("arm labeled's skill folder") && error.contains("is missing"),
+        "{error}"
     );
 }
 

@@ -1,7 +1,8 @@
 //! Running a claimed experiment to its end in the daemon:
 //!
 //! ```text
-//! pin the plan, its skills, and its dataset's digest (a resumed experiment checks the digest)
+//! pin the plan, its skills, a copy of each arm's skill folder, and its dataset's digest (a
+//!     resumed experiment checks the digest and that the copies are there)
 //! pilot: the first pilot_items items through every step and arm; any failed call fails the
 //!        experiment before the full run (an unparsable answer, a schema mismatch, a provider
 //!        error such as a spend cap, judge labels that don't match)
@@ -14,7 +15,8 @@
 //! reused, never repeated, so an experiment a stopped or killed daemon left resumes where it
 //! was. Tool-free calls go through the confined CLI judge client, so Devin keeps its deny-all
 //! configuration and its sessions are deleted. A step with `"tools": true` runs each call in its
-//! own Smol machine from the sandbox runtime's image (`vm`), whose digest the experiment pins.
+//! own Smol machine from the sandbox runtime's image (`vm`), whose digest the experiment pins; a
+//! draft's machine shares the arm's skill folder as the experiment copied it at its start.
 //!
 //! The experiment's events let a reader follow it: the pinned plan, the pilot and full run
 //! starting and ending, each call's start, retries, and end (with its step, item, arm or judge,
@@ -36,6 +38,7 @@ use serde_json::{Map, Value, json};
 
 use super::dataset::{self, Item};
 use super::plan::{Plan, Problem, Step, placeholders};
+use super::snapshot::{self, Snapshots};
 use super::store::{CallRow, ExperimentStore};
 use super::vm::{self, Sandbox, VmError};
 use super::{Checked, cost, prompts};
@@ -193,13 +196,13 @@ fn execute(store: &ExperimentStore, id: &str, cancel: &AtomicBool) -> Result<(),
     if !matches!(experiment.status.as_str(), "pilot" | "running") {
         return Ok(());
     }
-    let (checked, runtime) = match &experiment.pinned_plan {
+    let (checked, runtime, snapshots) = match &experiment.pinned_plan {
         None => pin(store, id, &experiment.plan)?,
-        Some(pinned) => resume(pinned)?,
+        Some(pinned) => resume(id, pinned)?,
     };
     if experiment.pinned_plan.is_some() {
         let (succeeded, failed) = store.call_counts(id)?;
-        let mut details = pinned_details(&checked, runtime.as_ref());
+        let mut details = pinned_details(&checked, runtime.as_ref(), &snapshots);
         details["succeeded_calls"] = json!(succeeded);
         details["failed_calls"] = json!(failed);
         event(
@@ -230,6 +233,7 @@ fn execute(store: &ExperimentStore, id: &str, cancel: &AtomicBool) -> Result<(),
         checked: &checked,
         clients: &clients,
         sandbox: sandbox.as_ref(),
+        snapshots: &snapshots,
         cancel,
         results: Mutex::new(HashMap::new()),
     };
@@ -270,20 +274,22 @@ fn sandbox_runtime(plan: &Plan) -> Result<Option<SandboxRuntime>, Stop> {
     Ok(configured.and_then(Result::ok))
 }
 
-/// Checks the plan and pins it with its skills, its dataset's digest, and the digest of the
-/// sandbox image its tool-using steps run in.
-fn pin(
-    store: &ExperimentStore,
-    id: &str,
-    plan: &Value,
-) -> Result<(Checked, Option<SandboxRuntime>), Stop> {
+/// What a pinned experiment runs: its checked plan, the sandbox runtime its tool-using steps run
+/// in, and the digests of its copies of the arms' skill folders.
+type Pinned = (Checked, Option<SandboxRuntime>, Snapshots);
+
+/// Checks the plan and pins it with its skills, a copy of each arm's skill folder, its dataset's
+/// digest, and the digest of the sandbox image its tool-using steps run in.
+fn pin(store: &ExperimentStore, id: &str, plan: &Value) -> Result<Pinned, Stop> {
     let checked = super::check(plan).map_err(|problems| {
         Stop::Failed(format!("The plan has problems: {}", listed(&problems)))
     })?;
     let runtime = sandbox_runtime(&checked.plan)?;
+    let snapshots = snapshot::take(id, &checked.plan).map_err(Stop::Failed)?;
     let pinned = json!({
         "plan": plan,
         "skills": checked.skills,
+        "skill_snapshots": snapshots,
         "dataset_sha256": checked.dataset.sha256,
         "sandbox_image_digest": runtime.as_ref().map(|found| found.image_digest.clone()),
     });
@@ -304,14 +310,19 @@ fn pin(
             checked.plan.arms.len(),
             checked.plan.steps.len()
         ),
-        pinned_details(&checked, runtime.as_ref()),
+        pinned_details(&checked, runtime.as_ref(), &snapshots),
     );
-    Ok((checked, runtime))
+    Ok((checked, runtime, snapshots))
 }
 
 /// What a pinned plan runs, as an event's details: its items, arms, steps, and judges, the
-/// safeguards it runs without, and the digests of its dataset and sandbox image.
-fn pinned_details(checked: &Checked, runtime: Option<&SandboxRuntime>) -> Value {
+/// safeguards it runs without, and the digests of its dataset, skill folder copies, and sandbox
+/// image.
+fn pinned_details(
+    checked: &Checked,
+    runtime: Option<&SandboxRuntime>,
+    snapshots: &Snapshots,
+) -> Value {
     let plan = &checked.plan;
     let items = checked.dataset.items.len();
     let steps: Vec<Value> = plan
@@ -337,16 +348,30 @@ fn pinned_details(checked: &Checked, runtime: Option<&SandboxRuntime>) -> Value 
         "primary_metric": plan.primary_metric,
         "safeguard_exceptions": plan.safeguards.exceptions,
         "dataset_sha256": checked.dataset.sha256,
+        "skill_snapshots": snapshots,
         "sandbox_image_digest": runtime.map(|found| found.image_digest.as_str()),
     })
 }
 
 /// The pinned plan and skills, with the dataset and the sandbox runtime loaded again, which
-/// must still match.
-fn resume(pinned: &Value) -> Result<(Checked, Option<SandboxRuntime>), Stop> {
+/// must still match, and the copies of the arms' skill folders, which must still be there.
+fn resume(id: &str, pinned: &Value) -> Result<Pinned, Stop> {
     let plan = Plan::parse(&pinned["plan"]).map_err(|found| Stop::Failed(found.to_string()))?;
     let skills = serde_json::from_value(pinned["skills"].clone())
         .map_err(|error| Stop::Failed(format!("The pinned skills are unreadable: {error}")))?;
+    let snapshots: Snapshots =
+        serde_json::from_value(pinned["skill_snapshots"].clone()).unwrap_or_default();
+    for arm in plan.arms.iter().filter(|arm| arm.skill_dir.is_some()) {
+        let copy = snapshot::dir(id, &arm.id);
+        if !snapshots.contains_key(&arm.id) || !copy.is_dir() {
+            return Err(Stop::Failed(format!(
+                "The copy of arm {}'s skill folder the experiment took at its start is missing \
+                 from {}; start a new experiment",
+                arm.id,
+                copy.display()
+            )));
+        }
+    }
     let dataset = dataset::load(&plan).map_err(|problems| {
         Stop::Failed(format!("The dataset has problems: {}", listed(&problems)))
     })?;
@@ -367,7 +392,7 @@ fn resume(pinned: &Value) -> Result<(Checked, Option<SandboxRuntime>), Stop> {
         dataset,
         skills,
     };
-    Ok((checked, runtime))
+    Ok((checked, runtime, snapshots))
 }
 
 /// One model call: a step on an item, for an arm (draft and custom steps) or as one of the
@@ -399,6 +424,8 @@ struct Work<'a> {
     clients: &'a BTreeMap<&'static str, CliJudge>,
     /// Where tool-using calls run; none when no step uses tools.
     sandbox: Option<&'a Sandbox>,
+    /// The digests of the experiment's copies of the arms' skill folders, by arm.
+    snapshots: &'a Snapshots,
     cancel: &'a AtomicBool,
     /// Each succeeded call's result by call ID: `{"answer": ...}`, and for a judge also the
     /// labels it saw and each arm's scores.
@@ -800,8 +827,8 @@ impl<'a> Work<'a> {
     /// A tool-using call's answer: each attempt runs in a fresh Smol machine, and the call asks
     /// again, at most MAX_VALIDATION_ATTEMPTS times, while its /out/answer.json is missing or
     /// doesn't fit; a machine, agent, or provider failure ends the call at once. A draft's machine
-    /// shares the arm's skill folder at /skill. Each machine's life is recorded as the call's
-    /// events.
+    /// shares the experiment's copy of the arm's skill folder at /skill. Each machine's life is
+    /// recorded as the call's events.
     fn answer_in_machine(
         &self,
         at: &Attempt,
@@ -823,10 +850,9 @@ impl<'a> Work<'a> {
             .plan()
             .arms
             .iter()
-            .find(|arm| Some(arm.id.as_str()) == job.arm)
-            .and_then(|arm| arm.skill_dir.as_deref())
+            .find(|arm| Some(arm.id.as_str()) == job.arm && arm.skill_dir.is_some())
             .filter(|_| draft)
-            .map(crate::state::expand_user);
+            .map(|arm| snapshot::dir(self.id, &arm.id));
         let prompt = prompts::tools(item, draft, rendered, skill_dir.is_some(), schema);
         let cancelled = || self.cancel.load(Ordering::SeqCst);
         let log = |phase: &str, message: String, details: Value| {
@@ -942,7 +968,8 @@ impl<'a> Work<'a> {
     }
 
     /// The result: a row per item and arm with each judge's scores (the shared scorer's
-    /// `JudgedAnswer`), the call counts, and the safeguards the plan ran without.
+    /// `JudgedAnswer`), the call counts, the safeguards the plan ran without, and the digests of
+    /// the arms' skill folder copies.
     fn result(&self, total: usize, failed: usize) -> Value {
         let plan = self.plan();
         let (judge, judges) = plan.judge().map_or(("", 0), |step| {
@@ -971,6 +998,7 @@ impl<'a> Work<'a> {
             "rows": rows,
             "calls": {"total": total, "succeeded": total - failed, "failed": failed},
             "ran_without": plan.safeguards.exceptions,
+            "skill_snapshots": self.snapshots,
         })
     }
 }

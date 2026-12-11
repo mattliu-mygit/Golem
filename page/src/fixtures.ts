@@ -910,6 +910,7 @@ export function experimentResults(card: ExperimentCard): VizResults {
         : disagreementsOf(climb.items),
     calls: callCounts(card),
     ran_without: [],
+    skill_snapshots: { base: "4f".repeat(32), labeled: "a1".repeat(32), terse: "c7".repeat(32) },
     error: null,
     calls_detail: climb.calls_detail,
     timeline: climb.timeline,

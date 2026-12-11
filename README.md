@@ -328,7 +328,10 @@ A plan names its arms, one `draft` step and one `judge` step (each on `cursor`, 
 or `devin`), the primary metric, and optionally a `compare` block that ranks judge models instead of
 arms. Steps use no tools, except a Devin draft or custom step that sets `"tools": true`, which runs
 each call in its own Smol machine with only that call's files and the model API reachable. The skill has the full plan
-format, the metrics each comparison supports, and when to stop and ask.
+format, the metrics each comparison supports, and when to stop and ask. When an experiment starts,
+Golem copies each arm's skill folder into the experiment's `pinned-skills/`; a tool-using draft's
+machine reads that copy, `experiment-results` names each copy's SHA-256 in `skill_snapshots`, and a
+resumed experiment whose copy is gone fails rather than reading the live folder.
 
 ## Model-backed features
 

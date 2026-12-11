@@ -2,9 +2,10 @@
 //! its draft plan, start it, watch it, read its result, cancel and resume it. They write the run
 //! database and the experiment's folder and exit; the daemon runs the experiment.
 //!
-//! Each experiment has a folder, `<state>/experiments/<id>/`, holding `data/` (the dataset) and
-//! `skills/` (one folder per arm). A plan's relative `dataset` and `skill_dir` paths are saved
-//! resolved against that folder, so the daemon and the page always read absolute paths.
+//! Each experiment has a folder, `<state>/experiments/<id>/`, holding `data/` (the dataset),
+//! `skills/` (one folder per arm), and once it starts, `pinned-skills/` (`snapshot`). A plan's
+//! relative `dataset` and `skill_dir` paths are saved resolved against that folder, so the
+//! daemon and the page always read absolute paths.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -560,6 +561,7 @@ pub fn results_view(store: &ExperimentStore, found: &Experiment) -> Result<Value
         "calls_detail": calls_detail,
         "timeline": timeline,
         "ran_without": result["ran_without"],
+        "skill_snapshots": result["skill_snapshots"],
         "error": found.error,
         "compare": ranked.compare,
         "leaderboard": ranked.leaderboard,
