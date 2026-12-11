@@ -631,6 +631,8 @@ pub struct ExperimentResultsResponse {
     pub primary_metric: String,
     pub question: String,
     pub ran_without: Vec<SafeguardExceptionResponse>,
+    // The SHA-256 of each arm's skill folder as the experiment copied it at its start, by arm.
+    pub skill_snapshots: HashMap<String, String>,
     pub split: String,
     #[ts(type = r#""draft" | "pilot" | "running" | "done" | "failed" | "cancelled""#)]
     pub status: String,
@@ -1815,6 +1817,7 @@ mod tests {
                       "scores": [{"reasoning": 3.0}, {"reasoning": 4.0}]}],
             "calls": {"total": 12, "succeeded": 12, "failed": 0},
             "ran_without": [exception],
+            "skill_snapshots": {"a": "0".repeat(64), "b": "1".repeat(64)},
         });
         store.finish("exp-1", &result).unwrap();
         let done = store.get("exp-1").unwrap().unwrap();
@@ -1884,7 +1887,7 @@ mod tests {
         }
         let result = json!({"base": "bad", "primary_metric": "reasoning", "comparison": null,
                             "rows": [], "calls": {"total": 2, "succeeded": 2, "failed": 0},
-                            "ran_without": []});
+                            "ran_without": [], "skill_snapshots": {}});
         store.finish("exp-2", &result).unwrap();
         let ranked = actions::results_view(&store, &store.get("exp-2").unwrap().unwrap()).unwrap();
         check::<ExperimentResultsResponse>(&ranked, "a judge study's results");

@@ -1,12 +1,13 @@
 //! Skill hill-climb experiments: a saved JSON plan (`plan`) over a dataset folder an agent
 //! wrote (`dataset`), kept in the run database (`store`), which the daemon runs as item × arm
 //! model calls, a pilot first, then blind side-by-side judging (`execute`, `prompts`). A step
-//! with `"tools": true` runs each call in its own Smol machine (`vm`). Agents and the page drive
-//! experiments through plugin actions (`actions`), which show what an experiment may cost and
-//! what its calls spent (`cost`), and install a winning arm's skill with a backup (`install`).
-//! A result ranks the arms, or the steps that score them, as the plan's `compare` block says
-//! (`compare`), and carries Ditto chart views built from that ranking or attached by an agent
-//! (`views`).
+//! with `"tools": true` runs each call in its own Smol machine (`vm`); a draft step's machine
+//! shares the copy of the arm's skill folder the experiment took when it started (`snapshot`).
+//! Agents and the page drive experiments through plugin actions (`actions`), which show what an
+//! experiment may cost and what its calls spent (`cost`), and install a winning arm's skill with
+//! a backup (`install`). A result ranks the arms, or the steps that score them, as the plan's
+//! `compare` block says (`compare`), and carries Ditto chart views built from that ranking or
+//! attached by an agent (`views`).
 
 use std::collections::BTreeMap;
 
@@ -20,6 +21,7 @@ pub mod execute;
 pub mod install;
 pub mod plan;
 pub mod prompts;
+pub mod snapshot;
 pub mod store;
 pub mod views;
 pub mod vm;

@@ -11,26 +11,9 @@ use serde_json::{Value, json};
 
 use super::actions::{experiment, open};
 use super::plan::ID;
+use super::snapshot::copy_dir;
 use crate::confirm;
 use crate::failure::{Result, refused};
-
-/// Copies the folder `from` to the new folder `to`, keeping symbolic links as links.
-fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(to)?;
-    for entry in std::fs::read_dir(from)? {
-        let entry = entry?;
-        let target = to.join(entry.file_name());
-        let kind = entry.file_type()?;
-        if kind.is_dir() {
-            copy_dir(&entry.path(), &target)?;
-        } else if kind.is_symlink() {
-            std::os::unix::fs::symlink(std::fs::read_link(entry.path())?, &target)?;
-        } else {
-            std::fs::copy(entry.path(), &target)?;
-        }
-    }
-    Ok(())
-}
 
 pub fn install(
     path: &Path,
