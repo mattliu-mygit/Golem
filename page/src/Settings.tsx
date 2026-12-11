@@ -10,9 +10,10 @@ import type { PageStore } from "./store";
 const fields = settingFields(JSON.stringify(schema));
 const leaves = leafFields(fields);
 
-/** The settings Golem reads each time an action runs. Golem's server reads every other
- * setting when it starts, so changing one needs a restart. */
-const APPLY_NOW = new Set(["alert_webhook", "models"]);
+/** The settings Golem reads each time an action runs, the chat agent's among them, which each New
+ * chat reads. Golem's daemon reads every other setting when it starts, so changing one needs a
+ * restart. */
+const APPLY_NOW = new Set(["alert_webhook", "models", "chat_harness", "chat_harness_model", "chat_harness_command"]);
 
 /** The field a refusal names: Golem's settings errors start with the setting's key, such as
  * "port must be a whole number from 1 to 65535" or "ces.url is not a text setting". */
@@ -27,7 +28,7 @@ function fieldOf(reason: string): { key: string; text: string } | null {
  * Golem's settings, the same ones Prompting Time's Settings tab edits: read with get-settings,
  * drawn from schemas/plugin-settings.json, and saved with save-settings, which checks them. Only
  * the changed fields are sent. A refusal shows under the field it names, and after a save that
- * changed what the server reads when it starts, the page says to restart Golem.
+ * changed what the daemon reads when it starts, the page says to restart Golem.
  */
 export function Settings(props: { store: PageStore }) {
   const store = props.store;
@@ -137,7 +138,7 @@ export function Settings(props: { store: PageStore }) {
             <Show when={saved()}>
               {(done) => (
                 <p class="m-hint" role="status">
-                  {done().restart ? "Saved. Golem's server reads these settings when it starts, so restart Golem in Prompting Time to use them." : "Saved."}
+                  {done().restart ? "Saved. Golem's daemon reads these settings when it starts, so restart Golem in Prompting Time to use them." : "Saved."}
                 </p>
               )}
             </Show>

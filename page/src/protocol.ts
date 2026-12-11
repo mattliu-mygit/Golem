@@ -71,7 +71,7 @@ import type { AnalysisResponse, ModelCatalog, ModelDescriptor, RubricCatalog, Ru
 
 export type { ModelDescriptor, SessionEstimates };
 
-/** `trends`: Golem's analysis, from the server's GET /api/analyze. */
+/** `trends`: Golem's analysis. */
 export type Analysis = AnalysisResponse;
 
 export const PROTOCOL_VERSION = 2;
@@ -159,9 +159,9 @@ export interface RunConfig {
 }
 
 /** `run --item <id>`: the card, a summary of its stages, rubric ratings, and models
- * (crates/golem/src/run_view.rs), and the run's fields, from the
- * serializer GET /api/runs/{id} uses (run_page), fitted into about 1 MB, well under the 8 MiB of output
- * Prompting Time passes a page, so the page parses it quickly (fit_run_view): a finished stage's progress is null, the cohort has only its counts, and
+ * (crates/golem/src/run_view.rs), and the run's fields from run_page, fitted into about 1 MB, well
+ * under the 8 MiB of output Prompting Time passes a page, so the page parses it quickly
+ * (fit_run_view): a finished stage's progress is null, the cohort has only its counts, and
  * `shortened` says long texts and lists were cut. */
 export type RunDetail = Card &
   Run & {

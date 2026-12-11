@@ -254,7 +254,7 @@ describe("the Settings tab", () => {
     expect(screen.getByRole("textbox", { name: "Dataset ID" })).toHaveValue("dataset-2");
   });
 
-  it("chooses the chat agent from a list and a custom agent's command one word per line", async () => {
+  it("chooses the chat agent from a list and a custom agent's command one word per line, which the next new chat uses without a restart", async () => {
     const host = renderWithFakeHost({ openOnReady: "/settings" });
     const agent = await screen.findByRole("combobox", { name: "Chat agent" });
     expect([...agent.querySelectorAll("option")].map((option) => option.value)).toEqual(expect.arrayContaining(["devin", "claude", "codex", "custom"]));
@@ -262,7 +262,7 @@ describe("the Settings tab", () => {
     agent.dispatchEvent(new Event("change", { bubbles: true }));
     fireEvent.input(screen.getByRole("textbox", { name: "Chat agent command" }), "my-agent\n--acp\n");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(await screen.findByText(/Saved|restart Golem/)).toBeInTheDocument();
+    expect(await screen.findByText("Saved.")).toBeInTheDocument();
     expect(host.calls()).toContainEqual(["save-settings", '{"chat_harness":"custom","chat_harness_command":["my-agent","--acp"]}']);
   });
 
