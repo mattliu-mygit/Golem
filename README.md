@@ -19,7 +19,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/golem-hill-climb-chat-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="docs/images/golem-hill-climb-chat-light.png">
-    <img src="docs/images/golem-hill-climb-chat-light.png" alt="Golem's Hill climbs page: on the left, a chat where the agent built a quality ladder and started a judge study; on the right, the result: twenty judge models ranked by rung pairs ordered right, each with a 95% range and the ranks it could hold.">
+    <img src="docs/images/golem-hill-climb-chat-light.png" alt="Golem's Hill climbs page: a chat where the agent judged a rung ladder with Opus at three thinking levels, and beside it a side panel with the result: the judges ranked by rung pairs ordered right, and each judge's mean closeness per rung.">
   </picture>
 </p>
 
