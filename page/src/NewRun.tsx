@@ -1,4 +1,4 @@
-import { createSignal, For, onSettled, Repeat, Show } from "solid-js";
+import { createSignal, For, onSettled, Repeat, Show, snapshot, untrack } from "solid-js";
 import { Button, Checkbox, Select, type SelectOption } from "solid-ditto";
 import { initializeRunConfigState, transitionRunConfig } from "./shared/runConfigState";
 import { capacitySessions, fitWords, runHints } from "./hints";
@@ -62,8 +62,8 @@ function sessionWords(session: SessionSummary): string {
 
 function NewRunForm(props: { store: PageStore; data: NewRunData }) {
   // Read sessions again replaces the sessions; the form keeps the catalog and Edit and rerun's run
-  // it opened with.
-  const { catalog, from } = props.data;
+  // it opened with, as plain copies, so reading them doesn't subscribe to the store.
+  const { catalog, from } = untrack(() => snapshot(props.data));
   const sessions = () => props.data.sessions;
   const models = catalog.models;
   const known = new Set(models.available_models.map((model) => model.id));

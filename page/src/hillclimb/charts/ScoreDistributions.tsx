@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { createMemo, createSignal, For, Show, untrack } from "solid-js";
 import { signed } from "../../format";
 import { plural } from "../../run/words";
 import type { ExperimentComparison } from "../../shared/types";
@@ -64,8 +64,9 @@ export function ScoreDistributions(props: { items: readonly VizItemScores[]; com
         <For each={rows()}>
           {(row) => {
             const floor = row.top + row.height - 22;
-            const mean = row.diff ? row.diff.mean : baseMean();
-            const words = row.diff ? clearsWords(row.diff.clears, base()) : null;
+            // Read once: a new comparison makes new rows, and so new groups.
+            const mean = untrack(() => (row.diff ? row.diff.mean : baseMean()));
+            const words = untrack(() => (row.diff ? clearsWords(row.diff.clears, base()) : null));
             return (
               <g aria-label={`${row.arm}: ${plural(row.dots.length, "item")}`} data-arm={row.arm}>
                 <text class="m-viz-label m-mono" x={0} y={floor - 4}>

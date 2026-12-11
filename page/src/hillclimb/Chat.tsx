@@ -436,7 +436,8 @@ function ExperimentPicker(props: { cards: readonly ExperimentCard[]; picked: str
 /** One chat item as solid-chat-ui draws it. An item's kind never changes, so it is read once,
  * untracked; the fields the agent updates, such as a tool call's status, are read in the JSX. */
 function ChatEntry(props: { store: PageStore; chatId: string; agent: string; item: ChatItem; streaming: boolean; asking: boolean; onOpenLarger: (view: View) => void }) {
-  const item = props.item;
+  // Read once: the chat is reconciled by seq, so an item keeps its object while its fields change.
+  const item = untrack(() => props.item);
   // The agent's ditto-view blocks as charts; one still arriving says "Drawing chart…".
   const fences = {
     [VIEW_FENCE]: (fence: { code: string; closed: boolean }) => <ViewBlock source={fence.code} streaming={props.streaming && !fence.closed} mode="compact" onOpenLarger={props.onOpenLarger} />,
@@ -517,7 +518,8 @@ function Permission(props: { store: PageStore; chatId: string; agent: string; it
       );
     return open() ? undefined : "Not answered: the agent's turn ended first.";
   };
-  const asks = ASKS[props.item.kind];
+  // Read once: an item's kind never changes.
+  const asks = untrack(() => ASKS[props.item.kind]);
   return (
     <ApprovalCard
       class="m-permission"

@@ -1,4 +1,4 @@
-import { createSignal, For, Show } from "solid-js";
+import { createSignal, For, Show, untrack } from "solid-js";
 import { Button, CopyButton, Select, TextField } from "solid-ditto";
 import { ViewBlock, type View } from "solid-ditto/viz";
 import { createFeedback, FeedbackLine } from "../feedback";
@@ -71,9 +71,11 @@ function DiffChart(props: { comparison: ExperimentComparison }) {
  */
 function Install(props: { store: PageStore; detail: Experiment; results: ExperimentResults }) {
   const skillDir = (arm: string) => readPlan(props.detail.plan).arms.find((found) => found.id === arm)?.skill_dir ?? "";
-  const [arm, setArm] = createSignal(props.results.accepted[0] ?? "");
-  const [name, setName] = createSignal(folderName(skillDir(arm())));
-  const [label, setLabel] = createSignal(arm());
+  // The form starts on the first accepted arm, and keeps what the user typed while the result is
+  // read again.
+  const [arm, setArm] = createSignal(untrack(() => props.results.accepted[0] ?? ""));
+  const [name, setName] = createSignal(untrack(() => folderName(skillDir(arm()))));
+  const [label, setLabel] = createSignal(untrack(arm));
   const [installed, setInstalled] = createSignal<Installed | null>(null);
   const feedback = createFeedback();
   const pick = (next: string) => {

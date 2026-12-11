@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { createMemo, createSignal, For, Show, untrack } from "solid-js";
 import { clock, plural } from "../../run/words";
 import type { VizCall, VizTimelinePoint } from "../vizTypes";
 import { median, niceStep, pressKeys, scale, seconds } from "./common";
@@ -167,8 +167,9 @@ export function CallDurations(props: { calls: readonly VizCall[] }) {
           </text>
           <For each={bins()}>
             {(bin) => {
-              const at = bins().indexOf(bin);
-              const failed = bin.calls.filter((call) => call.status === "failed").length;
+              // Read once: new calls make new bins, and so new bars.
+              const at = untrack(() => bins().indexOf(bin));
+              const failed = untrack(() => bin.calls.filter((call) => call.status === "failed").length);
               return (
                 <g
                   class={{ "m-viz-bar": true, "m-viz-picked": open() === at }}
