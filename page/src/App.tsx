@@ -25,7 +25,7 @@ const SIDEBAR_KEY = "golem.sidebar";
  * and rerun), /providers, /tools, and /settings.
  * Prompting Time's `open {route}` selects the tab. « at the sidebar's top, or ⌘B (Ctrl+B), folds it
  * to a rail, an arrow and "Golem · 2 need you" turned 90 degrees as Whooper's; a click on the rail or
- * ⌘B again opens it, and the browser keeps the choice for every tab.
+ * ⌘B again opens it, and the page keeps the choice for every tab.
  */
 export function App(props: { store: PageStore }) {
   const store = props.store;
