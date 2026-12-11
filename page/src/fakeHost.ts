@@ -8,6 +8,7 @@ import {
   type HostUpdate,
   type PageMessage,
   type ProviderCheck,
+  type SessionList,
   type SignIn,
   type ToolRun,
 } from "./protocol";
@@ -37,6 +38,8 @@ export interface FakeHostOptions {
   runDetail?: (card: Card) => unknown;
   /** The hill climbs the host starts with, instead of the four of fixtures.experimentCards(). */
   experiments?: ExperimentCard[];
+  /** What sessions prints instead of fixtures.sessions(), read at each call. */
+  sessions?: () => SessionList;
   /** What experiment-status prints for a hill climb instead of its fixture detail. */
   experimentDetail?: (card: ExperimentCard) => unknown;
   /** What experiment-results prints for a finished hill climb instead of its fixture result. */
@@ -370,7 +373,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       case "trends":
         return fixtures.analysis();
       case "sessions":
-        return fixtures.sessions();
+        return options.sessions ? options.sessions() : fixtures.sessions();
       case "session-estimates": {
         const all = fixtures.sessionEstimates();
         return Object.fromEntries(args.filter((id) => id in all).map((id) => [id, all[id]]));

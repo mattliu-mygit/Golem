@@ -1,6 +1,7 @@
 import { fireEvent as dom, screen, waitFor, within } from "@testing-library/dom";
 import { flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
+import * as fixtures from "./fixtures";
 import { CODEX_WARNING } from "./Providers";
 import { renderWithFakeHost } from "./test/connect";
 
@@ -124,6 +125,28 @@ describe("rerunning a run", () => {
     const hints = screen.getByRole("list", { name: "Hints about these models" });
     expect(within(hints).getByText(/^GPT-5\.6 Sol, as judge, does not fit the selected sessions \(.*model limit 64k\)\.$/)).toBeInTheDocument();
     expect(within(hints).getByText("The proposal writer and evaluator share the kimi model family.")).toBeInTheDocument();
+  });
+});
+
+describe("New run's sessions", () => {
+  it("shows the sessions Read sessions again read, keeping the ones the user chose", async () => {
+    let fresh = false;
+    const host = renderWithFakeHost({
+      openOnReady: "/new",
+      sessions: () => {
+        const list = fixtures.sessions();
+        if (fresh) list.sessions = [{ conversation_id: "conv-brand-new", turn_count: 3, last_activity: null, input_preview: "A brand new session" }, ...list.sessions];
+        return list;
+      },
+    });
+    await screen.findByLabelText("Judge 1");
+    fireEvent.click(checkbox(/^Review this stack of PRs/));
+    fresh = true;
+    fireEvent.click(screen.getByRole("button", { name: "More New run actions" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Read sessions again" }));
+    await waitFor(() => expect(host.calls().filter(([action]) => action === "sessions")).toHaveLength(2));
+    expect(await screen.findByRole("checkbox", { name: /^A brand new session/ })).not.toBeChecked();
+    expect(checkbox(/^Review this stack of PRs/).checked).toBe(true);
   });
 });
 

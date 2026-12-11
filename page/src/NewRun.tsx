@@ -61,7 +61,10 @@ function sessionWords(session: SessionSummary): string {
 }
 
 function NewRunForm(props: { store: PageStore; data: NewRunData }) {
-  const { catalog, sessions, from } = props.data;
+  // Read sessions again replaces the sessions; the form keeps the catalog and Edit and rerun's run
+  // it opened with.
+  const { catalog, from } = props.data;
+  const sessions = () => props.data.sessions;
   const models = catalog.models;
   const known = new Set(models.available_models.map((model) => model.id));
   type Role = ModelDescriptor["supported_roles"][number];
@@ -158,13 +161,15 @@ function NewRunForm(props: { store: PageStore; data: NewRunData }) {
   });
 
   // A session the old run used that the newest 50 leave out still shows, so it can stay chosen.
-  const listed = new Set(sessions.sessions.map((session) => session.conversation_id));
-  const rows: SessionSummary[] = [
-    ...(from?.data_selection?.session_ids ?? [])
-      .filter((id) => !listed.has(id))
-      .map((id) => ({ conversation_id: id, turn_count: 0, last_activity: null, input_preview: null })),
-    ...sessions.sessions,
-  ];
+  const rows = (): SessionSummary[] => {
+    const listed = new Set(sessions().sessions.map((session) => session.conversation_id));
+    return [
+      ...(from?.data_selection?.session_ids ?? [])
+        .filter((id) => !listed.has(id))
+        .map((id) => ({ conversation_id: id, turn_count: 0, last_activity: null, input_preview: null })),
+      ...sessions().sessions,
+    ];
+  };
   const toggle = (id: string) => {
     const ids = chosen().includes(id) ? chosen().filter((other) => other !== id) : [...chosen(), id];
     setChosen(ids);
@@ -216,9 +221,9 @@ function NewRunForm(props: { store: PageStore; data: NewRunData }) {
       </Show>
       <div class="m-panel">
         <h3>Sessions</h3>
-        <Show when={rows.length > 0} fallback={<p class="m-hint">No sessions found in CES.</p>}>
+        <Show when={rows().length > 0} fallback={<p class="m-hint">No sessions found in CES.</p>}>
           <div class="m-choices" role="group" aria-label="Sessions">
-            <For each={rows}>
+            <For each={rows()}>
               {(session) => (
                 <label>
                   <input
@@ -234,7 +239,7 @@ function NewRunForm(props: { store: PageStore; data: NewRunData }) {
           </div>
         </Show>
         <p class="m-quiet">
-          {chosen().length} selected{sessions.truncated ? " · the newest 50 sessions" : ""}
+          {chosen().length} selected{sessions().truncated ? " · the newest 50 sessions" : ""}
         </p>
       </div>
       <div class="m-panel">
