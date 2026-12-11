@@ -20,7 +20,7 @@ Every view has:
 - `metrics` (optional, on ranking, intervals, ladder, experiment) instead of `metric`: a list of metrics, each with an `id` and the fields of `metric` (and an optional `summary` for when it is picked), plus `metric_default`. The reader picks the metric and the order (best first or worst first). Each row then gives `by_metric`: `{ "<metric id>": number | null | { "value", "lo", "hi", "n", "count": "41/45", "rank_range": [1, 4], "tone", "words" } }`, not `value`. Compute rank ranges and tones yourself, per metric. A ladder may have both: `metric` is its rung axis, `metrics` sort its members.
 - `highlight` (optional): ids drawn highlighted at first.
 - `note` (optional): method and caveats, shown under the chart.
-- `data`: the kind's data, below. Unknown fields are errors. Numbers must be finite. Ids must be unique.
+- `data`: the kind's data, below. Unknown fields are errors. Numbers must be finite. Ids must be unique. No id, rung, heatmap row or column, bump column, group, facet, or key in `by_metric`, `values`, `items`, or `extra` may be a name every JavaScript object already has, such as `constructor`, `toString`, `valueOf`, or `__proto__`.
 
 Rows, lines, and cells may have `"tone": "good" | "bad" | "warn" | "neutral"` and `"words"` (the
 word shown beside the mark, such as "beats base"). You never pick colors.
@@ -89,7 +89,7 @@ Axes may have `"unit"`, `"scale": "log"` (values above 0), and `"better": "highe
 { "ditto_view": 2, "kind": "dist", "title": "Scores per rung", "summary": "swe-2 gives partial and plausible drafts the same scores.", "metric": { "label": "closeness", "min": 1, "max": 5 }, "data": { "mode": "points", "facet_label": "judge", "rows": [ { "id": "partial", "label": "partial", "facet": "swe-2-medium", "values": [3, 3, 2, 3, 2] }, { "id": "plausible", "label": "plausible", "facet": "swe-2-medium", "values": [2, 2, 3, 2, 2] } ] } }
 ```
 
-**bump**: each row's rank across ordered `columns` (metrics, hill climbs), one value per column; two columns make a slope chart. `better`: one direction per column (default higher). `"show": "value"` plots the values instead of ranks.
+**bump**: each row's rank across ordered `columns` (metrics, hill climbs; at least one), one value per column; two columns make a slope chart. `better`: one direction per column (default higher). `"show": "value"` plots the values instead of ranks.
 
 ```json
 { "ditto_view": 2, "kind": "bump", "title": "Ranks under the two metrics", "summary": "The two metrics reverse the order.", "data": { "columns": ["pairs in order", "partial − plausible gap"], "better": ["higher", "higher"], "rows": [ { "id": "j_swe2", "label": "swe-2-medium", "values": [0.91, 0.4] }, { "id": "j_opus48", "label": "claude-opus-4-8-medium", "values": [0.8, 2.2] } ] } }
