@@ -593,6 +593,12 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       plans.set(experimentId, { plan, revision: planOf(card).revision + 1 });
       changed("runs-changed");
     },
+    /** Saves a draft of a run's review at its current revision, as another window does. */
+    anotherWindowSavesDraft: (runId: string, contents: Record<string, string | null>) => {
+      const found = runs.find((card) => card.run_id === runId)!;
+      const revision = reviews.get(runId)?.revision ?? fixtures.detail(found).reflection_review_revision;
+      decide("save-draft", ["--item", runId, "--revision", String(revision), JSON.stringify(contents)]);
+    },
     /** Ends a held sign-in as the browser sign-in finishing would. */
     finishSignIn: () => finishSignIn?.("signed_in"),
     /** The calls the page made, as action and arguments. */

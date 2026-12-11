@@ -56,6 +56,74 @@ describe("reviewing a proposal", () => {
     await waitFor(() => expect(host.calls()).toContainEqual(["promote", "--item", "run-review01", "--revision", "2", "--draft-revision", "draft-1"]));
   });
 
+  it("keeps the typed draft when another window saved one while editing, until the user loads theirs or saves over it", async () => {
+    const host = openReview();
+    fireEvent.click(await enabled("Edit"));
+    fireEvent.input(screen.getByLabelText("outcome/CLAUDE.md"), "Run the tests twice.");
+    const reads = host.calls().filter((call) => call[0] === "run").length;
+    host.anotherWindowSavesDraft("run-review01", { "outcome/CLAUDE.md": "Their text." });
+    await waitFor(() => expect(host.calls().filter((call) => call[0] === "run").length).toBeGreaterThan(reads));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    flush();
+
+    // Save draft names the revision the editor opened on, so Golem refuses it.
+    fireEvent.click(await enabled("Save draft"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("The draft changed while you were editing");
+    expect(host.calls()).toContainEqual(["save-draft", "--item", "run-review01", "--revision", "1", JSON.stringify({ "outcome/CLAUDE.md": "Run the tests twice." })]);
+    expect(screen.getByLabelText("outcome/CLAUDE.md")).toHaveValue("Run the tests twice.");
+    expect(screen.queryByRole("button", { name: "Save draft" })).not.toBeInTheDocument();
+
+    // Save mine anyway saves the typed text over the other window's draft.
+    fireEvent.click(await enabled("Save mine anyway"));
+    await waitFor(() =>
+      expect(host.calls()).toContainEqual([
+        "save-draft",
+        "--item",
+        "run-review01",
+        "--revision",
+        "2",
+        "--draft-revision",
+        "draft-1",
+        JSON.stringify({ "outcome/CLAUDE.md": "Run the tests twice." }),
+      ]),
+    );
+    await waitFor(() => expect(screen.queryByLabelText("outcome/CLAUDE.md")).not.toBeInTheDocument());
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("loads the draft another window saved while editing in place of the typed text", async () => {
+    const host = openReview();
+    fireEvent.click(await enabled("Edit"));
+    fireEvent.input(screen.getByLabelText("outcome/CLAUDE.md"), "Run the tests twice.");
+    const reads = host.calls().filter((call) => call[0] === "run").length;
+    host.anotherWindowSavesDraft("run-review01", { "outcome/CLAUDE.md": "Their text." });
+    await waitFor(() => expect(host.calls().filter((call) => call[0] === "run").length).toBeGreaterThan(reads));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    flush();
+
+    fireEvent.click(await enabled("Save draft"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("The draft changed while you were editing");
+    fireEvent.click(await enabled("Load the new draft"));
+    expect(screen.getByLabelText("outcome/CLAUDE.md")).toHaveValue("Their text.");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    // Saving now names the revision the new draft was read at.
+    fireEvent.input(screen.getByLabelText("outcome/CLAUDE.md"), "Their text, and mine.");
+    fireEvent.click(await enabled("Save draft"));
+    await waitFor(() =>
+      expect(host.calls()).toContainEqual([
+        "save-draft",
+        "--item",
+        "run-review01",
+        "--revision",
+        "2",
+        "--draft-revision",
+        "draft-1",
+        JSON.stringify({ "outcome/CLAUDE.md": "Their text, and mine." }),
+      ]),
+    );
+  });
+
   it("says the review changed and reads the run again when another window changed it first", async () => {
     const host = renderWithFakeHost({ confirm: () => true, openOnReady: "/runs/run-review01", reviewMovedOn: true });
     fireEvent.click(await enabled("Dismiss"));
