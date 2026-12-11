@@ -27,8 +27,37 @@ pub const SAFEGUARDS: [&str; 4] = ["hidden_answers", "fixed_split", "item_at", "
 /// Step and metric names, which placeholders and judge answers use as keys.
 static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9_]{0,63}$").unwrap());
 /// Arm and item IDs, which call IDs and file names use.
-pub static ID: LazyLock<Regex> =
+static ID: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$").unwrap());
+/// The names every JavaScript object has (`Object.prototype`'s members). IDs and names become
+/// keys of the page's views, and Ditto's view validator refuses a key with one of these names.
+const OBJECT_MEMBERS: [&str; 12] = [
+    "constructor",
+    "__defineGetter__",
+    "__defineSetter__",
+    "hasOwnProperty",
+    "__lookupGetter__",
+    "__lookupSetter__",
+    "isPrototypeOf",
+    "propertyIsEnumerable",
+    "toString",
+    "valueOf",
+    "__proto__",
+    "toLocaleString",
+];
+/// The end of the message refusing an ID or name.
+pub const NOT_OBJECT_MEMBER: &str =
+    "and not a name every JavaScript object has, such as constructor, toString, or valueOf";
+
+/// Whether `text` may be an arm, item, or skill ID.
+pub fn is_id(text: &str) -> bool {
+    ID.is_match(text) && !OBJECT_MEMBERS.contains(&text)
+}
+
+/// Whether `text` may be a step, metric, or field name.
+fn is_name(text: &str) -> bool {
+    NAME.is_match(text) && !OBJECT_MEMBERS.contains(&text)
+}
 pub static PLACEHOLDER: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\{\{\s*([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)\s*\}\}").unwrap());
 
@@ -485,10 +514,13 @@ impl Plan {
             }
         }
         let field = self.score_field();
-        if !NAME.is_match(&field) {
+        if !is_name(&field) {
             problems.push(problem(
                 "unknown_score_field",
-                format!("compare score_field {field:?} must be a lowercase field name"),
+                format!(
+                    "compare score_field {field:?} must be a lowercase field name, \
+                     {NOT_OBJECT_MEMBER}"
+                ),
             ));
         }
         let subjects = self.compare_subjects();
@@ -531,12 +563,13 @@ impl Plan {
             Against::BaseArm {} => {}
             Against::KnownOrder { order } => self.check_known_order(order, problems),
             Against::Labels { field } => {
-                if !NAME.is_match(field) {
+                if !is_name(field) {
                     problems.push(problem(
                         "invalid_compare_reference",
                         format!(
                             "compare against labels needs the answers field holding each \
-                             item's correct score; {field:?} is not a field name"
+                             item's correct score; {field:?} is not a field name (lowercase, \
+                             {NOT_OBJECT_MEMBER})"
                         ),
                     ));
                 }
@@ -640,12 +673,12 @@ impl Plan {
         }
         let mut seen = HashSet::new();
         for arm in &self.arms {
-            if !ID.is_match(&arm.id) {
+            if !is_id(&arm.id) {
                 problems.push(problem(
                     "invalid_arm_id",
                     format!(
                         "arm id {:?} must be 1 to 128 letters, digits, _, ., or -, starting with \
-                         a letter or digit",
+                         a letter or digit, {NOT_OBJECT_MEMBER}",
                         arm.id
                     ),
                 ));
@@ -714,12 +747,12 @@ impl Plan {
 
     fn check_step(&self, step: &Step, earlier: &[&Step], problems: &mut Vec<Problem>) {
         let name = &step.name;
-        if !NAME.is_match(name) || name == "item" || name == "answer" {
+        if !is_name(name) || name == "item" || name == "answer" {
             problems.push(problem(
                 "invalid_step_name",
                 format!(
                     "step name {name:?} must be lowercase letters, digits, and _, starting with a \
-                     letter, and not item or answer"
+                     letter, not item or answer, {NOT_OBJECT_MEMBER}"
                 ),
             ));
         }
@@ -795,12 +828,13 @@ impl Plan {
             let unique: HashSet<&String> = step.metrics.iter().collect();
             if step.metrics.is_empty()
                 || unique.len() != step.metrics.len()
-                || step.metrics.iter().any(|metric| !NAME.is_match(metric))
+                || step.metrics.iter().any(|metric| !is_name(metric))
             {
                 problems.push(problem(
                     "invalid_metrics",
                     format!(
-                        "step {name} needs metrics: distinct lowercase names such as reasoning"
+                        "step {name} needs metrics: distinct lowercase names such as reasoning, \
+                         {NOT_OBJECT_MEMBER}"
                     ),
                 ));
             }
@@ -1019,6 +1053,34 @@ mod tests {
             ("/steps/0/tools", json!(true)),
         ]);
         assert_eq!(codes(&tools), ["tools_provider_unsupported"]);
+    }
+
+    #[test]
+    fn ids_and_names_every_javascript_object_has_are_refused() {
+        for member in OBJECT_MEMBERS {
+            assert!(!is_id(member) && !is_name(member), "{member}");
+        }
+        assert!(is_id("toStrings") && is_id("Constructor") && is_name("constructors"));
+        for (code, plan) in [
+            ("invalid_arm_id", with(&[("/arms/1/id", json!("toString"))])),
+            ("invalid_arm_id", with(&[("/arms/1/id", json!("valueOf"))])),
+            (
+                "invalid_step_name",
+                with(&[("/steps/2/name", json!("constructor"))]),
+            ),
+            (
+                "invalid_metrics",
+                with(&[("/steps/1/metrics", json!(["reasoning", "constructor"]))]),
+            ),
+        ] {
+            let found = Plan::parse(&plan).unwrap().check();
+            assert_eq!(
+                found.iter().map(|p| p.code).collect::<Vec<_>>(),
+                [code],
+                "{found:?}"
+            );
+            assert!(found[0].message.contains(NOT_OBJECT_MEMBER), "{found:?}");
+        }
     }
 
     #[test]
