@@ -1,7 +1,7 @@
-import { createMemo, createSignal, flush, For, onSettled, Show, untrack } from "solid-js";
+import { createMemo, createSignal, flush, For, Match, onSettled, Show, Switch, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { ApprovalCard, ChatView, EmptyState, ErrorNotice, Message, Step, Steps, StreamingText, type StepTone } from "solid-ditto/chat";
-import { Button, Markdown } from "solid-ditto";
+import { Button, Markdown, Tabs } from "solid-ditto";
 import { VIEW_FENCE, ViewBlock, ViewFigure, type View } from "solid-ditto/viz";
 import { PageHeader } from "../PageHeader";
 import { plural } from "../run/words";
@@ -9,11 +9,15 @@ import type { ExperimentCard } from "../shared/types";
 import type { PageStore } from "../store";
 import type { ChatDetail, ChatItem, ChatStatus, PermissionItem, PermissionOption, ToolStatus, UserItem } from "./chatTypes";
 import { ClimbHistory } from "./charts/ClimbHistory";
+import { climbView } from "./climbView";
 import { ExperimentPage } from "./ExperimentPage";
+import { layout, LayoutSwitcher } from "./layoutVariant";
 import { climbColor, climbPoints, oldestFirst } from "./vizTypes";
 import { CHAT_STATUS_WORDS, harnessName, STATUS_WORDS, TOOL_STATUS_WORDS, verdictWords } from "./words";
 
 const WIDTH_KEY = "golem.hillclimb.chat-width";
+/** Layout B: whether the experiment panel is open ("1") or folded to its rail ("0"). */
+const PANEL_KEY = "golem.hillclimb.experiment-panel";
 const MIN_CHAT = 280;
 const MIN_SIDE = 320;
 // Prompting Time sandboxes the page to an opaque origin, where storage may throw; the width then
@@ -25,6 +29,15 @@ const stored = <T,>(use: () => T): T | undefined => {
     return undefined;
   }
 };
+/** Layout C: a hill climb's card in the conversation, after the chat item that names it. */
+interface ClimbEntry {
+  kind: "climb";
+  key: string;
+  experimentId: string;
+  /** Its place in the chat's climb, oldest first, from 1. */
+  n: number;
+}
+type Entry = ChatItem | ClimbEntry;
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 const TOOL_TONES: Record<ToolStatus, StepTone> = { pending: "neutral", in_progress: "running", completed: "done", failed: "failed" };
@@ -115,6 +128,7 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
   let opener: HTMLElement | null = null;
   const openLarger = (view: View) => {
     opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (layout() === "B") setPanelOpen(true);
     setLarger(view);
   };
   const back = () => {
@@ -217,8 +231,184 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
   };
   const onMenu = (value: string) => {
     if (value === "back") props.store.open("/hillclimbs");
+    else if (value === "panel") togglePanel();
     else props.store.refresh();
   };
+
+  // Prototype: how the page lays out the chat and its experiment, as ?layout= picks (layoutVariant.tsx).
+  // B: whether the experiment's panel is open or folded to its rail, kept per browser.
+  const [panelOpen, setPanelOpenNow] = createSignal(stored(() => globalThis.localStorage?.getItem(PANEL_KEY)) !== "0");
+  const setPanelOpen = (next: boolean) => {
+    setPanelOpenNow(next);
+    stored(() => globalThis.localStorage?.setItem(PANEL_KEY, next ? "1" : "0"));
+  };
+  let rail: HTMLButtonElement | undefined;
+  let fold: HTMLButtonElement | undefined;
+  const openPanel = () => {
+    setPanelOpen(true);
+    flush();
+    fold?.focus();
+  };
+  const foldPanel = () => {
+    setPanelOpen(false);
+    setLarger(null);
+    flush();
+    rail?.focus();
+  };
+  const togglePanel = () => (panelOpen() ? foldPanel() : openPanel());
+  // C: the experiment shown over the chat, opened from its card, and the button that opened it.
+  const [sheet, setSheet] = createSignal(false);
+  let sheetOpener: HTMLElement | null = null;
+  const openSheet = (experimentId: string) => {
+    sheetOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    pick(experimentId);
+    setSheet(true);
+  };
+  const closeSheet = () => {
+    setLarger(null);
+    setSheet(false);
+    flush();
+    (sheetOpener ?? opener)?.focus();
+    sheetOpener = opener = null;
+  };
+  // D: which view of the switch shows.
+  const [view, setView] = createSignal<"chat" | "experiment">("chat");
+  onSettled(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (layout() === "B" && event.key === "\\" && (event.metaKey || event.ctrlKey)) {
+        event.preventDefault();
+        togglePanel();
+        return;
+      }
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      if (event.key !== "Escape" || event.defaultPrevented || target?.closest("textarea, input, select, [role=menu]")) return;
+      if (layout() === "B" && panelOpen()) {
+        event.preventDefault();
+        foldPanel();
+      } else if (layout() === "C" && (sheet() || larger())) {
+        event.preventDefault();
+        if (larger() && sheet()) back();
+        else closeSheet();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  });
+  /** The shown hill climb's card: from the chat's climb, else from its detail once read. */
+  const shownCard = (): { question: string; status: ExperimentCard["status"] } | null => {
+    const id = shownId();
+    if (id === null) return null;
+    const card = climb().find((found) => found.experiment_id === id);
+    if (card) return card;
+    const read = props.store.state.experiment?.detail;
+    return read?.experiment_id === id ? read : null;
+  };
+  /** C: the chat's items with a card for each of its hill climbs at the end of the agent's turn
+   * that first names it, or at the end of the chat, oldest first. */
+  const entries = createMemo((): Entry[] => {
+    const items = turnItems();
+    if (layout() !== "C" || items.length === 0) return items;
+    const words = (item: ChatItem) => `${"text" in item ? item.text : ""} ${"title" in item ? item.title : ""}`;
+    const after = new Map<number, ClimbEntry[]>();
+    [...chat().experiments].reverse().forEach((id, index) => {
+      const named = items.findIndex((item) => words(item).includes(id));
+      const nextUser = named < 0 ? -1 : items.findIndex((item, at) => at > named && item.kind === "user");
+      const at = items[nextUser < 0 ? items.length - 1 : nextUser - 1].seq;
+      after.set(at, [...(after.get(at) ?? []), { kind: "climb", key: `climb-${id}`, experimentId: id, n: index + 1 }]);
+    });
+    return items.flatMap((item) => [item, ...(after.get(item.seq) ?? [])]);
+  });
+
+  const conversation = (centered: boolean) => (
+    <section class={{ "m-hc-chat": true, "m-hc-chat-centered": centered }} aria-label="Chat">
+      <ChatView
+        items={entries()}
+        itemKey={(entry) => (entry.kind === "climb" ? entry.key : entry.seq)}
+        renderItem={(entry) => {
+          const first = untrack(entry);
+          if (first.kind === "climb")
+            return <InlineClimb store={props.store} experimentId={first.experimentId} n={first.n} onOpen={openSheet} onOpenLarger={openLarger} />;
+          return (
+            <ChatEntry
+              store={props.store}
+              chatId={chat().chat_id}
+              agent={agent()}
+              item={entry() as ChatItem}
+              streaming={(entry() as ChatItem).seq === lastSeq() && chat().status === "running"}
+              asking={chat().status === "needs_you"}
+              onOpenLarger={openLarger}
+            />
+          );
+        }}
+        empty={
+          <EmptyState title="What do you want agents to do better?">
+            Plain words are fine. {agent()} looks at your data, plans a hill climb, and runs it; the plan and result show {layout() === "C" ? "here" : layout() === "D" ? "under Experiment" : "on the right"}.
+          </EmptyState>
+        }
+        status={{ label: doing(chat().status) }}
+        queue={{
+          items: queued(),
+          onSendNow: (id) => void queueAction("chat-steer", ["--queue", String(id)]),
+          sendNowDisabled: queueBusy(),
+          onRemove: (id) => void queueAction("chat-queue-remove", ["--queue", String(id)]),
+          editing: editing(),
+          onEdit: (id) => setEditing(String(id)),
+          onSaveEdit: (id, text) => {
+            setEditing(null);
+            void queueAction("chat-queue-edit", ["--queue", String(id), text]);
+          },
+          onCancelEdit: () => setEditing(null),
+          // Stop holds the queue, as Cursor and Codex do, until Resume or Send now.
+          paused: chat().queue_held ? "you stopped the agent" : null,
+          onResume: () => void queueAction("chat-queue-resume", []),
+        }}
+        value={draft()}
+        onInput={setDraft}
+        onSubmit={() => void send("chat-send")}
+        running={agentBusy()}
+        onSteer={() => void send("chat-steer")}
+        onQueue={() => void send("chat-send")}
+        placeholder={chat().items.length ? "Reply, or change the plan…" : "For example: make agents reply in Slack and on GitHub the way I would"}
+        submitDisabled={sending() || !draft().trim()}
+        busy={sending()}
+        onStop={stoppable() ? () => void stop() : undefined}
+        stopDisabled={stopping()}
+        notice={notice() ? <ErrorNotice title={notice()!.title}>{notice()!.why}</ErrorNotice> : undefined}
+      />
+    </section>
+  );
+  /** The shown hill climb, with the climb chart and picker above it when `picker` and the chat has
+   * more than one, or a chart opened larger in its place until `backLabel`. */
+  const experiment = (picker: boolean, backLabel: string) => (
+    <>
+      <Show when={larger()}>{(shown) => <LargerView view={shown()} onBack={back} backLabel={backLabel} />}</Show>
+      <div class="m-hc-side-body" hidden={larger() !== null}>
+        <Show when={picker && climb().length > 1}>
+          <section class="m-panel" aria-label="Climb">
+            <h2 class="m-panel-title">Climb · {plural(climb().length, "experiment")}</h2>
+            <ClimbHistory points={points()} picked={shownId()} action="Show it below" onOpen={pick} />
+            <ExperimentPicker cards={climb()} picked={shownId()} onPick={pick} />
+          </section>
+        </Show>
+        <Show
+          when={shownId()}
+          keyed
+          fallback={
+            <section class="m-panel" aria-label="Hill climb">
+              <EmptyState title="No experiment yet; the agent will plan one">Its plan, progress, and result show here as it works.</EmptyState>
+            </section>
+          }
+        >
+          {(id: string) => <ExperimentPage store={props.store} experimentId={id} embedded onOpenLarger={openLarger} />}
+        </Show>
+      </div>
+    </>
+  );
+  const menu = () => [
+    { value: "back", label: "Back to hill climbs" },
+    ...(layout() === "B" ? [{ value: "panel", label: "Experiment panel", type: "checkbox" as const, checked: panelOpen(), description: "⌘\\ opens or folds it; Esc folds it" }] : []),
+    { value: "refresh", label: "Read again" },
+  ];
 
   return (
     <article class="m-hc-chat-page">
@@ -234,113 +424,119 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
             </span>
           </>
         }
-        menu={[
-          { value: "back", label: "Back to hill climbs" },
-          { value: "refresh", label: "Read again" },
-        ]}
+        menu={menu()}
         onMenu={onMenu}
       />
-      <div class="m-hc-split" ref={(element: HTMLDivElement) => (split = element)} style={{ "grid-template-columns": `${chatWidth()}px 8px minmax(0, 1fr)` }}>
-        <section class="m-hc-chat" aria-label="Chat">
-          <ChatView
-            items={turnItems()}
-            itemKey={(item) => item.seq}
-            renderItem={(item) => (
-              <ChatEntry
-                store={props.store}
-                chatId={chat().chat_id}
-                agent={agent()}
-                item={item()}
-                streaming={item().seq === lastSeq() && chat().status === "running"}
-                asking={chat().status === "needs_you"}
-                onOpenLarger={openLarger}
-              />
-            )}
-            empty={
-              <EmptyState title="What do you want agents to do better?">
-                Plain words are fine. {agent()} looks at your data, plans a hill climb, and runs it; the plan and result show on the right.
-              </EmptyState>
-            }
-            status={{ label: doing(chat().status) }}
-            queue={{
-              items: queued(),
-              onSendNow: (id) => void queueAction("chat-steer", ["--queue", String(id)]),
-              sendNowDisabled: queueBusy(),
-              onRemove: (id) => void queueAction("chat-queue-remove", ["--queue", String(id)]),
-              editing: editing(),
-              onEdit: (id) => setEditing(String(id)),
-              onSaveEdit: (id, text) => {
-                setEditing(null);
-                void queueAction("chat-queue-edit", ["--queue", String(id), text]);
-              },
-              onCancelEdit: () => setEditing(null),
-              // Stop holds the queue, as Cursor and Codex do, until Resume or Send now.
-              paused: chat().queue_held ? "you stopped the agent" : null,
-              onResume: () => void queueAction("chat-queue-resume", []),
-            }}
-            value={draft()}
-            onInput={setDraft}
-            onSubmit={() => void send("chat-send")}
-            running={agentBusy()}
-            onSteer={() => void send("chat-steer")}
-            onQueue={() => void send("chat-send")}
-            placeholder={chat().items.length ? "Reply, or change the plan…" : "For example: make agents reply in Slack and on GitHub the way I would"}
-            submitDisabled={sending() || !draft().trim()}
-            busy={sending()}
-            onStop={stoppable() ? () => void stop() : undefined}
-            stopDisabled={stopping()}
-            notice={notice() ? <ErrorNotice title={notice()!.title}>{notice()!.why}</ErrorNotice> : undefined}
-          />
-        </section>
-        <div
-          class="m-hc-divider"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="Resize the chat"
-          aria-valuemin={MIN_CHAT}
-          aria-valuenow={chatWidth()}
-          tabindex={0}
-          onPointerDown={startResize}
-          onKeyDown={(event) => {
-            const step = event.key === "ArrowLeft" ? -24 : event.key === "ArrowRight" ? 24 : 0;
-            if (!step) return;
-            event.preventDefault();
-            resize(chatWidth() + step);
-          }}
-        />
-        <div class="m-hc-side">
-          <Show when={larger()}>{(view) => <LargerView view={view()} onBack={back} />}</Show>
-          <div class="m-hc-side-body" hidden={larger() !== null}>
-            <Show when={climb().length > 1}>
-              <section class="m-panel" aria-label="Climb">
-                <h2 class="m-panel-title">Climb · {plural(climb().length, "experiment")}</h2>
-                <ClimbHistory points={points()} picked={shownId()} action="Show it below" onOpen={pick} />
-                <ExperimentPicker cards={climb()} picked={shownId()} onPick={pick} />
+      <Switch>
+        <Match when={layout() === "B"}>
+          <div class="m-hc-railed">
+            <div class="m-hc-main">{conversation(true)}</div>
+            <button
+              type="button"
+              class="m-hc-rail"
+              ref={(element: HTMLButtonElement) => (rail = element)}
+              hidden={panelOpen()}
+              aria-expanded="false"
+              onClick={openPanel}
+            >
+              <span class="m-hc-rail-arrow" aria-hidden="true">
+                ◂
+              </span>
+              <span class="m-hc-rail-label">
+                Experiment
+                <Show when={shownCard()} fallback=" · none yet">
+                  {(card) => (
+                    <>
+                      {" · "}
+                      <span class={{ "m-failed": card().status === "failed" }}>{STATUS_WORDS[card().status]}</span> · {card().question || "Untitled hill climb"}
+                    </>
+                  )}
+                </Show>
+              </span>
+            </button>
+            <aside class="m-hc-panel" aria-label="Experiment" hidden={!panelOpen()}>
+              <div class="m-hc-panel-bar">
+                <button type="button" class="m-hc-fold" ref={(element: HTMLButtonElement) => (fold = element)} aria-expanded="true" onClick={foldPanel}>
+                  Fold ▸
+                </button>
+              </div>
+              {experiment(true, "Back to experiment")}
+            </aside>
+          </div>
+        </Match>
+        <Match when={layout() === "C"}>
+          <div class="m-hc-solo">
+            {conversation(true)}
+            <Show when={sheet() || larger()}>
+              <section class="m-hc-sheet" role="dialog" aria-label={larger() ? `Chart: ${larger()!.title}` : "Experiment"}>
+                <Show when={!larger()}>
+                  <div class="m-hc-sheet-bar">
+                    <Button onClick={closeSheet}>Back to chat</Button>
+                  </div>
+                </Show>
+                <div class="m-hc-sheet-body">{experiment(false, sheet() ? "Back to experiment" : "Back to chat")}</div>
               </section>
             </Show>
-            <Show
-              when={shownId()}
-              keyed
-              fallback={
-                <section class="m-panel" aria-label="Hill climb">
-                  <EmptyState title="No experiment yet; the agent will plan one">Its plan, progress, and result show here as it works.</EmptyState>
-                </section>
-              }
-            >
-              {(id: string) => <ExperimentPage store={props.store} experimentId={id} embedded onOpenLarger={openLarger} />}
-            </Show>
           </div>
-        </div>
-      </div>
+        </Match>
+        <Match when={layout() === "D"}>
+          <Tabs
+            class="m-hc-views"
+            label="Chat page view"
+            value={view()}
+            onChange={(next) => {
+              setLarger(null);
+              setView(next === "experiment" ? "experiment" : "chat");
+            }}
+            tabs={[
+              { value: "chat", label: chat().status === "needs_you" ? "Chat · Needs you" : "Chat" },
+              { value: "experiment", label: shownCard() ? `Experiment · ${STATUS_WORDS[shownCard()!.status]}` : "Experiment · none yet" },
+            ]}
+          >
+            <div class="m-hc-view" hidden={view() !== "chat"}>
+              <Show when={larger()}>{(shown) => <LargerView view={shown()} onBack={back} backLabel="Back to chat" />}</Show>
+              <div class="m-hc-view-chat" hidden={larger() !== null}>
+                {conversation(true)}
+              </div>
+            </div>
+            <div class="m-hc-view m-hc-view-experiment" hidden={view() !== "experiment"}>
+              <Show when={view() === "experiment"}>{experiment(true, "Back to experiment")}</Show>
+            </div>
+          </Tabs>
+        </Match>
+        <Match when={true}>
+          <div class="m-hc-split" ref={(element: HTMLDivElement) => (split = element)} style={{ "grid-template-columns": `${chatWidth()}px 8px minmax(0, 1fr)` }}>
+            {conversation(false)}
+            <div
+              class="m-hc-divider"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize the chat"
+              aria-valuemin={MIN_CHAT}
+              aria-valuenow={chatWidth()}
+              tabindex={0}
+              onPointerDown={startResize}
+              onKeyDown={(event) => {
+                const step = event.key === "ArrowLeft" ? -24 : event.key === "ArrowRight" ? 24 : 0;
+                if (!step) return;
+                event.preventDefault();
+                resize(chatWidth() + step);
+              }}
+            />
+            <div class="m-hc-side">{experiment(true, "Back to experiment")}</div>
+          </div>
+        </Match>
+      </Switch>
+      <LayoutSwitcher />
     </article>
   );
 }
 
 /**
- * A chart opened larger, in the right side: Back to experiment, then the chart drawn full. The
- * focus moves to Back when it opens, and Esc anywhere in it goes back too.
+ * A chart opened larger, in place of the hill climb (or the chat): `backLabel`, then the chart drawn
+ * full. The focus moves to the back button when it opens, and Esc anywhere in it goes back too.
  */
-function LargerView(props: { view: View; onBack: () => void }) {
+function LargerView(props: { view: View; onBack: () => void; backLabel: string }) {
   let box: HTMLElement | undefined;
   onSettled(() => box?.querySelector("button")?.focus());
   return (
@@ -355,10 +551,47 @@ function LargerView(props: { view: View; onBack: () => void }) {
       }}
     >
       <div class="m-actions">
-        <Button onClick={props.onBack}>Back to experiment</Button>
+        <Button onClick={props.onBack}>{props.backLabel}</Button>
       </div>
       <ViewFigure view={props.view} mode="full" />
     </section>
+  );
+}
+
+/**
+ * Layout C: one of the chat's hill climbs as a card in the conversation: its number in the climb,
+ * question, status in words, red when it failed, and Open, which shows it over the chat. The one
+ * the page has read draws its result compact; the others say their verdict, or that they have none.
+ */
+function InlineClimb(props: { store: PageStore; experimentId: string; n: number; onOpen: (experimentId: string) => void; onOpenLarger: (view: View) => void }) {
+  const card = () => props.store.state.chatClimb.find((found) => found.experiment_id === props.experimentId) ?? null;
+  const read = () => (props.store.state.experiment?.detail.experiment_id === props.experimentId ? props.store.state.experiment : null);
+  const question = () => read()?.detail.question || card()?.question || "Untitled hill climb";
+  const status = () => read()?.detail.status ?? card()?.status ?? null;
+  const shown = createMemo(() => {
+    const now = read();
+    return now ? climbView(now.detail, now.results) : null;
+  });
+  const instead = () => {
+    const progress = read()?.detail.progress;
+    const verdict = card()?.verdict ?? read()?.detail.comparison?.verdict;
+    if (verdict) return verdict;
+    if (status() === "draft") return "A draft: open it to check the plan and start it.";
+    if (progress) return `${progress.succeeded} of ${plural(progress.total_calls, "call")} done${progress.failed ? `, ${progress.failed} failed` : ""}`;
+    return status() === "failed" ? "It stopped before a result; open it to see why." : "No result yet.";
+  };
+  return (
+    <article class="m-hc-inline" aria-label={`Experiment ${props.n}: ${question()}`}>
+      <header class="m-hc-inline-head">
+        <span class="m-mono m-quiet">{props.n}.</span>
+        <strong class="m-hc-inline-question">{question()}</strong>
+        <Show when={status()}>{(now) => <span class={{ "m-status": true, "m-failed": now() === "failed" }}>{STATUS_WORDS[now()]}</span>}</Show>
+        <Button onClick={() => props.onOpen(props.experimentId)}>Open</Button>
+      </header>
+      <Show when={shown()} fallback={<p class="m-hc-verdict-text m-quiet">{instead()}</p>}>
+        {(view) => <ViewFigure view={view()} mode="compact" onOpenLarger={props.onOpenLarger} />}
+      </Show>
+    </article>
   );
 }
 
