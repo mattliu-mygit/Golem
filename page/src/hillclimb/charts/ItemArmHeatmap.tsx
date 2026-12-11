@@ -1,5 +1,5 @@
 import { createSignal, For, Show, untrack } from "solid-js";
-import { plural } from "../../run/words";
+import { plural } from "../../format";
 import { meanOf, type VizItemScores } from "../vizTypes";
 import { one } from "./common";
 

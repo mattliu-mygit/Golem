@@ -1,7 +1,7 @@
 {
   "name": "golem-page",
   "private": true,
-  "description": "Golem's page in Prompting Time: its runs, one run with its proposal review, Hill climbs, Trends, New run, Tools, and provider sign-in checks, through page protocol 2.",
+  "description": "Golem's page in Prompting Time: Hill climbs with their chats and experiments, provider sign-in checks, and settings, through page protocol 2.",
   "type": "module",
   "scripts": {
     "dev": "vite",

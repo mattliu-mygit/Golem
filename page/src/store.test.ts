@@ -1,6 +1,5 @@
 import { createRoot, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import * as fixtures from "./fixtures";
 import { CallError, type PageMessage } from "./protocol";
 import { createPageStore, HOLD_MS } from "./store";
 
@@ -30,58 +29,53 @@ describe("the page store", () => {
 
   it("holds the action buttons while an action runs, for HOLD_MS after its reply, and HOLD_MS after an open in that time", async () => {
     const { store, send, lastCall, held } = storeWithHost();
-    send({ type: "open", route: "/runs/run-1" });
+    send({ type: "open", route: "/hillclimbs/exp-1" });
     expect(held()).toBe(false);
 
-    const continued = store.continueRun("run-1");
+    const cancelled = store.experimentAction("experiment-cancel", "exp-1");
     expect(held()).toBe(true);
-    send({ type: "result", reply_to: lastCall("continue"), json: { format: 1, run_id: "run-1", status: "judging", route: "/runs/run-1" } });
-    await continued;
+    send({ type: "result", reply_to: lastCall("experiment-cancel"), json: { format: 1, experiment_id: "exp-1", status: "cancelled" } });
+    await cancelled;
     expect(held()).toBe(true);
 
     // Prompting Time opens the next item 400 ms after the reply, which holds the buttons 600 ms more.
     vi.advanceTimersByTime(400);
-    send({ type: "open", route: "/runs/run-2" });
+    send({ type: "open", route: "/hillclimbs/exp-2" });
     vi.advanceTimersByTime(HOLD_MS - 1);
     expect(held()).toBe(true);
     vi.advanceTimersByTime(1);
     expect(held()).toBe(false);
 
     // An open after the hold ended holds nothing.
-    send({ type: "open", route: "/runs/run-3" });
+    send({ type: "open", route: "/hillclimbs/exp-3" });
     expect(held()).toBe(false);
   });
 
-  it("doesn't hold the buttons while a sign-in or a tool runs, only for HOLD_MS after its reply", async () => {
+  it("doesn't hold the buttons while a sign-in runs, only for HOLD_MS after its reply", async () => {
     const { store, send, lastCall, held } = storeWithHost();
     const signIn = store.signIn("claude");
-    const tool = store.runTool("backfill", ["--start", "2026-10-01"]);
     expect(held()).toBe(false);
 
+    // A short action that runs meanwhile holds until its own reply, and the sign-in's reply then
+    // keeps holding.
+    const cancelled = store.experimentAction("experiment-cancel", "exp-1");
+    expect(held()).toBe(true);
     send({ type: "result", reply_to: lastCall("sign-in"), json: { sign_in: null, providers: { format: 1, checked_at: null, providers: [] } } });
     await signIn;
-    expect(held()).toBe(true);
-    vi.advanceTimersByTime(HOLD_MS);
-    expect(held()).toBe(false);
-
-    // A short action that runs when the tool replies keeps holding until its own reply.
-    const rerun = store.rerun("run-1");
-    send({ type: "result", reply_to: lastCall("backfill"), json: { tool: "backfill", state: "done", args: {}, started_at: "x", finished_at: "y", exit_code: 0, output: "" } });
-    await tool;
     vi.advanceTimersByTime(HOLD_MS);
     expect(held()).toBe(true);
-    send({ type: "result", reply_to: lastCall("rerun"), json: { route: "/runs/run-2" } });
-    await rerun;
+    send({ type: "result", reply_to: lastCall("experiment-cancel"), json: { format: 1, experiment_id: "exp-1", status: "cancelled" } });
+    await cancelled;
     vi.advanceTimersByTime(HOLD_MS);
     expect(held()).toBe(false);
   });
 
   it("rejects a refusal with Golem's stderr as the reason, and holds after it too", async () => {
     const { store, send, lastCall, held } = storeWithHost();
-    const rerun = store.rerun("run-1");
-    const stderr = "Can't rerun run-1: judge GPT-5.6 Sol is no longer in the catalog.\n";
-    send({ type: "error", reply_to: lastCall("rerun"), message: "bin/golem exited with 1.", stage: "preview", exit_code: 1, stderr });
-    const error = await rerun.catch((e: unknown) => e);
+    const started = store.experimentAction("experiment-start", "exp-1", ["--revision", "1"]);
+    const stderr = "Experiment exp-1 is done; only a draft starts.\n";
+    send({ type: "error", reply_to: lastCall("experiment-start"), message: "bin/golem exited with 1.", stage: "preview", exit_code: 1, stderr });
+    const error = await started.catch((e: unknown) => e);
     expect(error).toBeInstanceOf(CallError);
     expect((error as CallError).message).toBe(stderr.trim());
     expect((error as CallError).failure).toEqual({ stage: "preview", exit_code: 1, stderr });
@@ -92,9 +86,9 @@ describe("the page store", () => {
 
   it("rejects with the host's message when the command wrote nothing on stderr", async () => {
     const { store, send, lastCall } = storeWithHost();
-    const rerun = store.rerun("run-1");
-    send({ type: "error", reply_to: lastCall("rerun"), message: "Nothing ran: the confirmation was cancelled.", stage: "cancelled" });
-    expect(((await rerun.catch((e: unknown) => e)) as CallError).message).toBe("Nothing ran: the confirmation was cancelled.");
+    const started = store.experimentAction("experiment-start", "exp-1", ["--revision", "1"]);
+    send({ type: "error", reply_to: lastCall("experiment-start"), message: "Nothing ran: the confirmation was cancelled.", stage: "cancelled" });
+    expect(((await started.catch((e: unknown) => e)) as CallError).message).toBe("Nothing ran: the confirmation was cancelled.");
   });
 
   it("shows light or dark as Prompting Time's theme message says", () => {
@@ -118,49 +112,29 @@ describe("the page store", () => {
       for (let i = 0; i < 5; i++) await Promise.resolve();
       flush();
     };
-    const run = (status: string) => ({ format: 1, run: { ...fixtures.detail(fixtures.cards()[0]), run_id: "run-1", status } });
-    const runs = (ids: string[]) => ({ format: 1, runs: ids.map((run_id) => ({ ...fixtures.cards()[0], run_id })) });
+    const chat = (status: string) => ({ format: 1, chat_id: "chat-1", created_at: "x", error: null, harness: "devin", queue: 0, queue_held: false, status, items: [], experiments: [] });
 
-    it("keeps the newer of two reads of the open run when the older replies last", async () => {
+    it("keeps the newer of two reads of the open chat when the older replies last", async () => {
       const { send, lastCall, store } = storeWithHost();
-      send({ type: "open", route: "/runs/run-1" });
-      const older = lastCall("run");
+      send({ type: "open", route: "/hillclimbs/chat/chat-1" });
+      const older = lastCall("chat-read");
       send({ type: "changed", files: ["runs-changed"] });
-      const newer = lastCall("run");
-      send({ type: "result", reply_to: newer, json: run("complete") });
+      const newer = lastCall("chat-read");
+      send({ type: "result", reply_to: newer, json: chat("idle") });
       await settle();
-      send({ type: "result", reply_to: older, json: run("scoring") });
+      send({ type: "result", reply_to: older, json: chat("running") });
       await settle();
-      expect(store.state.run?.status).toBe("complete");
+      expect(store.state.chat?.status).toBe("idle");
     });
 
-    it("keeps the newer of two reads of the run list when the older replies last", async () => {
+    it("drops a read of a route the user left", async () => {
       const { send, lastCall, store } = storeWithHost();
-      send({ type: "open", route: "/" });
-      const older = lastCall("runs");
-      send({ type: "changed", files: ["runs-changed"] });
-      const newer = lastCall("runs");
-      send({ type: "result", reply_to: newer, json: runs(["run-new", "run-1"]) });
+      send({ type: "open", route: "/hillclimbs/chat/chat-1" });
+      const left = lastCall("chat-read");
+      send({ type: "open", route: "/hillclimbs/chat/chat-2" });
+      send({ type: "result", reply_to: left, json: chat("idle") });
       await settle();
-      send({ type: "result", reply_to: older, json: runs(["run-1"]) });
-      await settle();
-      expect(store.state.runs?.runs.map((card) => card.run_id)).toEqual(["run-new", "run-1"]);
-    });
-
-    it("drops a read of a route the user left, and of a span the user changed", async () => {
-      const { send, lastCall, store } = storeWithHost();
-      send({ type: "open", route: "/runs/run-1" });
-      const left = lastCall("run");
-      send({ type: "open", route: "/runs/run-2" });
-      send({ type: "result", reply_to: left, json: run("complete") });
-      await settle();
-      expect(store.state.run).toBeNull();
-
-      const today = lastCall("runs");
-      store.setSpan("all");
-      send({ type: "result", reply_to: today, json: runs(["run-1"]) });
-      await settle();
-      expect(store.state.runs).toBeNull();
+      expect(store.state.chat).toBeNull();
     });
   });
 });

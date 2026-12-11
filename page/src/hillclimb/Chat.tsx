@@ -5,7 +5,7 @@ import { Markdown } from "solid-ditto";
 import { VIEW_FENCE, ViewBlock } from "solid-ditto/viz";
 import { PageHeader } from "../PageHeader";
 import { CallError } from "../protocol";
-import { plural } from "../run/words";
+import { plural } from "../format";
 import type { ExperimentCard } from "../shared/types";
 import { rememberedOpen } from "../remembered";
 import type { PageStore } from "../store";

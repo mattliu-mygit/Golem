@@ -1,5 +1,5 @@
 import { createMemo, createSignal, For, Show, untrack } from "solid-js";
-import { clock, plural } from "../../run/words";
+import { clock, plural } from "../../format";
 import type { VizCall, VizTimelinePoint } from "../vizTypes";
 import { median, niceStep, pressKeys, scale, seconds } from "./common";
 

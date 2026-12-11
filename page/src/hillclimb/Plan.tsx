@@ -1,7 +1,7 @@
 import { createSignal, For, Show } from "solid-js";
 import { Button, NumberField, Select, Textarea } from "solid-ditto";
 import { CallError } from "../protocol";
-import { plural } from "../run/words";
+import { plural } from "../format";
 import type { Experiment, ExperimentPlan } from "../shared/types";
 import type { PageStore } from "../store";
 import { Fold } from "./Fold";

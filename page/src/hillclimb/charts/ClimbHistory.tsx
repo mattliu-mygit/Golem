@@ -1,6 +1,5 @@
 import { For, Show } from "solid-js";
-import { shortTime, signed } from "../../format";
-import { plural } from "../../run/words";
+import { plural, shortTime, signed } from "../../format";
 import { bestSoFar, climbColor, type ClimbPoint } from "../vizTypes";
 import { clearsWords, pressKeys, scale } from "./common";
 
