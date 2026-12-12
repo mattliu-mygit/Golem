@@ -396,6 +396,9 @@ pub struct ExperimentLeaderboardRowResponse {
     pub words: String,
 }
 
+/// One ranked step's score per item and arm: item -> arm -> score.
+type StepScoresResponse = HashMap<String, HashMap<String, f64>>;
+
 #[derive(TS, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExperimentResultsResponse {
@@ -434,6 +437,12 @@ pub struct ExperimentResultsResponse {
     pub split: String,
     #[ts(type = r#""draft" | "pilot" | "running" | "done" | "failed" | "cancelled""#)]
     pub status: String,
+    // Each ranked step's score per item and arm (step -> item -> arm -> score) when the result
+    // ranks steps; a missing score is a call that failed or never ran. Null when arms are ranked,
+    // whose judges' scores are in `item_scores`.
+    #[ts(optional)]
+    #[serde(default)]
+    pub step_scores: Option<HashMap<String, StepScoresResponse>>,
     #[ts(optional)]
     #[serde(default)]
     pub timeline: Option<Vec<ExperimentTimelinePointResponse>>,
@@ -749,7 +758,18 @@ mod tests {
             .iter()
             .map(|view| &view["view"]["kind"])
             .collect();
-        assert_eq!(kinds, [&json!("ranking"), &json!("ladder"), &json!("dist")]);
+        // The answer per question first, then the views built from the leaderboard.
+        assert_eq!(
+            kinds,
+            [
+                &json!("experiment"),
+                &json!("ranking"),
+                &json!("ladder"),
+                &json!("dist")
+            ]
+        );
+        assert_eq!(ranked["views"][0]["id"], "golem-answer");
+        assert!(ranked["step_scores"].is_object());
     }
 
     #[test]

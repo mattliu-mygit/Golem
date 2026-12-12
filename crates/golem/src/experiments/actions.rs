@@ -540,11 +540,28 @@ pub fn results_view(store: &ExperimentStore, found: &Experiment) -> Result<Value
         .filter(|arm| ranked.install_relevant && arm["accepted"] == json!(true))
         .map(|arm| &arm["arm"])
         .collect();
-    let mut views = super::views::built(&ranked);
-    views.extend(super::views::served(id));
     let metric = result["primary_metric"].as_str().unwrap_or_default();
     let calls_detail = store.calls_detail(id).map_err(refusal)?;
     let timeline = timeline(&calls_detail);
+    let run = super::answers::Run {
+        plan: plan.as_ref(),
+        result,
+        calls: &calls_detail,
+        dates: plan
+            .as_ref()
+            .and_then(|plan| item_dates(plan, result, &calls)),
+    };
+    // The answer per question first; the page draws it and folds the rest under it.
+    let mut views: Vec<Value> = super::answers::answer(&ranked, &run).into_iter().collect();
+    views.extend(super::views::built(&ranked));
+    views.extend(super::views::served(id));
+    let step_scores = ranked.study.as_ref().map(|study| {
+        study
+            .scores
+            .iter()
+            .map(|step| (step.id.clone(), json!(step.grid)))
+            .collect::<serde_json::Map<_, _>>()
+    });
     Ok(json!({
         "format": 1,
         "experiment_id": id,
@@ -557,6 +574,7 @@ pub fn results_view(store: &ExperimentStore, found: &Experiment) -> Result<Value
         "accepted": accepted,
         "disagreements": disagreements(&result["rows"], metric),
         "item_scores": item_scores(&result["rows"], metric),
+        "step_scores": step_scores,
         "calls": result["calls"],
         "calls_detail": calls_detail,
         "timeline": timeline,
@@ -569,6 +587,35 @@ pub fn results_view(store: &ExperimentStore, found: &Experiment) -> Result<Value
         "views": views,
         "install_relevant": ranked.install_relevant,
     }))
+}
+
+/// The first and last `at` of the items the result scored, from `items/<id>.json` in the dataset
+/// folder; none when the folder or the times are gone.
+fn item_dates(
+    plan: &super::plan::Plan,
+    result: &Value,
+    calls: &[super::store::CallResult],
+) -> Option<(String, String)> {
+    let mut items: Vec<&str> = result["rows"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row["item"].as_str())
+        .chain(calls.iter().map(|call| call.item.as_str()))
+        .collect();
+    items.sort_unstable();
+    items.dedup();
+    let folder = plan.dataset_dir().join("items");
+    let mut times: Vec<String> = items
+        .iter()
+        .filter_map(|item| {
+            let text = std::fs::read_to_string(folder.join(format!("{item}.json"))).ok()?;
+            let found: Value = serde_json::from_str(&text).ok()?;
+            found["at"].as_str().map(ToString::to_string)
+        })
+        .collect();
+    times.sort();
+    Some((times.first()?.clone(), times.last()?.clone()))
 }
 
 pub fn results(path: &Path, id: &str) -> Result<Value> {
