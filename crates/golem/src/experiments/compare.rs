@@ -78,6 +78,24 @@ pub struct Study {
     /// Each step's item scores per rung of the known order; empty without a known order.
     pub spread: Vec<Spread>,
     pub costs: Vec<StepCost>,
+    /// The known order, best rung first, when the steps are held against one.
+    pub order: Option<Vec<Vec<String>>>,
+    /// Every ranked step's score per item and arm, in leaderboard order, steps with no score
+    /// included: what `experiment-results` serves as `step_scores` and the result's per-question
+    /// views read.
+    pub scores: Vec<StepScores>,
+}
+
+/// One ranked step's score per item and arm: a custom step's answer, or a judge step's mean over
+/// its judges (`judges`).
+pub struct StepScores {
+    pub id: String,
+    pub label: String,
+    pub model: String,
+    /// How many calls each score averages: a judge step's `judges`, else 1.
+    pub judges: usize,
+    /// item -> arm -> score
+    pub grid: BTreeMap<String, BTreeMap<String, f64>>,
 }
 
 /// Agreement between ranked steps, ordered so steps that agree sit together.
@@ -453,7 +471,25 @@ fn rank_steps(
         .iter()
         .map(|row| step_cost(row, default, calls))
         .collect();
+    let scores = rows
+        .iter()
+        .map(|row| {
+            let step = subjects.iter().find(|s| s.name == row.id);
+            StepScores {
+                id: row.id.clone(),
+                label: row.label.clone(),
+                model: row.model.clone().unwrap_or_default(),
+                judges: step
+                    .filter(|step| step.kind == "judge")
+                    .and_then(|step| step.judges)
+                    .unwrap_or(1),
+                grid: grid_of(row).clone(),
+            }
+        })
+        .collect();
     let study = Study {
+        order: order.clone(),
+        scores,
         noun: if subjects.iter().any(|step| step.kind == "draft") {
             "step"
         } else {

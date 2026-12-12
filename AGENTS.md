@@ -66,6 +66,10 @@ npm run check:types
 npm run check:layout
 ```
 
+To try an unpublished Ditto, run `npm pack` in its checkout and `npm install --no-save
+<path to solid-ditto-x.y.z.tgz>` in `page/`; after the release is on npm, `npm install
+solid-ditto@x.y.z` updates the lockfile.
+
 `check:layout` opens the page's routes with the fake host in the installed
 Google Chrome and fails when the page is taller than the window, which happens
 when something escapes the app's own scrollers.

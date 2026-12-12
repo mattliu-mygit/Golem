@@ -162,22 +162,45 @@ function Views(props: { views: ExperimentView[] }) {
   );
 }
 
+/** The id of Golem's answer per question among the result's views (crates/golem/src/experiments/answers.rs). */
+const ANSWER = "golem-answer";
+
 /**
- * The result. When the plan ranks steps, the answer is the views Golem built from the
- * leaderboard (the ranking, and the ladder against a known order), in place of the arms'
- * difference from the base, whose arms are then fixtures. When it compares arms, the verdict in
- * words comes first, what it was measured on, then each arm's difference from the base (Golem's
- * intervals view when the result has it), a rough look per source, and the charts. Then the
- * views the agent attached, the items the judges disagreed on most in a fold, and, for a finished
- * experiment whose arms could be installed, Install for an arm the accept rule took.
+ * The result. When Golem built its answer per question (an experiment of sections: the verdict,
+ * what was tested, then one folded question each), it comes first, drawn compact for the side
+ * panel, with each section's open state kept per experiment; Golem's other charts fold under it
+ * as "More charts". A result without one, such as a step study whose calls left no score, draws
+ * as before: when the plan ranks steps, the views Golem built from the leaderboard; when it
+ * compares arms, the verdict in words, what it was measured on, each arm's difference from the
+ * base, a rough look per source, and the charts. Then the views the agent attached, the items
+ * the judges disagreed on most in a fold, and, for a finished experiment whose arms could be
+ * installed, Install for an arm the accept rule took.
  */
 export function ResultSection(props: { store: PageStore; detail: Experiment; results: ExperimentResults }) {
   const results = () => props.results;
   const views = (source: ExperimentView["source"]) => (results().views ?? []).filter((entry) => entry.source === source);
+  const answer = () => views("golem").find((entry) => entry.id === ANSWER);
+  const others = () => views("golem").filter((entry) => entry.id !== ANSWER);
   const bySource = () =>
     (results().comparison?.by_source ?? [])
       .map((source) => `${source.source}: ${source.arms.map((arm) => `${arm.arm} ${signed(arm.delta)} (n=${arm.n})`).join(", ")}`)
       .join(" · ");
+  /** What the answer's "What we tested" doesn't say: a partial result, and the safeguards it ran without. */
+  const caveats = () => (
+    <>
+      <Show when={results().status === "failed"}>
+        <p class="m-quiet">Partial: the experiment stopped before every call finished.</p>
+      </Show>
+      <Show when={results().ran_without.length > 0}>
+        <p>
+          Ran without{" "}
+          {results()
+            .ran_without.map((exception) => `${safeguardWords(exception.safeguard)} (${exception.reason})`)
+            .join("; ")}
+        </p>
+      </Show>
+    </>
+  );
   const measured = () => (
     <>
       <p class="m-quiet">
@@ -216,14 +239,52 @@ export function ResultSection(props: { store: PageStore; detail: Experiment; res
       )}
     </Show>
   );
+  /** Golem's other charts under the answer: the leaderboard's views, or an arm comparison's charts. */
+  const moreCharts = () => (
+    <Show
+      when={results().compare?.subject === "steps"}
+      fallback={
+        <Show when={results().comparison}>
+          {(comparison) => (
+            <Fold label="More charts · 4">
+              <ResultCharts
+                results={results() as VizResults}
+                comparison={comparison()}
+                summary={() => <Show when={bySource()}>{(text) => <p class="m-quiet">By source, a rough look: {text()}</p>}</Show>}
+              />
+            </Fold>
+          )}
+        </Show>
+      }
+    >
+      <Show when={others().length > 0}>
+        <Fold label={`More charts · ${others().length}`}>
+          <Views views={others()} />
+        </Fold>
+      </Show>
+    </Show>
+  );
   return (
     <section class="m-panel" aria-label="Result">
       <h3>Result</h3>
-      <Show when={results().compare?.subject === "steps"} fallback={arms()}>
-        <Show when={views("golem").length > 0} fallback={<p>No ranking: {results().error ?? `no step has a score on ${results().primary_metric} yet`}.</p>}>
-          <Views views={views("golem")} />
-        </Show>
-        {measured()}
+      <Show
+        when={answer()}
+        fallback={
+          <Show when={results().compare?.subject === "steps"} fallback={arms()}>
+            <Show when={views("golem").length > 0} fallback={<p>No ranking: {results().error ?? `no step has a score on ${results().primary_metric} yet`}.</p>}>
+              <Views views={views("golem")} />
+            </Show>
+            {measured()}
+          </Show>
+        }
+      >
+        {(entry) => (
+          <>
+            <ViewBlock source={JSON.stringify(entry().view)} mode="compact" remember={`golem.results.${props.detail.experiment_id}`} />
+            {caveats()}
+            {moreCharts()}
+          </>
+        )}
       </Show>
       <Show when={views("agent").length > 0}>
         <section class="m-sub" aria-label="Added by the agent">

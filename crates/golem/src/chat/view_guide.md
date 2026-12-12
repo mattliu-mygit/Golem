@@ -23,7 +23,9 @@ Every view has:
 - `data`: the kind's data, below. Unknown fields are errors. Numbers must be finite. Ids must be unique. No id, rung, heatmap row or column, bump column, group, facet, or key in `by_metric`, `values`, `items`, or `extra` may be a name every JavaScript object already has, such as `constructor`, `toString`, `valueOf`, or `__proto__`.
 
 Rows, lines, and cells may have `"tone": "good" | "bad" | "warn" | "neutral"` and `"words"` (the
-word shown beside the mark, such as "beats base"). You never pick colors.
+word shown beside the mark, such as "beats base"). You never pick colors. In ranking and intervals, a
+row with a good, bad, or warn tone and a word draws its dot in the tone's color, such as the leader in
+green with "first".
 
 ## Kinds
 
@@ -60,6 +62,8 @@ Rows of ranking, intervals, scatter points, and dist rows may have a `facet` (an
 ```
 
 `"mode": "matrix"` draws a symmetric matrix, such as agreement between judges: rows and columns the same list, cells symmetric, the lower triangle only, colors from `metric.min` to `metric.max` (both required). A cell object may add `n` and `extra` (up to 3 values, such as exact agreement). When the values sit in a narrow band (such as 0.84 to 1.0), add `"scale": "data"` to color around their median instead (then `min` and `max` aren't needed). Past about 8 columns, add `"numbers": "select"`: small cells under turned column names that write numbers only for the row the reader picks. `cell_label` says what one cell holds, written above the table as "Each cell: …".
+
+A cell may give `"count"` (such as `"33"` or `"33/40"`), written in place of its value; the value still colors it. In a matrix, `"numbered": true` puts each row's number before its name and heads the columns with the numbers, so long names fit a side panel.
 
 ```json
 { "ditto_view": 2, "kind": "heatmap", "title": "Agreement between judges", "summary": "The Claude judges agree most.", "metric": { "label": "weighted kappa", "min": 0, "max": 1 }, "data": { "mode": "matrix", "rows": ["opus-4-8", "sonnet-5-5", "swe-2"], "columns": ["opus-4-8", "sonnet-5-5", "swe-2"], "cells": [[null, 0.71, 0.58], [0.71, null, { "value": 0.63, "n": 25, "extra": { "exact agreement": 0.72 } }], [0.58, { "value": 0.63, "n": 25, "extra": { "exact agreement": 0.72 } }, null]] } }
@@ -101,7 +105,25 @@ Axes may have `"unit"`, `"scale": "log"` (values above 0), and `"better": "highe
 { "ditto_view": 2, "kind": "table", "title": "Cost per judge", "summary": "swe-2 is the cheapest.", "data": { "columns": [{ "label": "Judge" }, { "label": "Cost", "unit": "USD", "decimals": 2 }], "rows": [["swe-2-medium", 0.42], ["claude-opus-4-8-medium", 1.9]] } }
 ```
 
-**experiment**: `data` holds `question`, `compared` (what is compared, by which metric), an optional `verdict` (the answer in a sentence; leave it out when the leaderboard's title says it), an optional `leaderboard` (a ranking view), and `views` (other views, without `ditto_view`). With `metrics` on the experiment, its children may list metric ids (`"metrics": ["pairs", "gap"]`); one picker drives them all, and a highlight in one child highlights the same id in the others.
+**outcomes**: one bar per row, split into counted outcomes left to right, such as a judge's rung pairs in the right order, tied, and in the wrong order. `outcomes` lists 2 to 6 `{ "id", "label", "tone" }` in bar order; give a tone only to the outcome that needs the reader's eye (such as `"bad"` for wrong order); the rest draw gray. Each row's `counts` are whole numbers by outcome id. `unit` names what is counted. The counts are written in words under each bar.
+
+```json
+{ "ditto_view": 2, "kind": "outcomes", "title": "Each judge's pairs, by outcome", "summary": "opus-high puts 9 pairs in the wrong order; the others 3 to 5.", "data": { "unit": "pairs", "outcomes": [ { "id": "right", "label": "right order" }, { "id": "tied", "label": "tied" }, { "id": "wrong", "label": "wrong order", "tone": "bad" } ], "rows": [ { "id": "opus", "label": "opus-high", "counts": { "right": 297, "tied": 54, "wrong": 9 }, "words": "the most wrong order" }, { "id": "swe2", "label": "swe-2-medium", "counts": { "right": 285, "tied": 72, "wrong": 3 } } ] } }
+```
+
+**items**: items worth reading, such as the drafts the judges split on. `columns` `{ "id", "label", "short" }` (`short`, such as `"1"`, heads a narrow column; a key pairs it with the label); `rows` `{ "id", "label", "detail", "values": { "<column id>": number | null }, "emphasis": ["<column id>"] }`, with `emphasis_label` saying what a bold value means; `flagged` `{ "id", "label", "reason", "tone" }` lists items to act on first, grouped by reason; `more` counts rows you left out.
+
+```json
+{ "ditto_view": 2, "kind": "items", "title": "Drafts the judges split on", "summary": "1 broken item, and 2 drafts the judges split on.", "data": { "row_label": "Split draft", "columns": [ { "id": "opus", "label": "opus-high", "short": "1" }, { "id": "swe2", "label": "swe-2-medium", "short": "2" } ], "emphasis_label": "far from the other judges' scores", "flagged": [ { "id": "pr61200", "label": "pr61200-r1", "reason": "Fix: every judge scored the copied comment 1 or 2" } ], "rows": [ { "id": "pr61235:partial", "label": "pr61235-r1", "detail": "partial", "values": { "opus": 5, "swe2": 3 }, "emphasis": ["opus"] }, { "id": "pr61291:offtopic", "label": "pr61291-r1", "detail": "off-topic", "values": { "opus": 1, "swe2": null } } ] } }
+```
+
+**section**: a question that folds to its one-line answer: `title` is the question, `summary` the answer, which should stand alone. `data` holds an `id` (the app remembers each section's open state by it), `open` (`"open"` by default, `"closed"`, or `"first_visit"`: open the first time, folded later), `terms` (one line each, `{ "term", "words" }`, the terms the answer needs, each with an example from the data), `views` (charts, without `ditto_view`; no sections or experiments), and `how_to_read` (lines in a closed "How to read this"). A chart inside a section draws its title quietly and leaves its summary to screen readers, so put what the reader must see in the section's answer and terms.
+
+```json
+{ "ditto_view": 2, "kind": "section", "title": "Which judge puts your drafts in the right order?", "summary": "No clear winner: all 4 at 78–83% of pairs in the right order.", "data": { "id": "order", "terms": [ { "term": "pair", "words": "two drafts of one item, one better than the other; 9 per item." } ], "views": [ { "kind": "ranking", "title": "Pairs in the right order", "summary": "opus-high is first, within noise.", "metric": { "label": "pairs in the right order", "better": "higher" }, "data": { "rows": [ { "id": "opus", "label": "opus-high", "value": 0.83, "lo": 0.78, "hi": 0.87, "count": "297 of 360", "rank_range": [1, 2], "tone": "good", "words": "first, within noise" }, { "id": "swe2", "label": "swe-2-medium", "value": 0.79, "lo": 0.75, "hi": 0.83, "count": "285 of 360", "rank_range": [1, 2] } ] } } ], "how_to_read": [ { "term": "line", "words": "the 95% range from resampling the 40 items." } ] } }
+```
+
+**experiment**: `data` holds `question`, `compared` (what is compared, by which metric), an optional `verdict` (the answer in a sentence; leave it out when the leaderboard's title says it), an optional `leaderboard` (a ranking view), and `views` (other views, without `ditto_view`). With `metrics` on the experiment, its children may list metric ids (`"metrics": ["pairs", "gap"]`); one picker drives them all, and a highlight in one child highlights the same id in the others. To answer several questions, make `views` a list of sections, one per question, and the experiment's `title` the verdict: sections draw in place even when the experiment is compact.
 
 ## Limits
 

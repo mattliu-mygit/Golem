@@ -13,7 +13,8 @@
 //! `views.json`; the page gets them without `metrics` saved on a kind Ditto refuses them on
 //! (`repaired`). Ditto checks each kind's data when it draws it, and the page's tests run the
 //! views Golem builds through Ditto's validator (`page/src/hillclimb/golem-views.gen.json`).
-//! Version 2 needs Ditto 0.3.0; the options the built views use (`highlight`, a dist's `stack`,
+//! The answer per question (`answers`) comes first; its sections, outcome bars, items, numbered
+//! matrix with counts, and colored leader need Ditto 0.6.0. Version 2 needs Ditto 0.3.0; the options the built views use (`highlight`, a dist's `stack`,
 //! a heatmap's `scale` and `numbers`, a scatter's `intervals` and `connect: "selected"`) need
 //! 0.4.0, and 0.5.0 shows a row's `count` in place of its value and draws an experiment without a
 //! verdict. Each title states the view's finding and each summary is one short line; how to read
@@ -33,9 +34,12 @@ use crate::db::getrandom;
 use crate::failure::{Result, refused};
 
 /// The view format Golem builds; agents may attach 1 or 2.
-const VERSION: u64 = 2;
-pub const KINDS: [&str; 10] = [
+pub(super) const VERSION: u64 = 2;
+pub const KINDS: [&str; 13] = [
     "experiment",
+    "section",
+    "outcomes",
+    "items",
     "ranking",
     "intervals",
     "ladder",
@@ -49,7 +53,7 @@ pub const KINDS: [&str; 10] = [
 /// Kinds Ditto lets carry `metrics`; any other kind with them fails to draw.
 const METRIC_KINDS: [&str; 4] = ["ranking", "intervals", "ladder", "experiment"];
 /// Kinds Ditto draws only from `ditto_view` 2.
-const VERSION_2_KINDS: [&str; 2] = ["dist", "bump"];
+const VERSION_2_KINDS: [&str; 5] = ["dist", "bump", "outcomes", "items", "section"];
 const FIELDS: [&str; 10] = [
     "ditto_view",
     "kind",
@@ -65,17 +69,17 @@ const FIELDS: [&str; 10] = [
 /// The largest view an agent may attach, as JSON text.
 const MAX_BYTES: usize = 1024 * 1024;
 /// Ditto's limits on the views Golem builds: label and summary lengths, ladder members and rungs.
-const LABEL_CHARS: usize = 80;
-const SUMMARY_CHARS: usize = 600;
+pub(super) const LABEL_CHARS: usize = 80;
+pub(super) const SUMMARY_CHARS: usize = 600;
 const LADDER_MEMBERS: usize = 40;
 const LADDER_RUNGS: usize = 12;
 /// The most steps a `dist` view facets; past that the small multiples are unreadable.
 const DIST_MEMBERS: usize = 40;
 /// Thinking levels a model ID may end with, lowest first, which a cost scatter joins in order.
-const LEVELS: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+pub(super) const LEVELS: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 const FILE: &str = "views.json";
 
-fn clip(text: &str, chars: usize) -> String {
+pub(super) fn clip(text: &str, chars: usize) -> String {
     if text.chars().count() <= chars {
         return text.to_string();
     }
@@ -88,7 +92,7 @@ fn tone(row: &Value) -> &str {
     row["verdict"].as_str().unwrap_or("neutral")
 }
 
-fn text(value: &Value) -> &str {
+pub(super) fn text(value: &Value) -> &str {
     value.as_str().unwrap_or_default()
 }
 
@@ -111,7 +115,7 @@ fn view_metric(metric: &Value, items: u64) -> Value {
 }
 
 /// "judge" or "judges"
-fn nouns(noun: &str, n: usize) -> String {
+pub(super) fn nouns(noun: &str, n: usize) -> String {
     if n == 1 {
         noun.to_string()
     } else {
@@ -120,7 +124,7 @@ fn nouns(noun: &str, n: usize) -> String {
 }
 
 /// "a", "a and b", "a, b, and c"
-fn listed(names: &[&str]) -> String {
+pub(super) fn listed(names: &[&str]) -> String {
     match names {
         [] => String::new(),
         [one] => one.to_string(),
@@ -291,7 +295,7 @@ fn keeps_order(order: &Value, values: &Value) -> bool {
 }
 
 /// "4,000"
-fn thousands(n: usize) -> String {
+pub(super) fn thousands(n: usize) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (index, digit) in digits.chars().enumerate() {
@@ -308,7 +312,7 @@ fn thousands(n: usize) -> String {
 /// count says more than 0.67. Only when the count gives the value's share: the value is the mean
 /// of each item's share, which differs from the pooled count when items have different numbers
 /// of pairs.
-fn count_of(metric: &str, row: &Value, measured: &Value) -> Option<String> {
+pub(super) fn count_of(metric: &str, row: &Value, measured: &Value) -> Option<String> {
     let value = measured["value"].as_f64()?;
     let detail = &row["detail"];
     let (hits, total, what) = match metric {
@@ -811,7 +815,7 @@ fn agreement(study: &Study, items: u64) -> Option<Value> {
 }
 
 /// A model ID's family and thinking level, from a level suffix such as `-medium`.
-fn family(model: &str) -> Option<(&str, usize)> {
+pub(super) fn family(model: &str) -> Option<(&str, usize)> {
     let (family, level) = model.rsplit_once('-')?;
     Some((family, LEVELS.iter().position(|l| *l == level)?))
 }
@@ -961,7 +965,7 @@ fn cost_scatter(study: &Study, metric: &Value) -> Option<Value> {
     ))
 }
 
-fn entry(id: &str, view: Value) -> Value {
+pub(super) fn entry(id: &str, view: Value) -> Value {
     json!({"id": id, "source": "golem", "view": view})
 }
 
@@ -1567,6 +1571,8 @@ mod tests {
             })
         };
         let study = Study {
+            order: None,
+            scores: Vec::new(),
             noun: "judge",
             field: "closeness".into(),
             agreement: Some(Agreement {

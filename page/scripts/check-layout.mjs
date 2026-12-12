@@ -6,7 +6,7 @@ import { chromium } from "playwright";
 import { createServer } from "vite";
 
 const port = 5196;
-const routes = ["/", "/hillclimbs/chat/chat-0think1", "/hillclimbs/exp-0000run1", "/providers", "/settings"];
+const routes = ["/", "/hillclimbs/chat/chat-0think1", "/hillclimbs/chat/chat-judges5", "/hillclimbs/exp-0000run1", "/providers", "/settings"];
 const heights = [900, 600];
 const server = await createServer({ server: { port, strictPort: true }, logLevel: "error" });
 await server.listen();

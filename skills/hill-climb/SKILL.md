@@ -44,7 +44,9 @@ build the dataset, write plans, read results, and choose the next test.
   "question": "Do labeled examples help drafts reach the user's point?",
   "dataset": "data",
   "split": "dev",
-  "arms": [{"id": "base", "skill_dir": "skills/base"}, {"id": "labeled", "skill_dir": "skills/labeled"}],
+  "data_source": "the user's Slack replies in #eng-help from November",
+  "arms": [{"id": "base", "skill_dir": "skills/base", "description": "the skill as installed"},
+           {"id": "labeled", "skill_dir": "skills/labeled", "description": "adds two labeled examples of a good reply"}],
   "steps": [
     {"name": "draft", "type": "draft", "provider": "cursor", "model": "gemini-4-neon"},
     {"name": "judge", "type": "judge", "provider": "cursor", "model": "gemini-4-neon", "judges": 2,
@@ -55,6 +57,10 @@ build the dataset, write plans, read results, and choose the next test.
 }
 ```
 
+- Always fill `data_source`, where the items came from, and each arm's `description`, how its
+  drafts are made (for a quality ladder's rung, how the canned draft was made worse, such as "the
+  same points, reworded"), in plain words, one line each. The result's "What we tested" shows
+  them; without them it says "not recorded".
 - The first arm is the base. A plan has one `draft` step and one `judge` step after it; a
   `custom` step adds a `prompt` with `{{step.field}}` placeholders and a `schema`.
 - `provider` is `cursor`, `claude`, `codex`, or `devin`; `model` is that provider's model name
@@ -127,15 +133,21 @@ build the dataset, write plans, read results, and choose the next test.
    `interval`, `n`, and `verdict` on that metric, and `by_metric`, each metric's `value`,
    `interval`, `rank_range` (the ranks it could hold given the overlapping intervals; "1–4" means
    it isn't clearly first), and `tone` against that metric's leader; `ladder` gives each ranked
-   step's mean score per arm, which shows why a step leads.
+   step's mean score per arm, which shows why a step leads; `step_scores` gives each ranked
+   step's score per item and arm (step -> item -> arm), a missing score being a failed call, and
+   `item_scores` each item's judge scores per arm when arms are ranked.
    When steps are ranked, `install_relevant` is false and nothing is accepted: the arms are
    fixtures.
-5. Golem draws the leaderboard as chart `views`: for a step study, a ranking the reader re-sorts by
+5. Golem draws the result as chart `views`. The first, `golem-answer`, answers one question per
+   section: what was tested (from `data_source`, the arms' `description`, and the run), who leads,
+   how each step gets rung pairs tied or wrong (or each arm item by item against the base), whether
+   the steps agree, which items to read, and how long each takes. The page shows it and folds
+   the rest. For a step study the rest are a ranking the reader re-sorts by
    any computed metric, the ladder, each step's raw scores per rung, how often each pair of steps
    agree, and quality against cost or time per item. To show the user another chart, attach one
    with `golem experiment-view-add --item <id> '<view JSON>'` (Ditto's view format: `ditto_view` 1
    or 2, a `kind` of ranking, intervals, ladder, heatmap, series, scatter, table, or, in version
-   2, dist or bump, `title`, a one-sentence `summary`, `data`, and optional `metric` or, in
+   2, dist, bump, outcomes, items, section, or experiment, `title`, a one-sentence `summary`, `data`, and optional `metric` or, in
    version 2 and only on a ranking, intervals, ladder, or experiment, `metrics` with
    `metric_default`, `highlight` (ids drawn highlighted at first), and `note`; a heatmap shows one metric, with up to 3 more values per cell in
    `extra`). Fix the problems it names and retry;

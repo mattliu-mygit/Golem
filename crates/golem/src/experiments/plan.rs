@@ -102,7 +102,15 @@ pub struct Plan {
     /// base arm on the primary metric.
     #[serde(default)]
     pub compare: Option<Compare>,
+    /// Where the items came from, in words, such as "your review comments on acme/api pull
+    /// requests"; the result's "What we tested" says it. Plans saved before it existed have none,
+    /// and the result says it is not recorded.
+    #[serde(default)]
+    pub data_source: Option<String>,
 }
+
+/// The longest `data_source` and arm `description`: one line in "What we tested".
+pub const DESCRIPTION_CHARS: usize = 300;
 
 /// What a result ranks (`subject`: the arms, or the custom and judge steps that score them),
 /// what it holds them against, and the metric. A judge study ranks steps: its arms are fixtures,
@@ -258,6 +266,10 @@ pub struct Arm {
     /// A folder holding the arm's `SKILL.md`; none drafts without a skill.
     #[serde(default)]
     pub skill_dir: Option<String>,
+    /// How this arm's drafts were made, in words, such as "your real comment, copied word for
+    /// word" for a rung of a quality ladder or "adds two labeled examples" for a skill variant.
+    #[serde(default)]
+    pub description: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -447,7 +459,31 @@ impl Plan {
         self.check_steps(&mut problems);
         self.check_exceptions(&mut problems);
         self.check_compare(&mut problems);
+        self.check_descriptions(&mut problems);
         problems
+    }
+
+    /// `data_source` and each arm's `description`, when given, are one line of words.
+    fn check_descriptions(&self, problems: &mut Vec<Problem>) {
+        let named = std::iter::once(("data_source".to_string(), &self.data_source)).chain(
+            self.arms
+                .iter()
+                .map(|arm| (format!("arm {}'s description", arm.id), &arm.description)),
+        );
+        for (what, text) in named {
+            let Some(text) = text else { continue };
+            if text.trim().is_empty() || text.contains('\n') {
+                problems.push(problem(
+                    "invalid_description",
+                    format!("{what} must be one line of words, or left out"),
+                ));
+            } else if text.chars().count() > DESCRIPTION_CHARS {
+                problems.push(problem(
+                    "invalid_description",
+                    format!("{what} must be at most {DESCRIPTION_CHARS} characters"),
+                ));
+            }
+        }
     }
 
     /// The problems with the plan's `compare` block alone, which `experiment-compare` checks a
@@ -1038,6 +1074,40 @@ mod tests {
     #[test]
     fn a_valid_plan_has_no_problems() {
         assert_eq!(codes(&valid()), Vec::<&str>::new());
+    }
+
+    /// Where the items came from and how each arm was made are optional one-line words, so plans
+    /// saved before they existed still load.
+    #[test]
+    fn the_data_source_and_arm_descriptions_are_one_line_when_given() {
+        let described = with(&[
+            ("/data_source", json!("your review comments on acme/api")),
+            ("/arms/0/description", json!("the skill as installed")),
+        ]);
+        let plan = Plan::parse(&described).unwrap();
+        assert_eq!(
+            plan.data_source.as_deref(),
+            Some("your review comments on acme/api")
+        );
+        assert_eq!(
+            plan.arms[0].description.as_deref(),
+            Some("the skill as installed")
+        );
+        assert_eq!(codes(&described), Vec::<&str>::new());
+        assert!(Plan::parse(&valid()).unwrap().data_source.is_none());
+        let blank = with(&[
+            ("/data_source", json!("  ")),
+            ("/arms/1/description", json!("a\nb")),
+        ]);
+        assert_eq!(
+            codes(&blank),
+            ["invalid_description", "invalid_description"]
+        );
+        let long = with(&[(
+            "/arms/1/description",
+            json!("x".repeat(DESCRIPTION_CHARS + 1)),
+        )]);
+        assert_eq!(codes(&long), ["invalid_description"]);
     }
 
     #[test]

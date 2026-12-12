@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import * as fixtures from "../fixtures";
 import type { ExperimentCard } from "../shared/types";
 import { renderWithFakeHost } from "../test/connect";
+import { ANSWER_STUDIES, answerStudyCards, answerStudyDetail, answerStudyResults } from "./answerFixtures";
 import builtViews from "./golem-views.gen.json";
 
 const click = (element: Element) => (dom.click(element), flush());
@@ -104,5 +105,48 @@ describe("the chat agent's chart guide", () => {
     // runs in page/.
     const fs = (await import(/* @vite-ignore */ ["node", "fs"].join(":"))) as { readFileSync(path: string, encoding: "utf8"): string };
     expect(fs.readFileSync("../crates/golem/src/chat/view_guide.md", "utf8")).toBe(AGENT_GUIDE.endsWith("\n") ? AGENT_GUIDE : `${AGENT_GUIDE}\n`);
+  });
+});
+
+describe("a result with Golem's answer per question", () => {
+  const withAnswers = {
+    experiments: [...answerStudyCards(), ...fixtures.experimentCards()],
+    experimentDetail: (card: ExperimentCard) => (ANSWER_STUDIES[card.experiment_id] ? answerStudyDetail(card) : fixtures.experiment(card)),
+    experimentResults: (card: ExperimentCard) => (ANSWER_STUDIES[card.experiment_id] ? answerStudyResults(card) : fixtures.experimentResults(card)),
+  };
+
+  it("passes Ditto's check for every view Golem built for the studies", () => {
+    for (const id of Object.keys(ANSWER_STUDIES)) {
+      for (const entry of ANSWER_STUDIES[id].served.views as { id: string; view: unknown }[]) {
+        const checked = validateView(entry.view);
+        expect(checked.ok ? [] : checked.problems, `${id} ${entry.id}`).toEqual([]);
+      }
+    }
+  });
+
+  it("leads with the verdict and one folded question each, and folds Golem's other charts", async () => {
+    renderWithFakeHost({ ...withAnswers, openOnReady: "/hillclimbs/exp-judges04" });
+    const result = await screen.findByRole("region", { name: "Result" });
+    const answer = await within(result).findByRole("article", { name: "No judge orders the drafts clearly better than the others" });
+    const questions = [...answer.querySelectorAll(".dt-question")].map((node) => node.textContent);
+    expect(questions).toEqual([
+      "What we tested",
+      "Which judge puts the drafts in the right order?",
+      "How does each judge get pairs tied or in the wrong order?",
+      "Do the judges agree with each other?",
+      "Which items should you read?",
+      "How long does each judge take?",
+    ]);
+    expect(within(answer).getByRole("button", { name: /^What we tested/ })).toHaveAttribute("aria-expanded", "true");
+    expect(answer).toHaveTextContent("Data — 40 items from your review comments on acme/api pull requests, Nov 3 – Dec 2.");
+    expect(within(result).getByRole("button", { name: /^More charts · 5/ })).toHaveAttribute("aria-expanded", "false");
+    expect(result).not.toHaveTextContent("No ranking");
+  });
+
+  it("keeps a step study without an answer on Golem's leaderboard views", async () => {
+    renderWithFakeHost({ ...withJudgeStudy, openOnReady: "/hillclimbs/exp-judges01" });
+    const result = await screen.findByRole("region", { name: "Result" });
+    expect(result.querySelector(".dt-section")).toBeNull();
+    expect(within(result).queryByRole("button", { name: /^More charts/ })).toBeNull();
   });
 });
