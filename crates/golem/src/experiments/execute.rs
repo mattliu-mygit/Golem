@@ -28,12 +28,13 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
+use std::path::PathBuf;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use golem_eval::hillclimb::{ArmDiff, Clears, accepts, compare, verdict};
-use golem_eval::judges::cli::{CliError, CliJudge, Provider};
+use golem_eval::judges::cli::{Activity, CliError, CliJudge, Provider};
 use golem_eval::judges::inference::{JsonSchemaSpec, Message};
 use serde_json::{Map, Value, json};
 
@@ -42,7 +43,7 @@ use super::plan::{Plan, Problem, Step, placeholders};
 use super::snapshot::{self, Snapshots};
 use super::store::{CallRow, ExperimentStore};
 use super::vm::{self, Sandbox, VmError};
-use super::{Checked, cost, prompts};
+use super::{Checked, archive, cost, prompts};
 use crate::db::StoreError;
 use crate::smol::runtime::SandboxRuntime;
 
@@ -169,7 +170,7 @@ pub fn run(store: &ExperimentStore, id: &str, cancel: &AtomicBool) {
     let cancelled = || matches!(store.get(id), Ok(Some(found)) if found.status == "cancelled");
     let error = match execute(store, id, cancel) {
         Ok(()) => {
-            crate::telemetry::export_experiment(store, id);
+            ended(store, id);
             return;
         }
         Err(Stop::Cancelled) if cancelled() => {
@@ -180,7 +181,7 @@ pub fn run(store: &ExperimentStore, id: &str, cancel: &AtomicBool) {
                 "Stopped the experiment's calls: it was cancelled",
                 json!({"phase": "cancelled"}),
             );
-            crate::telemetry::export_experiment(store, id);
+            ended(store, id);
             return;
         }
         Err(Stop::Cancelled) => {
@@ -196,7 +197,7 @@ pub fn run(store: &ExperimentStore, id: &str, cancel: &AtomicBool) {
         Err(Stop::Failed(error)) => error,
     };
     if cancelled() {
-        crate::telemetry::export_experiment(store, id);
+        ended(store, id);
         return;
     }
     eprintln!("Experiment {id} failed: {error}");
@@ -210,7 +211,36 @@ pub fn run(store: &ExperimentStore, id: &str, cancel: &AtomicBool) {
     if let Err(conflict) = store.fail(id, &error, None) {
         eprintln!("Experiment {id} could not be failed: {conflict}");
     }
+    ended(store, id);
+}
+
+/// What runs once an experiment has ended (done, failed, or cancelled; not paused): the
+/// optional OpenTelemetry export, then the archive, whose failure leaves the loose transcripts
+/// for the next end to pack.
+fn ended(store: &ExperimentStore, id: &str) {
     crate::telemetry::export_experiment(store, id);
+    match archive::write(store, &crate::state::state_dir(), id) {
+        Ok(archived) => {
+            let path = archived.path.display().to_string();
+            event(
+                store,
+                id,
+                "archived",
+                &format!("Archived the experiment ({} bytes)", archived.bytes),
+                json!({"path": path, "bytes": archived.bytes}),
+            );
+        }
+        Err(error) => {
+            eprintln!("Experiment {id} could not be archived: {error}");
+            event(
+                store,
+                id,
+                "archive_failed",
+                &format!("The archive couldn't be written: {error}"),
+                json!({"error": error}),
+            );
+        }
+    }
 }
 
 fn execute(store: &ExperimentStore, id: &str, cancel: &AtomicBool) -> Result<(), Stop> {
@@ -442,6 +472,40 @@ struct Attempt<'j, 'a> {
     prompt: RefCell<Option<Value>>,
 }
 
+/// Where one attempt at a draft call saves each CLI run's ATIF transcript:
+/// `transcripts/<step>/<item>/<arm>/a<attempt>-<run>.json` in the experiment's folder, `run`
+/// counting the attempt's CLI runs across its tries and retries.
+struct Transcripts {
+    folder: PathBuf,
+    attempt: i64,
+    runs: AtomicU32,
+    /// Why transcripts couldn't be written, for the call's events.
+    unsaved: Mutex<Vec<String>>,
+}
+
+impl Transcripts {
+    fn new(id: &str, at: &Attempt) -> Transcripts {
+        Transcripts {
+            folder: super::actions::folder(id)
+                .join("transcripts")
+                .join(&at.job.call_id),
+            attempt: at.number,
+            runs: AtomicU32::new(0),
+            unsaved: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// A transcript that can't be written never fails the call.
+    fn save(&self, atif: Value) {
+        let run = self.runs.fetch_add(1, Ordering::SeqCst) + 1;
+        let path = self.folder.join(format!("a{}-{run}.json", self.attempt));
+        if let Err(error) = crate::state::write_atomic(&path, &atif.to_string()) {
+            let why = format!("{}: {error}", path.display());
+            self.unsaved.lock().unwrap().push(why);
+        }
+    }
+}
+
 struct Work<'a> {
     store: &'a ExperimentStore,
     id: &'a str,
@@ -490,6 +554,14 @@ impl<'a> Work<'a> {
             fields.extend(extra);
         }
         self.event(phase, message, details);
+    }
+
+    /// Records each transcript the attempt couldn't write as a call event.
+    fn report_unsaved(&self, at: &Attempt, transcripts: &Transcripts) {
+        for why in transcripts.unsaved.lock().unwrap().drain(..) {
+            let message = format!("{}: transcript not saved: {why}", at.job.call_id);
+            self.call_event(at, "transcript_unsaved", &message, json!({}));
+        }
     }
 
     /// Records that an attempt asks its model again, and why, unless it has no tries left.
@@ -895,10 +967,16 @@ impl<'a> Work<'a> {
             cancelled: &cancelled,
             log: &log,
         };
+        let transcripts = Transcripts::new(self.id, at);
         let mut reason = String::new();
         for tries in 1..=MAX_VALIDATION_ATTEMPTS {
             at.tries.set(tries);
-            let why = match vm::run(sandbox, &call) {
+            let (answer, transcript) = vm::run(sandbox, &call);
+            if let Some(atif) = transcript.filter(|_| draft) {
+                transcripts.save(atif);
+                self.report_unsaved(at, &transcripts);
+            }
+            let why = match answer {
                 Ok(answer) => match prompts::check_fields(&answer, schema) {
                     Ok(()) => return Ok(answer),
                     Err(why) => why,
@@ -972,10 +1050,21 @@ impl<'a> Work<'a> {
                 step.provider
             )));
         };
+        let transcripts = Transcripts::new(self.id, at);
+        let save = |atif: Value| transcripts.save(atif);
+        let transcript = (step.kind == "draft").then_some(&save as Activity);
         let mut reason = String::new();
         for tries in 1..=MAX_VALIDATION_ATTEMPTS {
             at.tries.set(tries);
-            let answer = match client.chat_json(&step.model, messages, Some(spec), &|_: Value| {}) {
+            let asked = client.chat_json(
+                &step.model,
+                messages,
+                Some(spec),
+                &|_: Value| {},
+                transcript,
+            );
+            self.report_unsaved(at, &transcripts);
+            let answer = match asked {
                 Ok((answer, response)) => {
                     cost::add_usage(&mut at.usage.borrow_mut(), &response.usage);
                     answer
@@ -1064,4 +1153,29 @@ pub(super) fn score(rows: &[Value], base: &str, metric: &str) -> Option<Value> {
             "source": source, "arms": arms.iter().map(arm).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_transcript_that_cant_be_written_is_kept_as_a_reason_and_numbering_goes_on() {
+        let folder = tempfile::tempdir().unwrap();
+        let blocker = folder.path().join("transcripts");
+        std::fs::write(&blocker, "a file where the folder should be").unwrap();
+        let transcripts = Transcripts {
+            folder: blocker.join("draft/i1/base"),
+            attempt: 1,
+            runs: AtomicU32::new(0),
+            unsaved: Mutex::default(),
+        };
+
+        transcripts.save(json!({"schema_version": "ATIF-v1.7"}));
+        transcripts.save(json!({"schema_version": "ATIF-v1.7"}));
+
+        let unsaved = transcripts.unsaved.into_inner().unwrap();
+        assert_eq!(unsaved.len(), 2, "{unsaved:?}");
+        assert!(unsaved[1].contains("a1-2.json"), "{unsaved:?}");
+    }
 }

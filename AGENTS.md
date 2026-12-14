@@ -125,8 +125,10 @@ The entry point is `bin/golem` (the binary `libexec/golem`). Use command
 - the JSON plugin actions Prompting Time runs, as `prompting-time-plugin.json`
   declares them, and `daemon`, which `bin/golem-run` starts
 - the `experiment-*` actions and `skill-install`, which an agent drives with the
-  skill `skills/hill-climb/SKILL.md`; each experiment's dataset and arm skills
-  live in `<state>/experiments/<id>/`
+  skill `skills/hill-climb/SKILL.md`; each experiment's dataset, arm skills,
+  and draft transcripts (`transcripts/`, ATIF) live in
+  `<state>/experiments/<id>/`, and an ended experiment is packed into
+  `<state>/archives/<id>.tar.xz`, which replaces its loose transcripts
 - the `chat*` actions, the page's chat with that agent: `chat-send` and
   `chat-approve` only write the run database, and the daemon relays them to the
   chat's harness, which runs in `<state>/chats/<id>/` with `GOLEM_CHAT_ID`
@@ -157,8 +159,8 @@ Commands exit 2 on a configuration error and 1 on any other error.
   `experiments.stage_claim` (NULL = waiting) and chat turns through
   `chats.claim`; never run paid work or start an agent in an action.
 - Plugin state (settings, provider check and sign-in, confirmation requests,
-  experiment and chat folders, and the `runs-changed` file Prompting Time
-  watches) lives in
+  experiment and chat folders, experiment archives, and the `runs-changed` file
+  Prompting Time watches) lives in
   `$XDG_STATE_HOME/golem`, default `~/.local/state/golem`; tests point
   `XDG_STATE_HOME` at a temporary folder.
 - An action marked `confirm: true` must accept `--print`, which only saves and
@@ -180,7 +182,9 @@ Commands exit 2 on a configuration error and 1 on any other error.
 ## Code conventions
 
 - A local CLI provider is one `Provider` variant in `crates/eval/src/judges/cli.rs`
-  holding its command, environment, cleanup, and answer parsing.
+  holding its command, environment, cleanup, and answer parsing. A draft call
+  asks for transcripts: Devin's `--export` is kept as is, and the others print
+  their event stream, which `crates/eval/src/judges/atif.rs` converts to ATIF.
 - Experiment steps' CLIs receive only platform essentials and stored
   credential locations, never arbitrary parent secrets or token/proxy variables.
   Claude is tool-disabled. Codex uses a deny-by-default filesystem profile with

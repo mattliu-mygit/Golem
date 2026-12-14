@@ -22,7 +22,7 @@ use serde_json::Value;
 use crate::db::{SORTED, StoreError, StoreResult, getrandom, now};
 
 /// The events an experiment keeps, newest first.
-const EVENT_LIMIT: i64 = 10_000;
+pub(super) const EVENT_LIMIT: i64 = 10_000;
 /// The newest past calls a cost estimate reads usage from.
 const PAST_CALLS_READ: i64 = 2_000;
 

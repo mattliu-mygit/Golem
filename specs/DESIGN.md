@@ -29,7 +29,8 @@ Two stores hold different kinds of authority:
   chats. Databases from before Golem was only hill climbing also hold the retired evaluation runs;
   Golem leaves those tables as they are and never reads them.
 - The state folder (`$XDG_STATE_HOME/golem`) holds settings, the last provider check and sign-in,
-  confirmation requests, each experiment's dataset and arm skills, and each chat's working folder.
+  confirmation requests, each experiment's dataset, arm skills, and draft transcripts, each ended
+  experiment's archive, and each chat's working folder.
 
 Golem neither reads nor writes the CoreWeave Evaluations service.
 
@@ -50,6 +51,12 @@ Golem neither reads nor writes the CoreWeave Evaluations service.
 - **Chats** are ACP sessions with the agent the `chat_harness` setting names; the agent drives
   experiments with the `hill-climb` skill, and `experiment-new` links the experiments it creates to
   the chat.
+- **Transcripts and archives**: every CLI run of a draft call leaves its transcript as an ATIF
+  file in the experiment's `transcripts/` folder, failed runs included. When an experiment ends
+  (done, failed, or cancelled), the daemon packs its run database rows, folder, transcripts, and a
+  copy of its dataset into `archives/<id>.tar.xz` and removes the loose transcripts; an archive
+  written again after a resume keeps the earlier transcripts. Tools outside Golem read archives,
+  for example to upload drafts and scores elsewhere.
 - **Telemetry**, off by default, exports each finished experiment as one OTLP trace.
 
 ## Trust boundaries and limits

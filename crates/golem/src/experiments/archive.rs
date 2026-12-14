@@ -1,0 +1,398 @@
+//! The archive of an ended experiment, `<state>/archives/<id>.tar.xz`: its run database rows
+//! (`experiment.json`, `calls.jsonl`, `events.jsonl`), its folder's `skills/`, `pinned-skills/`,
+//! `views.json`, and `transcripts/`, and a copy of the dataset the plan names (`dataset/`),
+//! which may sit outside the folder and change later. A written archive replaces the loose
+//! transcripts; one archived again after a resume keeps the earlier archive's transcripts.
+//!
+//! The files are copied into a staging folder and packed by the system `tar` with xz, which
+//! measured about 50 times smaller than the files on experiment data, where the same diff and
+//! tool definitions repeat across transcripts; gzip's 32 KB window reached about 4 times.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde_json::{Value, json};
+
+use super::store::{EVENT_LIMIT, ExperimentStore};
+
+/// macOS's bsdtar, which writes and reads xz; releases are macOS only (`scripts/build-release`).
+const TAR: &str = "/usr/bin/tar";
+const FOLDER_PARTS: [&str; 4] = ["skills", "pinned-skills", "views.json", "transcripts"];
+
+/// A written archive and its size.
+pub struct Archived {
+    pub path: PathBuf,
+    pub bytes: u64,
+}
+
+/// Packs the ended experiment `id` into `<state>/archives/<id>.tar.xz` and removes its loose
+/// transcripts. On error nothing is removed, and an earlier archive stays as it was.
+pub fn write(store: &ExperimentStore, state: &Path, id: &str) -> Result<Archived, String> {
+    let archives = state.join("archives");
+    let stage = archives.join(format!(".staging-{id}"));
+    let path = archives.join(format!("{id}.tar.xz"));
+    let packed = archives.join(format!("{id}.tar.xz.tmp"));
+    let folder = state.join("experiments").join(id);
+    let written = std::fs::create_dir_all(&archives)
+        .map_err(|e| format!("creating {}: {e}", archives.display()))
+        .and_then(|()| restrict(&archives, 0o700))
+        .and_then(|()| stage_files(store, id, &folder, &stage, &path))
+        .and_then(|()| run_tar(&["-cJf", &shown(&packed), "-C", &shown(&stage), "."]))
+        .and_then(|()| run_tar(&["-tJf", &shown(&packed)]))
+        .and_then(|()| restrict(&packed, 0o600))
+        .and_then(|()| std::fs::rename(&packed, &path).map_err(|e| format!("renaming: {e}")));
+    let _ = std::fs::remove_dir_all(&stage);
+    if let Err(error) = written {
+        let _ = std::fs::remove_file(&packed);
+        return Err(error);
+    }
+    match std::fs::remove_dir_all(folder.join("transcripts")) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            return Err(format!("removing the loose transcripts: {error}"));
+        }
+        _ => {}
+    }
+    let bytes = std::fs::metadata(&path).map_err(|e| e.to_string())?.len();
+    Ok(Archived { path, bytes })
+}
+
+/// Fills `stage` with everything the archive holds.
+fn stage_files(
+    store: &ExperimentStore,
+    id: &str,
+    folder: &Path,
+    stage: &Path,
+    earlier: &Path,
+) -> Result<(), String> {
+    let _ = std::fs::remove_dir_all(stage);
+    std::fs::create_dir_all(stage).map_err(|e| format!("staging: {e}"))?;
+    let experiment = store
+        .get(id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("no experiment {id}"))?;
+    let calls = store.finished_calls(id).map_err(|e| e.to_string())?;
+    let (events, _) = store.events(id, EVENT_LIMIT).map_err(|e| e.to_string())?;
+    let record = json!({
+        "experiment_id": experiment.experiment_id,
+        "status": experiment.status,
+        "created_at": experiment.created_at,
+        "plan": experiment.plan,
+        "pinned_plan": experiment.pinned_plan,
+        "plan_revision": experiment.plan_revision,
+        "progress": experiment.progress,
+        "result": experiment.result,
+        "error": experiment.error,
+    });
+    let calls = calls.iter().map(|call| {
+        json!({
+            "call_id": call.call_id, "step": call.step, "item": call.item, "arm": call.arm,
+            "status": call.status, "attempt": call.attempt, "result": call.result,
+            "duration_ms": call.duration_ms, "finished_at": call.finished_at,
+        })
+    });
+    let staged = |name: &str, text: String| {
+        std::fs::write(stage.join(name), text).map_err(|e| format!("writing {name}: {e}"))
+    };
+    staged("experiment.json", record.to_string())?;
+    staged("calls.jsonl", lines(calls))?;
+    staged("events.jsonl", lines(events.into_iter()))?;
+    if earlier.exists() {
+        let previous = stage.join(".previous");
+        std::fs::create_dir_all(&previous).map_err(|e| format!("staging: {e}"))?;
+        run_tar(&["-xJf", &shown(earlier), "-C", &shown(&previous)])?;
+        let transcripts = previous.join("transcripts");
+        if transcripts.exists() {
+            copy_tree(&transcripts, &stage.join("transcripts"))?;
+        }
+        std::fs::remove_dir_all(&previous).map_err(|e| format!("staging: {e}"))?;
+    }
+    for part in FOLDER_PARTS {
+        let source = folder.join(part);
+        if source.exists() {
+            copy_tree(&source, &stage.join(part))?;
+        }
+    }
+    let dataset = experiment.plan["dataset"]
+        .as_str()
+        .ok_or("the plan names no dataset")?;
+    copy_tree(Path::new(dataset), &stage.join("dataset"))
+}
+
+/// Archives hold every prompt and transcript, so only the user may read the archives folder
+/// and each archive.
+fn restrict(path: &Path, mode: u32) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+        .map_err(|e| format!("restricting {}: {e}", path.display()))
+}
+
+fn lines(values: impl Iterator<Item = Value>) -> String {
+    values.map(|value| format!("{value}\n")).collect()
+}
+
+/// Copies a file, or a folder and everything in it, following symlinks; files already at the
+/// destination are replaced.
+fn copy_tree(source: &Path, target: &Path) -> Result<(), String> {
+    let failed = |error: std::io::Error| format!("copying {}: {error}", source.display());
+    if !source.is_dir() {
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).map_err(failed)?;
+        }
+        return std::fs::copy(source, target).map(|_| ()).map_err(failed);
+    }
+    std::fs::create_dir_all(target).map_err(failed)?;
+    for entry in std::fs::read_dir(source).map_err(failed)? {
+        let name = entry.map_err(failed)?.file_name();
+        copy_tree(&source.join(&name), &target.join(&name))?;
+    }
+    Ok(())
+}
+
+fn run_tar(args: &[&str]) -> Result<(), String> {
+    let done = Command::new(TAR)
+        .args(args)
+        .output()
+        .map_err(|e| format!("running {TAR}: {e}"))?;
+    if done.status.success() {
+        return Ok(());
+    }
+    Err(format!(
+        "{TAR} {} exited {}: {}",
+        args[0],
+        done.status,
+        String::from_utf8_lossy(&done.stderr).trim()
+    ))
+}
+
+fn shown(path: &Path) -> String {
+    path.display().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::experiments::store::{CallRow, new_id};
+    use serde_json::{Value, json};
+
+    /// A state folder and store holding one experiment whose plan names a dataset outside its
+    /// folder, with one draft call, one event, skills, pinned skills, views, and a transcript.
+    struct Fixture {
+        _root: tempfile::TempDir,
+        state: PathBuf,
+        store: ExperimentStore,
+        id: String,
+    }
+
+    impl Fixture {
+        fn new() -> Fixture {
+            let root = tempfile::tempdir().unwrap();
+            let state = root.path().join("state");
+            let dataset = root.path().join("shared/data-v5");
+            put(&dataset.join("items/i1.json"), r#"{"id": "i1"}"#);
+            put(
+                &dataset.join("answers/i1.json"),
+                r#"{"id": "i1", "real": "ship"}"#,
+            );
+            let store = ExperimentStore::open(&root.path().join("runs.db")).unwrap();
+            let id = new_id();
+            let plan = json!({"question": "q", "dataset": dataset.display().to_string()});
+            store.create(&id, &plan).unwrap();
+            let row = CallRow {
+                call_id: "draft/i1/base",
+                step: "draft",
+                item_id: "i1",
+                arm_id: Some("base"),
+            };
+            store
+                .record_call(&id, &row, true, &json!({"answer": {"reply": "hi"}}), 5)
+                .unwrap();
+            store
+                .append_event(&id, "done", "Finished", &json!({}))
+                .unwrap();
+            let folder = state.join("experiments").join(&id);
+            put(&folder.join("skills/base/SKILL.md"), "Be brief.\n");
+            put(&folder.join("pinned-skills/base/SKILL.md"), "Be brief.\n");
+            put(&folder.join("views.json"), "[]");
+            put(
+                &folder.join("transcripts/draft/i1/base/a1-1.json"),
+                r#"{"steps": []}"#,
+            );
+            Fixture {
+                _root: root,
+                state,
+                store,
+                id,
+            }
+        }
+
+        fn folder(&self) -> PathBuf {
+            self.state.join("experiments").join(&self.id)
+        }
+
+        fn archive(&self) -> PathBuf {
+            self.state
+                .join("archives")
+                .join(format!("{}.tar.xz", self.id))
+        }
+
+        fn members(&self) -> Vec<String> {
+            let listed = tar(&["-tJf", &self.archive().display().to_string()]);
+            let mut members: Vec<String> = listed
+                .lines()
+                .map(|line| {
+                    line.trim_start_matches("./")
+                        .trim_end_matches('/')
+                        .to_string()
+                })
+                .filter(|line| !line.is_empty() && line != ".")
+                .collect();
+            members.sort();
+            members
+        }
+
+        fn member(&self, name: &str) -> String {
+            let archive = self.archive().display().to_string();
+            tar(&["-xOJf", &archive, &format!("./{name}")])
+        }
+    }
+
+    fn put(path: &Path, text: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    fn tar(args: &[&str]) -> String {
+        let done = std::process::Command::new("/usr/bin/tar")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            done.status.success(),
+            "{}",
+            String::from_utf8_lossy(&done.stderr)
+        );
+        String::from_utf8(done.stdout).unwrap()
+    }
+
+    #[test]
+    fn the_archive_holds_the_rows_the_folder_and_the_dataset_and_replaces_the_transcripts() {
+        let fixture = Fixture::new();
+
+        let archived = write(&fixture.store, &fixture.state, &fixture.id).unwrap();
+
+        assert_eq!(archived.path, fixture.archive());
+        assert_eq!(
+            archived.bytes,
+            std::fs::metadata(fixture.archive()).unwrap().len()
+        );
+        let members = fixture.members();
+        for member in [
+            "calls.jsonl",
+            "dataset/answers/i1.json",
+            "dataset/items/i1.json",
+            "events.jsonl",
+            "experiment.json",
+            "pinned-skills/base/SKILL.md",
+            "skills/base/SKILL.md",
+            "transcripts/draft/i1/base/a1-1.json",
+            "views.json",
+        ] {
+            assert!(
+                members.iter().any(|m| m == member),
+                "{member} in {members:?}"
+            );
+        }
+        let experiment: Value = serde_json::from_str(&fixture.member("experiment.json")).unwrap();
+        assert_eq!(experiment["experiment_id"], json!(fixture.id));
+        let calls: Vec<Value> = fixture
+            .member("calls.jsonl")
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0]["call_id"], "draft/i1/base");
+        assert_eq!(calls[0]["result"]["answer"]["reply"], "hi");
+        assert_eq!(fixture.member("events.jsonl").lines().count(), 1);
+        assert!(!fixture.folder().join("transcripts").exists());
+        assert!(fixture.folder().join("skills/base/SKILL.md").exists());
+        assert!(
+            !fixture
+                .state
+                .join("archives")
+                .join(format!(".staging-{}", fixture.id))
+                .exists()
+        );
+    }
+
+    #[test]
+    fn only_the_user_can_read_the_archives() {
+        use std::os::unix::fs::PermissionsExt;
+        let fixture = Fixture::new();
+        let archives = fixture.state.join("archives");
+        std::fs::create_dir_all(&archives).unwrap();
+        std::fs::set_permissions(&archives, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        write(&fixture.store, &fixture.state, &fixture.id).unwrap();
+
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&archives), 0o700);
+        assert_eq!(mode(&fixture.archive()), 0o600);
+    }
+
+    #[test]
+    fn archiving_again_after_a_resume_keeps_the_earlier_runs_transcripts() {
+        let fixture = Fixture::new();
+        write(&fixture.store, &fixture.state, &fixture.id).unwrap();
+        put(
+            &fixture.folder().join("transcripts/draft/i1/base/a2-1.json"),
+            r#"{"steps": []}"#,
+        );
+
+        write(&fixture.store, &fixture.state, &fixture.id).unwrap();
+
+        let members = fixture.members();
+        for member in [
+            "transcripts/draft/i1/base/a1-1.json",
+            "transcripts/draft/i1/base/a2-1.json",
+        ] {
+            assert!(
+                members.iter().any(|m| m == member),
+                "{member} in {members:?}"
+            );
+        }
+        assert!(!fixture.folder().join("transcripts").exists());
+    }
+
+    #[test]
+    fn an_unreadable_earlier_archive_fails_the_write_and_keeps_the_loose_transcripts() {
+        let fixture = Fixture::new();
+        put(&fixture.archive(), "not an archive");
+
+        let failed = write(&fixture.store, &fixture.state, &fixture.id);
+
+        assert!(failed.is_err());
+        assert!(
+            fixture
+                .folder()
+                .join("transcripts/draft/i1/base/a1-1.json")
+                .exists()
+        );
+        assert_eq!(
+            std::fs::read_to_string(fixture.archive()).unwrap(),
+            "not an archive"
+        );
+    }
+
+    #[test]
+    fn a_missing_dataset_fails_the_write_and_keeps_the_loose_transcripts() {
+        let fixture = Fixture::new();
+        let plan = fixture.store.get(&fixture.id).unwrap().unwrap().plan;
+        std::fs::remove_dir_all(plan["dataset"].as_str().unwrap()).unwrap();
+
+        let failed = write(&fixture.store, &fixture.state, &fixture.id);
+
+        assert!(failed.is_err());
+        assert!(fixture.folder().join("transcripts").exists());
+        assert!(!fixture.archive().exists());
+    }
+}

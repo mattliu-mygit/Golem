@@ -25,6 +25,7 @@ use std::time::{Duration, Instant};
 use crate::canonical_json::{Style, dumps};
 use serde_json::{Map, Value, json};
 
+use super::atif;
 use super::inference::{
     JsonSchemaSpec, JudgeResponse, Message, explicit_schema_rejection_reason,
     json_output_contract_messages, parse_exact_json_object, raw_output_digest, safe_provider_text,
@@ -309,6 +310,9 @@ struct Call {
     env: BTreeMap<String, String>,
     schema: Option<JsonSchemaSpec>,
     schema_path: Option<PathBuf>,
+    /// Whether the CLI prints its event stream, the transcript a caller asked for; Devin
+    /// exports its transcript instead.
+    stream: bool,
 }
 
 /// Devin's and Cursor's first line. Their configs deny every tool, and a denied tool request ends
@@ -366,11 +370,12 @@ fn attempt(paths: &Paths, provider: Provider, call: &Call) -> std::io::Result<At
     let cwd = paths.cwd.clone();
     Ok(match provider {
         Provider::Claude => {
+            let format = if call.stream { "stream-json" } else { "json" };
             let mut argv = strings(&[
                 "claude",
                 "-p",
                 "--output-format",
-                "json",
+                format,
                 "--model",
                 &call.model,
                 "--tools",
@@ -381,6 +386,9 @@ fn attempt(paths: &Paths, provider: Provider, call: &Call) -> std::io::Result<At
                 "--disable-slash-commands",
                 "--no-chrome",
             ]);
+            if call.stream {
+                argv.push("--verbose".into());
+            }
             if let Some(spec) = &call.schema {
                 argv.push("--json-schema".into());
                 argv.push(dumps(&spec.schema, &COMPACT_ASCII));
@@ -409,6 +417,9 @@ fn attempt(paths: &Paths, provider: Provider, call: &Call) -> std::io::Result<At
             ]);
             argv.extend(strings(&CODEX_CONFINED_ARGS));
             argv.extend(strings(&["--model", &call.model]));
+            if call.stream {
+                argv.push("--json".into());
+            }
             if call.schema.is_some() {
                 let path = call.schema_path.as_ref().ok_or_else(|| {
                     std::io::Error::other("Codex schema mode requires an output schema file")
@@ -506,7 +517,7 @@ fn attempt(paths: &Paths, provider: Provider, call: &Call) -> std::io::Result<At
                 "agent",
                 "-p",
                 "--output-format",
-                "json",
+                if call.stream { "stream-json" } else { "json" },
                 "--model",
                 &call.model,
                 "--mode",
@@ -991,6 +1002,31 @@ fn run_process(
     Ok((stdout, stderr, code))
 }
 
+/// What a CLI prints without its event stream, taken from the stream, so answers, usage, and
+/// failures read as they do without one: Claude's and Cursor's last line is the `result`
+/// envelope `--output-format json` prints; Codex's answer is its last agent message. A stream
+/// without that keeps its whole text, for the failure diagnostic.
+fn streamed_output(provider: Provider, stdout: &str) -> String {
+    let events = stdout
+        .lines()
+        .rev()
+        .filter_map(|line| Some((line, serde_json::from_str::<Value>(line).ok()?)));
+    let found = match provider {
+        Provider::Claude | Provider::Cursor => events
+            .into_iter()
+            .find(|(_, event)| event["type"] == "result")
+            .map(|(line, _)| line.to_string()),
+        Provider::Codex => events.into_iter().find_map(|(_, event)| {
+            let item = &event["item"];
+            (event["type"] == "item.completed" && item["type"] == "agent_message")
+                .then(|| item["text"].as_str().map(str::to_string))
+                .flatten()
+        }),
+        Provider::Devin => None,
+    };
+    found.unwrap_or_else(|| stdout.to_string())
+}
+
 /// The usage Claude's JSON envelope reports for the answered request: its integer token counts
 /// (`input_tokens`, `output_tokens`, and the cache counts) and its `total_cost_usd` as
 /// `cost_usd`, which Claude Code computes at API prices even under a subscription. Codex, Devin,
@@ -1049,6 +1085,7 @@ impl CliJudge {
         messages: &[Message],
         schema: Option<&JsonSchemaSpec>,
         activity: Activity,
+        transcript: Option<Activity>,
     ) -> Result<(Map<String, Value>, JudgeResponse), CliError> {
         let messages = match schema {
             Some(spec) => json_output_contract_messages(messages, spec),
@@ -1074,8 +1111,9 @@ impl CliJudge {
             env,
             schema: schema.cloned(),
             schema_path,
+            stream: transcript.is_some() && self.provider != Provider::Devin,
         };
-        let found = match self.invoke(&call, activity) {
+        let found = match self.invoke(&call, activity, transcript) {
             Ok((parsed, content, raw, count)) => Ok((
                 parsed,
                 content,
@@ -1094,7 +1132,7 @@ impl CliJudge {
                     schema_path: None,
                     ..call
                 };
-                match self.invoke(&plain, activity) {
+                match self.invoke(&plain, activity, transcript) {
                     Ok((parsed, content, raw, count)) => Ok((
                         parsed,
                         content,
@@ -1155,18 +1193,22 @@ impl CliJudge {
         &self,
         call: &Call,
         activity: Activity,
+        transcript: Option<Activity>,
     ) -> Result<(Map<String, Value>, String, String, u32), CliError> {
-        let result = self.attempts(call, activity);
+        let result = self.attempts(call, activity, transcript);
         if let Some(path) = &call.schema_path {
             let _ = std::fs::remove_file(path);
         }
         result
     }
 
+    /// Runs the call's CLI, retrying transport failures. With `transcript`, each run's ATIF
+    /// transcript goes to it as soon as the run ends, whatever its outcome.
     fn attempts(
         &self,
         call: &Call,
         activity: Activity,
+        transcript: Option<Activity>,
     ) -> Result<(Map<String, Value>, String, String, u32), CliError> {
         let sent = call.sent(self.provider);
         let schema = call.schema.is_some();
@@ -1211,8 +1253,17 @@ impl CliJudge {
                 self.timeout,
                 &self.cancel,
             );
+            if let Some(send) = transcript
+                && let Some(atif) = self.transcript(call, &attempt, &ran)
+            {
+                send(atif);
+            }
             finish_attempt(&attempt);
             let (stdout, stderr, code) = ran?;
+            let stdout = match call.stream {
+                true => streamed_output(self.provider, &stdout),
+                false => stdout,
+            };
             let elapsed = started.elapsed();
             if code == 0 {
                 let (parsed, content) = self.decode_output(&stdout, schema);
@@ -1298,6 +1349,33 @@ impl CliJudge {
             break;
         }
         Err(last.expect("an attempt ran"))
+    }
+
+    /// One run's ATIF transcript: Devin's export, which must be read before finish_devin deletes
+    /// it, or the other CLIs' event stream converted.
+    fn transcript(
+        &self,
+        call: &Call,
+        attempt: &Attempt,
+        ran: &Result<(String, String, i32), CliError>,
+    ) -> Option<Value> {
+        if let Some((_, export)) = &attempt.devin {
+            let text = std::fs::read_to_string(export).ok()?;
+            return serde_json::from_str(&text).ok();
+        }
+        let (stdout, ..) = ran.as_ref().ok()?;
+        let sent = call.sent(self.provider);
+        let prompt = atif::Prompt {
+            system: (self.provider == Provider::Claude).then_some(call.system.as_str()),
+            user: &sent,
+        };
+        let trajectory = match self.provider {
+            Provider::Claude => atif::from_claude_stream(&prompt, &call.model, stdout),
+            Provider::Cursor => atif::from_cursor_stream(&prompt, &call.model, stdout),
+            Provider::Codex => atif::from_codex_jsonl(&prompt, &call.model, stdout),
+            Provider::Devin => return None,
+        };
+        serde_json::to_value(trajectory).ok()
     }
 
     fn wait_before_retry(&self, delay: Duration) -> Result<(), CliError> {

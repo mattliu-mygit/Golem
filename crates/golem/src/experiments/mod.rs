@@ -7,7 +7,8 @@
 //! experiment may cost and what its calls spent (`cost`), and install a winning arm's skill with
 //! a backup (`install`). A result ranks the arms, or the steps that score them, as the plan's
 //! `compare` block says (`compare`), and carries Ditto chart views built from that ranking or
-//! attached by an agent (`views`).
+//! attached by an agent (`views`). An ended experiment is packed with its draft transcripts into
+//! one archive (`archive`).
 
 use std::collections::BTreeMap;
 
@@ -15,6 +16,7 @@ use serde_json::Value;
 
 pub mod actions;
 pub mod answers;
+pub mod archive;
 pub mod compare;
 pub mod cost;
 pub mod dataset;

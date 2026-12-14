@@ -223,6 +223,7 @@ fn every_provider_gets_what_python_gives_it() {
             &messages,
             schema,
             &record,
+            None,
         );
         let result = match found {
             Ok((parsed, response)) => json!({
@@ -311,6 +312,7 @@ fn cancelling_stops_the_cli_and_its_children_at_once() {
         &[Message::new("user", "hi")],
         None,
         &|_| {},
+        None,
     );
 
     assert!(matches!(found, Err(CliError::Cancelled)), "{found:?}");
@@ -367,6 +369,7 @@ fn cancelling_kills_a_child_that_ignores_term() {
         &[Message::new("user", "hi")],
         None,
         &|_| {},
+        None,
     );
 
     assert!(matches!(found, Err(CliError::Cancelled)), "{found:?}");
@@ -415,6 +418,7 @@ fn a_cli_that_exits_leaves_no_background_child_running() {
         &[Message::new("user", "hi")],
         None,
         &|_| {},
+        None,
     );
 
     std::thread::sleep(Duration::from_millis(100));
@@ -476,6 +480,7 @@ fn a_cursor_call_runs_read_only_in_a_home_and_workspace_of_its_own_and_leaves_no
             ],
             Some(&spec),
             &|_| {},
+            None,
         )
         .unwrap();
 
@@ -582,6 +587,7 @@ fn a_devin_call_killed_before_its_export_still_deletes_its_session_and_workspace
         &[Message::new("user", "hi")],
         None,
         &|_| {},
+        None,
     );
 
     assert!(found.is_err(), "{found:?}");
@@ -604,4 +610,123 @@ fn a_devin_call_killed_before_its_export_still_deletes_its_session_and_workspace
             .count(),
         0
     );
+}
+
+#[test]
+fn a_transcript_callback_receives_each_devin_runs_export_failed_runs_included() {
+    let folder = tempfile::tempdir().unwrap();
+    let tmp = folder.path();
+    let retryable = json!({"out": "", "err": "rate limit", "code": 1});
+    let answered = json!({"out": "{\"reply\": \"hi\"}", "err": "", "code": 0});
+    setup(tmp, &[retryable, answered]);
+    let (home, bin) = (tmp.join("home"), tmp.join("bin"));
+    let mut judge = CliJudge::new(Provider::Devin);
+    judge.paths = Paths::under(&home);
+    judge.timeout = 30.0;
+    judge.retry_base_delay = Duration::ZERO;
+    judge.source_env = source_env(
+        &tmp.display().to_string(),
+        &home.display().to_string(),
+        &bin.display().to_string(),
+    );
+    let transcripts = std::sync::Mutex::new(Vec::new());
+    let keep = |atif: Value| transcripts.lock().unwrap().push(atif);
+
+    let found = judge.chat_json(
+        "claude-sonnet-5-medium",
+        &[Message::new("user", "Say hi")],
+        None,
+        &|_| {},
+        Some(&keep),
+    );
+
+    assert_eq!(found.unwrap().0["reply"], "hi");
+    let transcripts = transcripts.into_inner().unwrap();
+    let sessions: Vec<&Value> = transcripts.iter().map(|t| &t["session_id"]).collect();
+    // Call 2 is the first run's `devin rm`, so the second run is call 3.
+    assert_eq!(sessions, [&json!("session-1"), &json!("session-3")]);
+    assert!(
+        transcripts
+            .iter()
+            .all(|t| t["schema_version"] == "ATIF-v1.7")
+    );
+}
+
+#[test]
+fn with_a_transcript_callback_claude_cursor_and_codex_stream_and_still_answer() {
+    let cases = [
+        (
+            Provider::Claude,
+            include_str!("fixtures/streams/claude.jsonl"),
+            &["--output-format stream-json", "--verbose"][..],
+            "hi",
+        ),
+        (
+            Provider::Cursor,
+            include_str!("fixtures/streams/cursor.jsonl"),
+            &["--output-format stream-json"][..],
+            "The note says: pin the toolchain.",
+        ),
+        (
+            Provider::Codex,
+            include_str!("fixtures/streams/codex.jsonl"),
+            &["--json"][..],
+            "hi",
+        ),
+    ];
+    for (provider, stream, flags, reply) in cases {
+        let name = provider.name();
+        let folder = tempfile::tempdir().unwrap();
+        let tmp = folder.path();
+        setup(tmp, &[json!({"out": stream, "err": "", "code": 0})]);
+        let (home, bin) = (tmp.join("home"), tmp.join("bin"));
+        install_executable(Path::new(FAKE), &bin.join("agent"));
+        std::fs::create_dir_all(home.join("Library/Keychains")).unwrap();
+        std::fs::create_dir_all(home.join(".cursor")).unwrap();
+        std::fs::write(home.join(".cursor/cli-config.json"), r#"{"version": 1}"#).unwrap();
+        let mut judge = CliJudge::new(provider);
+        judge.paths = Paths::under(&home);
+        judge.timeout = 30.0;
+        judge.retry_base_delay = Duration::ZERO;
+        judge.source_env = source_env(
+            &tmp.display().to_string(),
+            &home.display().to_string(),
+            &bin.display().to_string(),
+        );
+        let transcripts = std::sync::Mutex::new(Vec::new());
+        let keep = |atif: Value| transcripts.lock().unwrap().push(atif);
+
+        let (parsed, _) = judge
+            .chat_json(
+                "m",
+                &[
+                    Message::new("system", "Answer in JSON."),
+                    Message::new("user", "Go."),
+                ],
+                None,
+                &|_| {},
+                Some(&keep),
+            )
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+
+        assert_eq!(parsed.get("reply"), Some(&json!(reply)), "{name}");
+        let transcripts = transcripts.into_inner().unwrap();
+        assert_eq!(transcripts.len(), 1, "{name}");
+        assert_eq!(transcripts[0]["schema_version"], "ATIF-v1.7", "{name}");
+        let steps = transcripts[0]["steps"].as_array().unwrap();
+        assert!(
+            steps.iter().any(|s| s["tool_calls"].is_array()),
+            "{name}: {steps:?}"
+        );
+        let argv: Vec<String> = dumps(&bin, tmp)[0]["argv"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a.as_str().unwrap().to_string())
+            .collect();
+        let shown = argv.join(" ");
+        for flag in flags {
+            assert!(shown.contains(flag), "{name}: {flag} in {shown}");
+        }
+    }
 }

@@ -4,7 +4,8 @@
 # under dump/<n>/ beside this script, its name, argv (NUL-separated), environment, working folder,
 # stdin, the files its flags name (and, for agent, its HOME's .cursor/cli-config.json as config),
 # and its HOME's tree; then it answers with answers/<k>.out, .err, and .code, k counting the calls
-# that aren't `devin rm`. A `--export` file gets a session ID, as Devin writes one.
+# that aren't `devin rm`. A `--export` file gets a minimal ATIF document with a session ID, as
+# Devin writes one.
 dir=$(cd "$(dirname "$0")" && pwd)
 n=$(($(cat "$dir/calls" 2>/dev/null || echo 0) + 1))
 echo "$n" >"$dir/calls"
@@ -21,7 +22,7 @@ for arg in "$@"; do
     --prompt-file) cp "$arg" "$out/prompt" ;;
     --output-schema) cp "$arg" "$out/schema" ;;
     --config) cp "$arg" "$out/config" ;;
-    --export) printf '{"session_id": "session-%s"}' "$n" >"$arg" ;;
+    --export) printf '{"schema_version": "ATIF-v1.7", "session_id": "session-%s", "steps": []}' "$n" >"$arg" ;;
   esac
   prev="$arg"
 done

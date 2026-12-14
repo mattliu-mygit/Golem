@@ -33,7 +33,7 @@ prev=""
 for arg in "$@"; do
   case "$prev" in
     --prompt-file) prompt="$arg" ;;
-    --export) printf '{"session_id": "session"}' >"$arg" ;;
+    --export) printf '{"schema_version": "ATIF-v1.7", "session_id": "session", "steps": []}' >"$arg" ;;
   esac
   prev="$arg"
 done
@@ -350,8 +350,13 @@ impl World {
             .join(format!("state/golem/experiments/{ID}/pinned-skills/{arm}"))
     }
 
+    /// Ended and archived (or failed to archive), the last thing an ended experiment records.
     fn finished(&self) -> bool {
         matches!(self.status().as_str(), "done" | "failed" | "cancelled")
+            && self
+                .phases()
+                .last()
+                .is_some_and(|phase| phase == "archived" || phase == "archive_failed")
     }
 }
 
@@ -445,7 +450,8 @@ fn the_pilot_runs_first_then_every_item_and_each_arm_gets_its_judged_rows() {
             "pilot_passed",
             "running",
             "scored",
-            "done"
+            "done",
+            "archived"
         ]
     );
 
@@ -651,7 +657,13 @@ fn a_pilot_failure_stops_the_experiment_before_the_full_run() {
     assert_eq!(world.succeeded("draft/i1/"), 2);
     assert_eq!(
         world.milestones(),
-        ["pinned", "pilot_started", "pilot_failed", "failed"]
+        [
+            "pinned",
+            "pilot_started",
+            "pilot_failed",
+            "failed",
+            "archived"
+        ]
     );
     let pilot_failed = &world.details("pilot_failed")[0];
     assert_eq!(pilot_failed["call_id"], "judge/i1/1", "{pilot_failed}");
@@ -841,6 +853,60 @@ fn a_starting_daemon_deletes_only_its_database_s_and_old_golems_leftover_machine
 }
 
 #[test]
+fn an_ended_experiment_is_archived_with_each_draft_runs_transcript_and_no_loose_copies() {
+    let world = World::new();
+    let daemon = world.daemon();
+    world.start();
+    world.wait_for("the archive", || !world.details("archived").is_empty());
+    stop(daemon);
+    assert_eq!(world.status(), "done", "{}", world.column("error"));
+
+    let state = world.plugin.state();
+    let archive = state.join("archives").join(format!("{ID}.tar.xz"));
+    assert_eq!(
+        world.details("archived")[0]["path"],
+        json!(archive.display().to_string())
+    );
+    let listed = std::process::Command::new("/usr/bin/tar")
+        .arg("-tJf")
+        .arg(&archive)
+        .output()
+        .unwrap();
+    let members = String::from_utf8(listed.stdout).unwrap();
+    for item in ["i1", "i2", "i3"] {
+        for arm in ["base", "labeled"] {
+            let member = format!("./transcripts/draft/{item}/{arm}/a1-1.json");
+            assert!(
+                members.lines().any(|m| m == member),
+                "{member} in {members}"
+            );
+        }
+    }
+    assert!(
+        !members.contains("transcripts/judge"),
+        "judge calls leave no transcripts: {members}"
+    );
+    for member in [
+        "./experiment.json",
+        "./calls.jsonl",
+        "./events.jsonl",
+        "./dataset/split.json",
+    ] {
+        assert!(
+            members.lines().any(|m| m == member),
+            "{member} in {members}"
+        );
+    }
+    assert!(
+        !state
+            .join("experiments")
+            .join(ID)
+            .join("transcripts")
+            .exists()
+    );
+}
+
+#[test]
 fn calls_record_their_prompts_only_when_the_export_sends_prompts_and_answers() {
     // Nothing listens on the endpoint, so each export fails at once and the run goes on.
     let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -968,7 +1034,8 @@ fn a_failed_call_is_recorded_as_failed_and_fails_the_experiment_keeping_its_rows
             "pilot_passed",
             "running",
             "scored",
-            "failed"
+            "failed",
+            "archived"
         ]
     );
     let failed = world.details("call_failed");
@@ -1150,6 +1217,7 @@ fn cancelling_an_experiment_stops_its_call_in_flight() {
     }
     let held = stopped();
     std::fs::remove_file(world.bin.join("gate-draft-i1-labeled")).unwrap();
+    world.wait_for("the archive", || !world.details("archived").is_empty());
     stop(daemon);
     assert!(held, "the held draft kept running after the cancel");
     assert_eq!(world.status(), "cancelled");

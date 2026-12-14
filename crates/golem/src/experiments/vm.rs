@@ -74,10 +74,15 @@ const UNPACK_SCRIPT: &str = "set -e; mkdir -p /in /out; tar -xf \"$1\" -C /in; r
 /// Where the agent starts; the runtime document's `PWD`.
 const WORKDIR: &str = "/workspace";
 const ANSWER: &str = "/out/answer.json";
-/// Prints `link`, `missing`, `special`, or the answer's size in bytes.
-const ANSWER_CHECK: &str = "if [ -L \"$1\" ]; then echo link; elif [ ! -e \"$1\" ]; then echo missing; \
+/// Where Devin writes the call's ATIF transcript (`--export`), outside the folders the call
+/// shares.
+const TRANSCRIPT: &str = "/tmp/golem-transcript.json";
+/// Prints `link`, `missing`, `special`, or the file's size in bytes.
+const FILE_CHECK: &str = "if [ -L \"$1\" ]; then echo link; elif [ ! -e \"$1\" ]; then echo missing; \
 elif [ ! -f \"$1\" ]; then echo special; else wc -c < \"$1\"; fi";
 const MAX_ANSWER_BYTES: u64 = 1024 * 1024;
+/// A transcript is read whole into memory; a tool-using session's ATIF has been 80 to 140 KB.
+const MAX_TRANSCRIPT_BYTES: u64 = 64 * 1024 * 1024;
 /// Timeout of each setup command in the machine.
 const SETUP_TIMEOUT_SECONDS: u64 = 60;
 
@@ -357,9 +362,21 @@ fn inputs(item: &Item) -> Result<Vec<u8>, String> {
     Ok(tar::write(&entries))
 }
 
+/// One try's answer, with the agent's ATIF transcript whenever the agent ran and wrote one,
+/// whether or not the try succeeded.
+pub type Tried = (Result<Map<String, Value>, VmError>, Option<Value>);
+
 /// Runs one call in a fresh branch of its warm machine and returns the JSON object it wrote to
-/// /out/answer.json.
-pub fn run(sandbox: &Sandbox, call: &Call) -> Result<Map<String, Value>, VmError> {
+/// /out/answer.json, with its transcript.
+pub fn run(sandbox: &Sandbox, call: &Call) -> Tried {
+    match branch_and_work(sandbox, call) {
+        Ok(found) => found,
+        Err(error) => (Err(error), None),
+    }
+}
+
+/// `run` up to the branch: an error here means no machine ran the agent.
+fn branch_and_work(sandbox: &Sandbox, call: &Call) -> Result<Tried, VmError> {
     let Some(hosts) = hosts(call.provider) else {
         return Err(VmError::Failed(format!(
             "tool-using steps can't run {} yet; use devin",
@@ -398,7 +415,10 @@ pub fn run(sandbox: &Sandbox, call: &Call) -> Result<Map<String, Value>, VmError
         format!("Machine {name} created from {}", warm.name),
         json!({"machine": name, "image": sandbox.image, "warm_machine": warm.name}),
     );
-    let answer = work(sandbox, call, &*machine, &inputs, &login, &name);
+    let worked = match prepare(sandbox, call, &*machine, &inputs, &login) {
+        Ok(()) => agent(sandbox, call, &*machine, &name, &login),
+        Err(error) => (Err(error), None),
+    };
     // The branch goes whatever happened, so a failure, timeout, or cancel leaves none behind.
     match machine.delete() {
         Ok(()) => (call.log)(
@@ -416,7 +436,7 @@ pub fn run(sandbox: &Sandbox, call: &Call) -> Result<Map<String, Value>, VmError
             );
         }
     }
-    answer
+    Ok(worked)
 }
 
 fn options<'a>(
@@ -473,23 +493,33 @@ fn transfer_failure(failure: Failure, what: &str) -> VmError {
     }
 }
 
-/// In the machine `name`: unpacks the call's files, checks the image has Devin, writes Devin's
-/// login, runs the agent, and reads its answer.
-fn work(
+/// Runs a short setup command in the machine.
+fn setup(
+    machine: &dyn Machine,
+    call: &Call,
+    command: Vec<String>,
+    env: BTreeMap<String, String>,
+    what: &str,
+) -> Result<ExecResult, VmError> {
+    machine
+        .exec(
+            &command,
+            Some(&options(env, "/", SETUP_TIMEOUT_SECONDS, call.cancelled)),
+        )
+        .map_err(|error| exec_failure(error, what, SETUP_TIMEOUT_SECONDS))
+}
+
+/// In the machine: unpacks the call's files, checks the image has Devin, and writes Devin's
+/// login.
+fn prepare(
     sandbox: &Sandbox,
     call: &Call,
     machine: &dyn Machine,
     inputs: &[u8],
     login: &str,
-    name: &str,
-) -> Result<Map<String, Value>, VmError> {
+) -> Result<(), VmError> {
     let setup = |command: Vec<String>, env: BTreeMap<String, String>, what: &str| {
-        machine
-            .exec(
-                &command,
-                Some(&options(env, "/", SETUP_TIMEOUT_SECONDS, call.cancelled)),
-            )
-            .map_err(|error| exec_failure(error, what, SETUP_TIMEOUT_SECONDS))
+        setup(machine, call, command, env, what)
     };
     machine
         .write_file(INPUT_ARCHIVE, inputs, Some(0o600), call.cancelled)
@@ -527,6 +557,12 @@ fn work(
             tail(&signed_in)
         )));
     }
+    Ok(())
+}
+
+/// In the machine `name`: runs the agent, reads its transcript after any exit but a cancel,
+/// then reads its answer.
+fn agent(sandbox: &Sandbox, call: &Call, machine: &dyn Machine, name: &str, login: &str) -> Tried {
     let command: Vec<String> = [
         DEVIN,
         "-p",
@@ -536,6 +572,8 @@ fn work(
         "dangerous",
         "--respect-workspace-trust",
         "false",
+        "--export",
+        TRANSCRIPT,
         "--",
         call.prompt,
     ]
@@ -543,35 +581,109 @@ fn work(
     .map(String::from)
     .collect();
     let timeout = sandbox.timeout_seconds;
-    let done = machine
-        .exec(
-            &command,
-            Some(&options(
-                sandbox.env.clone(),
-                WORKDIR,
-                timeout,
-                call.cancelled,
-            )),
-        )
-        .map_err(|error| exec_failure(error, DEVIN, timeout))?;
+    let ran = machine.exec(
+        &command,
+        Some(&options(
+            sandbox.env.clone(),
+            WORKDIR,
+            timeout,
+            call.cancelled,
+        )),
+    );
+    let transcript = match ran {
+        Err(ExecError::Cancelled) => None,
+        _ => read_transcript(sandbox, call, machine, login),
+    };
+    let done = match ran {
+        Ok(done) => done,
+        Err(error) => return (Err(exec_failure(error, DEVIN, timeout)), transcript),
+    };
     (call.log)(
         "vm_agent_exited",
         format!("{DEVIN} exited {} in machine {name}", done.exit_code),
         json!({"machine": name, "exit_code": done.exit_code}),
     );
     if done.exit_code != 0 {
-        return Err(VmError::Failed(format!(
+        let failed = VmError::Failed(format!(
             "{DEVIN} exited {}: {}",
             done.exit_code,
             tail(&done)
-        )));
+        ));
+        return (Err(failed), transcript);
     }
-    let checked = setup(
-        shell(ANSWER_CHECK, &[ANSWER]),
+    let answer = setup(
+        machine,
+        call,
+        shell(FILE_CHECK, &[ANSWER]),
         sandbox.env.clone(),
         "checking /out/answer.json",
-    )?;
-    read_answer(machine, checked.stdout.trim(), call.cancelled)
+    )
+    .and_then(|checked| read_answer(machine, checked.stdout.trim(), call.cancelled));
+    (answer, transcript)
+}
+
+/// The agent's ATIF transcript, when it wrote one: a plain file (a symlink is never followed)
+/// of at most MAX_TRANSCRIPT_BYTES holding JSON, with Devin's login redacted, since the agent
+/// runs with every tool in a machine holding it and the transcript outlives the machine.
+/// Anything else means no transcript, never a failed try.
+fn read_transcript(
+    sandbox: &Sandbox,
+    call: &Call,
+    machine: &dyn Machine,
+    login: &str,
+) -> Option<Value> {
+    let what = "checking the transcript";
+    let checked = setup(
+        machine,
+        call,
+        shell(FILE_CHECK, &[TRANSCRIPT]),
+        sandbox.env.clone(),
+        what,
+    );
+    let size: u64 = checked.ok()?.stdout.trim().parse().ok()?;
+    if size > MAX_TRANSCRIPT_BYTES {
+        return None;
+    }
+    let bytes = machine.read_file(TRANSCRIPT, call.cancelled).ok()?;
+    let mut transcript = serde_json::from_slice(&bytes).ok()?;
+    redact(&mut transcript, &login_secrets(login));
+    Some(transcript)
+}
+
+/// What of Devin's stored login a transcript must not hold: the file's text, and the value of
+/// each key naming a secret (`windsurf_api_key`), which an agent could print alone; the file's
+/// other values are public URLs. Longest first, so the whole file goes before a value in it.
+fn login_secrets(login: &str) -> Vec<&str> {
+    const SECRET_KEYS: [&str; 4] = ["key", "token", "secret", "password"];
+    let values = login.lines().filter_map(|line| {
+        let (key, value) = line.split_once('=')?;
+        let key = key.trim().to_ascii_lowercase();
+        SECRET_KEYS
+            .iter()
+            .any(|word| key.contains(word))
+            .then(|| value.trim().trim_matches(['"', '\'']))
+    });
+    let mut secrets: Vec<&str> = std::iter::once(login.trim())
+        .chain(values)
+        .filter(|secret| secret.len() >= 8)
+        .collect();
+    secrets.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
+    secrets
+}
+
+fn redact(value: &mut Value, secrets: &[&str]) {
+    match value {
+        Value::String(text) => {
+            for secret in secrets {
+                if text.contains(secret) {
+                    *text = text.replace(secret, "[redacted]");
+                }
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(|item| redact(item, secrets)),
+        Value::Object(fields) => fields.values_mut().for_each(|item| redact(item, secrets)),
+        _ => {}
+    }
 }
 
 /// The text inside a reply fenced whole as ```json ... ```, else the reply.
@@ -586,7 +698,7 @@ fn unfenced(text: &str) -> &str {
     text
 }
 
-/// The answer the agent wrote, given what `ANSWER_CHECK` printed: a plain file (a symlink is
+/// The answer the agent wrote, given what `FILE_CHECK` printed: a plain file (a symlink is
 /// never followed), at most 1 MiB, holding one JSON object.
 fn read_answer(
     machine: &dyn Machine,
@@ -626,7 +738,8 @@ mod tests {
     type Execs = Arc<Mutex<Vec<(Vec<String>, BTreeMap<String, String>)>>>;
     type Log = Arc<Mutex<Vec<String>>>;
 
-    const LOGIN: &str = "token = \"s3cret-login\"\n";
+    const LOGIN: &str =
+        "windsurf_api_key = \"s3cret-login\"\napi_server_url = \"https://api.example.com\"\n";
     const GUEST_LOGIN: &str = "/root/.local/share/devin/credentials.toml";
 
     /// A fake guest's files by path, and which of those paths are symlinks.
@@ -725,7 +838,7 @@ mod tests {
             } else if script == LOGIN_SCRIPT {
                 guest.write(GUEST_LOGIN, &env[LOGIN_ENV]);
                 Ok(exited(0, ""))
-            } else if script == ANSWER_CHECK {
+            } else if script == FILE_CHECK {
                 let path = &command[4];
                 let found = if guest.links.contains(path) {
                     "link".to_string()
@@ -915,8 +1028,8 @@ mod tests {
             log: &log,
             ..call(&fixture, &never)
         };
-        assert!(run(&world.sandbox, &call).is_err());
-        assert!(run(&world.sandbox, &call).is_err());
+        assert!(run(&world.sandbox, &call).0.is_err());
+        assert!(run(&world.sandbox, &call).0.is_err());
         let seen = seen.into_inner().unwrap();
         let phases: Vec<&str> = seen.iter().map(|(phase, ..)| phase.as_str()).collect();
         // Only the first call creates the warm machine.
@@ -965,7 +1078,7 @@ mod tests {
             Ok(exited(0, ""))
         });
         let never = || false;
-        let answer = run(&world.sandbox, &call(&fixture, &never)).unwrap();
+        let answer = run(&world.sandbox, &call(&fixture, &never)).0.unwrap();
         assert_eq!(answer["reply"], "Ship it");
 
         let specs = world.specs.lock().unwrap();
@@ -984,7 +1097,12 @@ mod tests {
 
         let execs = world.execs.lock().unwrap();
         let first: Vec<&str> = execs.iter().map(|(c, _)| c[0].as_str()).collect();
-        assert_eq!(first, ["/bin/sh", "/bin/sh", "/bin/sh", "devin", "/bin/sh"]);
+        assert_eq!(
+            first,
+            [
+                "/bin/sh", "/bin/sh", "/bin/sh", "devin", "/bin/sh", "/bin/sh"
+            ]
+        );
         assert_eq!(
             &execs[3].0,
             &[
@@ -996,6 +1114,8 @@ mod tests {
                 "dangerous",
                 "--respect-workspace-trust",
                 "false",
+                "--export",
+                "/tmp/golem-transcript.json",
                 "--",
                 "Write the reply to /out/answer.json",
             ]
@@ -1021,19 +1141,19 @@ mod tests {
         let never = || false;
         std::thread::scope(|scope| {
             for _ in 0..4 {
-                scope.spawn(|| run(&world.sandbox, &call(&fixture, &never)).unwrap());
+                scope.spawn(|| run(&world.sandbox, &call(&fixture, &never)).0.unwrap());
             }
         });
         let base = Call {
             skill_dir: Some(other.as_path()),
             ..call(&fixture, &never)
         };
-        run(&world.sandbox, &base).unwrap();
+        run(&world.sandbox, &base).0.unwrap();
         let none = Call {
             skill_dir: None,
             ..call(&fixture, &never)
         };
-        run(&world.sandbox, &none).unwrap();
+        run(&world.sandbox, &none).0.unwrap();
         let skills: Vec<Vec<(PathBuf, String)>> = world
             .specs
             .lock()
@@ -1082,7 +1202,7 @@ mod tests {
         let never = || false;
         for _ in 0..2 {
             assert_eq!(
-                run(&world.sandbox, &call(&fixture, &never)).unwrap_err(),
+                run(&world.sandbox, &call(&fixture, &never)).0.unwrap_err(),
                 VmError::Failed(
                     "the warm Smol machine didn't start: Smol machine startup failed: no memfd"
                         .into()
@@ -1097,7 +1217,7 @@ mod tests {
         let fixture = fixture();
         let world = world(&[], answering(r#"{"reply": "x"}"#));
         let never = || false;
-        run(&world.sandbox, &call(&fixture, &never)).unwrap();
+        run(&world.sandbox, &call(&fixture, &never)).0.unwrap();
         let execs = world.execs.lock().unwrap();
         let logins: Vec<&(Vec<String>, BTreeMap<String, String>)> = execs
             .iter()
@@ -1157,10 +1277,92 @@ mod tests {
         ];
         for (world, expected) in cases {
             assert_eq!(
-                run(&world.sandbox, &call(&fixture, &never)).unwrap_err(),
+                run(&world.sandbox, &call(&fixture, &never)).0.unwrap_err(),
                 expected
             );
             assert_eq!(deletes(&world), 1, "{expected:?}");
+        }
+    }
+
+    #[test]
+    fn the_agents_export_comes_back_whether_its_try_succeeds_fails_or_times_out() {
+        let fixture = fixture();
+        let never = || false;
+        const EXPORT: &str = r#"{"schema_version": "ATIF-v1.7", "steps": []}"#;
+        let exporting = |answer: Option<&'static str>,
+                         result: fn() -> Result<ExecResult, ExecError>| {
+            move |guest: &mut Guest, _: &str| {
+                guest.write("/tmp/golem-transcript.json", EXPORT);
+                if let Some(answer) = answer {
+                    guest.write(ANSWER, answer);
+                }
+                result()
+            }
+        };
+        let cases = [
+            (
+                world(
+                    &[],
+                    exporting(Some(r#"{"reply": "hi"}"#), || Ok(exited(0, ""))),
+                ),
+                true,
+            ),
+            (world(&[], exporting(None, || Ok(exited(1, "")))), false),
+            (
+                world(
+                    &[],
+                    exporting(None, || Err(ExecError::Timeout("slow".into()))),
+                ),
+                false,
+            ),
+        ];
+        for (world, answered) in cases {
+            let (answer, transcript) = run(&world.sandbox, &call(&fixture, &never));
+
+            assert_eq!(answer.is_ok(), answered, "{answer:?}");
+            assert_eq!(transcript, Some(serde_json::from_str(EXPORT).unwrap()));
+            assert_eq!(deletes(&world), 1);
+        }
+    }
+
+    #[test]
+    fn devins_login_never_reaches_the_transcript() {
+        let fixture = fixture();
+        let never = || false;
+        let world = world(&[], |guest: &mut Guest, _: &str| {
+            let login = guest.text(GUEST_LOGIN).unwrap();
+            let export = json!({"schema_version": "ATIF-v1.7", "steps": [
+                {"step_id": 1, "source": "agent", "message": "The token is s3cret-login.",
+                 "observation": {"results": [{"content": login}]}},
+            ]});
+            guest.write("/tmp/golem-transcript.json", &export.to_string());
+            guest.write(ANSWER, r#"{"reply": "hi"}"#);
+            Ok(exited(0, ""))
+        });
+
+        let (_, transcript) = run(&world.sandbox, &call(&fixture, &never));
+
+        let text = transcript.unwrap().to_string();
+        assert!(!text.contains("s3cret-login"), "{text}");
+        assert!(text.contains("The token is [redacted]."), "{text}");
+        assert!(text.contains(r#""content":"[redacted]\n""#), "{text}");
+    }
+
+    #[test]
+    fn a_missing_or_symlinked_export_gives_no_transcript_and_still_an_answer() {
+        let fixture = fixture();
+        let never = || false;
+        let linked = world(&[], |guest: &mut Guest, _: &str| {
+            guest.write("/tmp/golem-transcript.json", "{}");
+            guest.links.insert("/tmp/golem-transcript.json".into());
+            guest.write(ANSWER, r#"{"reply": "hi"}"#);
+            Ok(exited(0, ""))
+        });
+        for world in [world(&[], answering(r#"{"reply": "hi"}"#)), linked] {
+            let (answer, transcript) = run(&world.sandbox, &call(&fixture, &never));
+
+            assert_eq!(answer.unwrap()["reply"], "hi");
+            assert_eq!(transcript, None);
         }
     }
 
@@ -1174,7 +1376,7 @@ mod tests {
         });
         let never = || false;
         assert_eq!(
-            run(&world.sandbox, &call(&fixture, &never)).unwrap_err(),
+            run(&world.sandbox, &call(&fixture, &never)).0.unwrap_err(),
             VmError::Unusable("/out/answer.json is over 1 MiB".into())
         );
     }
@@ -1184,7 +1386,7 @@ mod tests {
         let fixture = fixture();
         let world = world(&["devin"], |_: &mut Guest, _: &str| unreachable!());
         let never = || false;
-        let error = run(&world.sandbox, &call(&fixture, &never)).unwrap_err();
+        let error = run(&world.sandbox, &call(&fixture, &never)).0.unwrap_err();
         assert_eq!(
             error,
             VmError::Failed(
@@ -1208,7 +1410,7 @@ mod tests {
         });
         let never = || false;
         assert_eq!(
-            run(&world.sandbox, &call(&fixture, &never)).unwrap_err(),
+            run(&world.sandbox, &call(&fixture, &never)).0.unwrap_err(),
             VmError::Unusable("/out/answer.json is not a plain file".into())
         );
     }
@@ -1219,7 +1421,7 @@ mod tests {
         fixture.item.context = vec![("../escape.txt".into(), "x".into())];
         let world = world(&[], answering("{}"));
         let never = || false;
-        let error = run(&world.sandbox, &call(&fixture, &never)).unwrap_err();
+        let error = run(&world.sandbox, &call(&fixture, &never)).0.unwrap_err();
         assert!(
             matches!(&error, VmError::Failed(message) if message.contains("plain relative path")),
             "{error:?}"
@@ -1233,7 +1435,9 @@ mod tests {
         let world = world(&[], answering("{}"));
         let cancelled = || true;
         assert_eq!(
-            run(&world.sandbox, &call(&fixture, &cancelled)).unwrap_err(),
+            run(&world.sandbox, &call(&fixture, &cancelled))
+                .0
+                .unwrap_err(),
             VmError::Cancelled
         );
         assert!(world.specs.lock().unwrap().is_empty());
