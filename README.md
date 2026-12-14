@@ -179,15 +179,25 @@ have no recorded prompt, so their spans carry only the answer.
 
 ## Releases
 
-Pushing a tag `v<version>`, where `<version>` is `prompting-time-plugin.json`'s, runs
-`.github/workflows/release.yml`: after every gate in `lint.yml` passes, it builds
-`golem-<version>.tar.gz` with `scripts/build-release` and attaches it and its SHA-256 to the tag's
-GitHub release, which Prompting Time installs from, so the Mac needs neither Rust nor Node. The
-archive holds one folder, `golem-<version>/`: the manifest, `bin/`, `schemas/`, `README.md`,
-`LICENSE`, `libexec/golem` (universal: Apple silicon and Intel), and `page/dist`, the plugin's page,
-with its fonts' license as `fonts-OFL.txt`. Run `scripts/build-release` to build the same archive
-locally in `release/`. `page/package.json` may not install a `file:` package, which the workflow
-checks.
+A release is `golem-<version>.tar.gz` and its SHA-256, attached to the GitHub release of the tag
+`v<version>`, where `<version>` is `prompting-time-plugin.json`'s. Prompting Time installs that
+archive, so the Mac needs neither Rust nor Node. The archive holds one folder, `golem-<version>/`:
+the manifest, `bin/`, `schemas/`, `README.md`, `LICENSE`, `libexec/golem` (universal: Apple silicon
+and Intel), and `page/dist`, the plugin's page, with its fonts' license as `fonts-OFL.txt`.
+
+GitHub Actions are off for this repository, so releases are built on a Mac. After the checks under
+Development pass, at the tagged commit:
+
+```sh
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+git tag v<version> && git push origin v<version>
+scripts/build-release v<version>
+gh release create v<version> --verify-tag --title "Golem <version>" --generate-notes \
+  release/golem-<version>.tar.gz release/golem-<version>.tar.gz.sha256
+```
+
+`page/package.json` may not install a `file:` package. `.github/workflows/release.yml` does the same
+steps if Actions are turned back on.
 
 ## Development
 
