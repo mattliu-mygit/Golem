@@ -1,6 +1,6 @@
 [package]
 name = "golem-eval"
-version = "0.2.0"
+version = "0.3.0"
 description = "Golem's library: Python-identical canonical JSON, the local CLI clients experiment steps call, token counting, and paired statistics."
 edition.workspace = true
 license.workspace = true

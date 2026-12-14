@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "name": "golem",
   "title": "Golem",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Hill-climbs your agent skills: chat with an agent that builds datasets from your past work, runs experiments that compare skill variants, and installs the winner after you confirm.",
   "start": ["bin/golem-run"],
   "prerequisites": [],
