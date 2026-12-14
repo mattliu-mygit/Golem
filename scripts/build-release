@@ -44,9 +44,9 @@ stage="$(trap '' INT TERM HUP; mktemp -d)"
 git archive --format=tar --prefix="$name/" HEAD -- "${files[@]}" | tar -x -C "$stage"
 mkdir -p "$stage/$name/page"
 cp -R page/dist "$stage/$name/page/dist"
-# The page's Katagami fonts come from @prompting-time/ui under the SIL Open Font License, which must
+# The page's Katagami fonts come from solid-ditto under the SIL Open Font License, which must
 # travel with them.
-cp page/node_modules/@prompting-time/ui/fonts/OFL.txt "$stage/$name/page/dist/fonts-OFL.txt"
+cp page/node_modules/solid-ditto/fonts/OFL.txt "$stage/$name/page/dist/fonts-OFL.txt"
 mkdir -p "$stage/$name/libexec"
 lipo -create -output "$stage/$name/libexec/golem" target/aarch64-apple-darwin/release/golem \
   target/x86_64-apple-darwin/release/golem
