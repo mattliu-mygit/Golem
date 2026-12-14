@@ -250,7 +250,7 @@ impl Sandbox {
     fn warm(
         &self,
         provider: Provider,
-        hosts: &[&str],
+        hosts: &[String],
         skill: Option<PathBuf>,
         log: Log,
     ) -> Result<Arc<Warm>, VmError> {
@@ -270,7 +270,7 @@ impl Sandbox {
                     .into_iter()
                     .map(|dir| (dir, SKILL.to_string()))
                     .collect(),
-                allow_hosts: hosts.iter().map(|host| host.to_string()).collect(),
+                allow_hosts: hosts.to_vec(),
                 branchable: true,
             };
             let name = machine_name("warm");
@@ -290,6 +290,37 @@ impl Sandbox {
         }
         Ok(warm)
     }
+}
+
+/// The hosts a machine may reach: the provider's own, then each server the stored login names
+/// in a `*_url` or `*_host` value, since an enterprise account's Devin talks to its own servers
+/// (its model list included) and fails without them.
+fn allowed_hosts(own: &[&str], login: &str) -> Vec<String> {
+    let mut hosts: Vec<String> = own.iter().map(|host| host.to_string()).collect();
+    for line in login.lines() {
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        if !(key.ends_with("_url") || key.ends_with("_host")) {
+            continue;
+        }
+        let value = value.trim().trim_matches(['"', '\'']);
+        let address = value.split_once("://").map_or(value, |(_, rest)| rest);
+        let host = address
+            .split(['/', ':', '?', '#'])
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let plain = host.contains('.')
+            && host
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
+        if plain && !hosts.contains(&host) {
+            hosts.push(host);
+        }
+    }
+    hosts
 }
 
 fn stored_login(provider: Provider) -> Result<String, String> {
@@ -388,6 +419,7 @@ fn branch_and_work(sandbox: &Sandbox, call: &Call) -> Result<Tried, VmError> {
     }
     let inputs = inputs(call.item).map_err(VmError::Failed)?;
     let login = (sandbox.login)(call.provider).map_err(VmError::Failed)?;
+    let hosts = allowed_hosts(hosts, &login);
     let skill = call
         .skill_dir
         .map(|dir| {
@@ -399,7 +431,7 @@ fn branch_and_work(sandbox: &Sandbox, call: &Call) -> Result<Tried, VmError> {
             })
         })
         .transpose()?;
-    let warm = sandbox.warm(call.provider, hosts, skill, call.log)?;
+    let warm = sandbox.warm(call.provider, &hosts, skill, call.log)?;
     if (call.cancelled)() {
         return Err(VmError::Cancelled);
     }
@@ -738,8 +770,11 @@ mod tests {
     type Execs = Arc<Mutex<Vec<(Vec<String>, BTreeMap<String, String>)>>>;
     type Log = Arc<Mutex<Vec<String>>>;
 
-    const LOGIN: &str =
-        "windsurf_api_key = \"s3cret-login\"\napi_server_url = \"https://api.example.com\"\n";
+    /// A stored login naming its own servers, as an enterprise account's does.
+    const LOGIN: &str = "windsurf_api_key = \"s3cret-login\"\n\
+                         api_server_url = \"https://server.example.com\"\n\
+                         devin_webapp_host = \"app.example.com\"\n\
+                         devin_api_url = \"https://api.example.com/v1\"\n";
     const GUEST_LOGIN: &str = "/root/.local/share/devin/credentials.toml";
 
     /// A fake guest's files by path, and which of those paths are symlinks.
@@ -1062,7 +1097,7 @@ mod tests {
     }
 
     #[test]
-    fn a_call_runs_in_a_branch_holding_its_files_and_reaching_only_the_model_api() {
+    fn a_call_runs_in_a_branch_holding_its_files_and_reaching_only_its_agents_servers() {
         let fixture = fixture();
         let world = world(&[], |guest: &mut Guest, prompt: &str| {
             assert_eq!(
@@ -1090,7 +1125,16 @@ mod tests {
             &MachineSpec {
                 memory_mib: Some(4096),
                 volumes: vec![(fixture.skill.canonicalize().unwrap(), "/skill".into())],
-                allow_hosts: DEVIN_HOSTS.iter().map(|host| host.to_string()).collect(),
+                // Devin's own hosts, then the servers the login names.
+                allow_hosts: [
+                    "api.devin.ai",
+                    "app.devin.ai",
+                    "server.example.com",
+                    "app.example.com",
+                    "api.example.com"
+                ]
+                .map(String::from)
+                .to_vec(),
                 branchable: true,
             }
         );
