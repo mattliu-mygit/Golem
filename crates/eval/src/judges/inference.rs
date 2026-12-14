@@ -89,12 +89,15 @@ pub fn json_output_contract_messages(messages: &[Message], spec: &JsonSchemaSpec
     found
 }
 
-/// `schema` without the keywords strict structured output rejects: W&B, OpenAI, and Codex all
-/// refuse `uniqueItems`. Callers that need unique items check the parsed answer themselves.
+/// `schema` as strict structured output takes it: W&B, OpenAI, and Codex all refuse
+/// `uniqueItems`, which callers that need unique items check in the parsed answer themselves,
+/// and require every object schema to set `additionalProperties`, which becomes false where a
+/// schema leaves it out (Codex refuses Golem's default draft schema otherwise).
 pub fn strict_compatible_schema(schema: &Value) -> Value {
     match schema {
-        Value::Object(map) => Value::Object(
-            map.iter()
+        Value::Object(map) => {
+            let mut strict: Map<String, Value> = map
+                .iter()
                 .filter(|(k, _)| *k != "uniqueItems")
                 .map(|(k, v)| {
                     // `properties` maps names to schemas; a property may be named `uniqueItems`.
@@ -109,8 +112,12 @@ pub fn strict_compatible_schema(schema: &Value) -> Value {
                     };
                     (k.clone(), v)
                 })
-                .collect(),
-        ),
+                .collect();
+            if strict.contains_key("properties") && !strict.contains_key("additionalProperties") {
+                strict.insert("additionalProperties".into(), Value::Bool(false));
+            }
+            Value::Object(strict)
+        }
         Value::Array(items) => Value::Array(items.iter().map(strict_compatible_schema).collect()),
         other => other.clone(),
     }
@@ -242,4 +249,40 @@ pub fn explicit_schema_rejection_reason(text: &str) -> Option<String> {
         return None;
     }
     Some(bounded())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_strict_schema_closes_every_object_that_doesnt_say_and_drops_unique_items() {
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "reply": {"type": "string"},
+                "tags": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+                "meta": {"type": "object", "properties": {"n": {"type": "number"}}},
+                "open": {"type": "object", "properties": {}, "additionalProperties": true},
+            },
+            "required": ["reply"],
+        });
+
+        assert_eq!(
+            strict_compatible_schema(&schema),
+            json!({
+                "type": "object",
+                "properties": {
+                    "reply": {"type": "string"},
+                    "tags": {"type": "array", "items": {"type": "string"}},
+                    "meta": {"type": "object", "properties": {"n": {"type": "number"}},
+                             "additionalProperties": false},
+                    "open": {"type": "object", "properties": {}, "additionalProperties": true},
+                },
+                "required": ["reply"],
+                "additionalProperties": false,
+            })
+        );
+    }
 }
