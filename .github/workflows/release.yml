@@ -28,6 +28,8 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24.12.0
+          # No dependency cache: a cache another run wrote must not reach a release.
+          package-manager-cache: false
 
       # A file: package, such as a local @prompting-time/ui tarball, isn't on this runner.
       - name: Check that the page's packages come from npm
