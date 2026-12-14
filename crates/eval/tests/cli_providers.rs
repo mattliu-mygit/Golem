@@ -301,11 +301,18 @@ fn cancelling_stops_the_cli_and_its_children_at_once() {
     );
     let judge = std::sync::Arc::new(judge);
     let cancelling = judge.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(300));
+    let child_file = folder.path().join("child");
+    // Cancels once the CLI has written its child's PID, which a fixed delay can miss under load.
+    let cancelled_at = std::thread::spawn(move || {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while std::fs::read_to_string(&child_file).map_or(true, |pid| pid.trim().is_empty())
+            && std::time::Instant::now() < deadline
+        {
+            std::thread::sleep(Duration::from_millis(10));
+        }
         cancelling.cancel.store(true, Ordering::SeqCst);
+        std::time::Instant::now()
     });
-    let started = std::time::Instant::now();
 
     let found = judge.chat_json(
         "claude-opus-5",
@@ -315,12 +322,9 @@ fn cancelling_stops_the_cli_and_its_children_at_once() {
         None,
     );
 
+    let stopped_after = cancelled_at.join().unwrap().elapsed();
     assert!(matches!(found, Err(CliError::Cancelled)), "{found:?}");
-    assert!(
-        started.elapsed() < Duration::from_secs(2),
-        "{:?}",
-        started.elapsed()
-    );
+    assert!(stopped_after < Duration::from_secs(2), "{stopped_after:?}");
     let child = std::fs::read_to_string(folder.path().join("child")).unwrap();
     std::thread::sleep(Duration::from_millis(100));
     let alive = std::process::Command::new("kill")
