@@ -198,7 +198,9 @@ Commands exit 2 on a configuration error and 1 on any other error.
   fetch, MCP), and its prompt opens by saying it has no tools, because a denied
   tool request ends the turn with no answer. It starts from an empty workspace folder of its own with the prompt in a file
   outside it, and each call's session is deleted when the call ends, a call a timeout or cancel kills included. Devin still
-  loads plugins its account's team manages; the deny rules block their tools.
+  loads plugins its account's team manages and offers tools the deny rules can't name, such as
+  `skill` and `ask_user_question`, so the config also turns subagents and personal plugins off
+  and a `PreToolUse` hook rejects every tool call.
   Cursor's `agent`, for experiment steps only, runs `agent -p` in read-only ask
   mode with auto-update off and a `HOME` and empty workspace of the call's own: the home links only
   Cursor's stored login and holds the user's `cli-config.json` with permissions

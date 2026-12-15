@@ -107,12 +107,20 @@ pub const CODEX_CONFINED_ARGS: [&str; 13] = [
 ];
 
 /// Devin's judge config denies every tool; `setup_complete` keeps its first-run banner off
-/// stdout.
+/// stdout. Permission rules name only Devin's file, shell, fetch, and MCP tools, so it also turns
+/// subagents off, skips the account's personal plugins, and blocks every other tool call, such as
+/// `skill` (which would load a team plugin's skill into the answer) or `ask_user_question`, with a
+/// hook; the model sees the hook's reason and answers without tools.
 pub fn devin_judge_config() -> Value {
     json!({
         "version": 1,
         "shell": {"setup_complete": true},
+        "subagents_enabled": false,
+        "read_config_from": {"cloud": false},
         "permissions": {"deny": ["read", "edit", "grep", "glob", "exec", "Fetch(*)", "mcp__*"]},
+        "hooks": {"PreToolUse": [{"matcher": ".*", "hooks": [
+            {"type": "command", "command": "echo 'This call has no tools.' >&2; exit 2"},
+        ]}]},
     })
 }
 
