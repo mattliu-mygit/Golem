@@ -200,7 +200,7 @@ Commands exit 2 on a configuration error and 1 on any other error.
   outside it, and each call's session is deleted when the call ends, a call a timeout or cancel kills included. Devin still
   loads plugins its account's team manages; the deny rules block their tools.
   Cursor's `agent`, for experiment steps only, runs `agent -p` in read-only ask
-  mode with a `HOME` and empty workspace of the call's own: the home links only
+  mode with auto-update off and a `HOME` and empty workspace of the call's own: the home links only
   Cursor's stored login and holds the user's `cli-config.json` with permissions
   denying every tool, the prompt opens with the same no-tools line, and the
   call's folder is deleted when the call ends.

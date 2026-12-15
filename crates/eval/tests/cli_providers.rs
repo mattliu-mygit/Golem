@@ -510,7 +510,8 @@ fn a_cursor_call_runs_read_only_in_a_home_and_workspace_of_its_own_and_leaves_no
             "gemini-4-neon",
             "--mode",
             "ask",
-            "--trust"
+            "--trust",
+            "--disable-auto-update"
         ]
     );
     let env: Vec<&str> = call["env"]

@@ -512,7 +512,10 @@ fn attempt(paths: &Paths, provider: Provider, call: &Call) -> std::io::Result<At
             env.insert("HOME".into(), home.display().to_string());
             // The legacy Cursor CLI (`cursor-agent update --channel cursor`): Grok Build's CLI refuses
             // accounts whose Cursor team isn't unified with Grok Build. Ask mode is read-only, and
-            // the prompt goes on stdin, so its length never meets the argument limit.
+            // the prompt goes on stdin, so its length never meets the argument limit. Auto-update is
+            // off: the call's fresh home has no installed version, so the CLI would download one
+            // into it every call and start it in a process group of its own, which outlives the
+            // call and rewrites the deleted folder.
             let argv = strings(&[
                 "agent",
                 "-p",
@@ -523,6 +526,7 @@ fn attempt(paths: &Paths, provider: Provider, call: &Call) -> std::io::Result<At
                 "--mode",
                 "ask",
                 "--trust",
+                "--disable-auto-update",
             ]);
             Attempt {
                 argv,
