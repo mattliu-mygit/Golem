@@ -125,8 +125,13 @@ fn stage_files(
     let dataset = experiment.plan["dataset"]
         .as_str()
         .ok_or("the plan names no dataset")?;
-    // As Plan::dataset_dir reads it, so a "~/" dataset is the home folder's.
-    copy_tree(&crate::state::expand_user(dataset), &stage.join("dataset"))
+    // As Plan::dataset_dir reads it, so a "~/" dataset is the home folder's. Its links stay
+    // links, as the skills' do: dataset::load reads no file outside the folder, so a link out of
+    // it pulls nothing the experiment read into the archive, and a link to its own folder can't
+    // nest it.
+    let dataset = crate::state::expand_user(dataset);
+    super::snapshot::copy_dir(&dataset, &stage.join("dataset"))
+        .map_err(|e| format!("copying {}: {e}", dataset.display()))
 }
 
 /// Archives hold every prompt and transcript, so only the user may read the archives folder
@@ -142,18 +147,9 @@ fn lines(values: impl Iterator<Item = Value>) -> String {
 }
 
 /// Copies a file, or a folder and everything in it, following symlinks; files already at the
-/// destination are replaced. A link that points at nothing, such as a dataset's link to a file
-/// since deleted, is copied as the link, so it can't fail the archive.
+/// destination are replaced.
 fn copy_tree(source: &Path, target: &Path) -> Result<(), String> {
     let failed = |error: std::io::Error| format!("copying {}: {error}", source.display());
-    if !source.exists() && source.is_symlink() {
-        if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent).map_err(failed)?;
-        }
-        let _ = std::fs::remove_file(target);
-        let link = std::fs::read_link(source).map_err(failed)?;
-        return std::os::unix::fs::symlink(link, target).map_err(failed);
-    }
     if !source.is_dir() {
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent).map_err(failed)?;
@@ -425,6 +421,26 @@ mod tests {
         assert!(
             !members.iter().any(|m| m.ends_with("private.md")),
             "{members:?}"
+        );
+    }
+
+    #[test]
+    fn a_dataset_link_is_archived_as_the_link() {
+        let fixture = Fixture::new();
+        let dataset = fixture.state.parent().unwrap().join("shared/data-v5");
+        std::os::unix::fs::symlink(".", dataset.join("self")).unwrap();
+
+        write(&fixture.store, &fixture.state, &fixture.id).unwrap();
+
+        let members = fixture.members();
+        assert!(members.contains(&"dataset/self".to_string()), "{members:?}");
+        assert!(
+            !members.iter().any(|m| m.starts_with("dataset/self/")),
+            "{members:?}"
+        );
+        assert_eq!(
+            fixture.member("dataset/answers/i1.json"),
+            r#"{"id": "i1", "real": "ship"}"#
         );
     }
 

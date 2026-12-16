@@ -1018,9 +1018,10 @@ fn run_process(
 /// failures read as they do without one: Claude's and Cursor's last line is the `result`
 /// envelope `--output-format json` prints; Codex's answer is its last agent message once its
 /// turn completed. A stream
-/// without that keeps its text for the failure diagnostic, but for its `user` events: Cursor
-/// echoes the prompt as one, JSON-escaped where the diagnostic can't strip it, and a prompt that
-/// says "rate limit" or "timeout" would make a failure look worth retrying.
+/// without that keeps, for the failure diagnostic, its lines that are no event, such as the CLI's
+/// own error, and its `error` and `turn.failed` events: the rest, the prompt Cursor echoes as a
+/// `user` event and the model's thinking and messages, can say "rate limit" or "timeout" and
+/// make a failure look worth retrying.
 fn streamed_output(provider: Provider, stdout: &str) -> String {
     let events = stdout
         .lines()
@@ -1054,7 +1055,9 @@ fn streamed_output(provider: Provider, stdout: &str) -> String {
         stdout
             .lines()
             .filter(|line| {
-                serde_json::from_str::<Value>(line).map_or(true, |event| event["type"] != "user")
+                serde_json::from_str::<Value>(line).map_or(true, |event| {
+                    event["type"] == "error" || event["type"] == "turn.failed"
+                })
             })
             .map(|line| format!("{line}\n"))
             .collect()
@@ -1506,10 +1509,18 @@ mod tests {
             {"type": "text", "text": "Retry on a rate limit or a timeout."}]}});
         let stdout = format!("{{\"type\":\"system\",\"subtype\":\"init\"}}\n{echo}\n");
         let output = streamed_output(Provider::Cursor, &stdout);
-        assert!(output.contains("init"), "{output}");
         assert!(
             !is_retryable(&failure_diagnostic(&output, "", "")),
             "{output}"
+        );
+        // Nor does the model's own thinking, which can paraphrase the prompt; a line that isn't
+        // an event, such as the CLI's own error, stays.
+        let thinking =
+            serde_json::json!({"type": "thinking", "text": "about 500 lines of timeout handling"});
+        let stdout = format!("{thinking}\nError: usage limit reached\n");
+        assert_eq!(
+            streamed_output(Provider::Cursor, &stdout),
+            "Error: usage limit reached\n"
         );
     }
 
