@@ -368,6 +368,29 @@ mod tests {
     }
 
     #[test]
+    fn the_archives_events_read_oldest_first() {
+        let fixture = Fixture::new();
+        fixture
+            .store
+            .append_event(&fixture.id, "archived", "Archived", &json!({}))
+            .unwrap();
+
+        write(&fixture.store, &fixture.state, &fixture.id).unwrap();
+
+        let phases: Vec<String> = fixture
+            .member("events.jsonl")
+            .lines()
+            .map(|line| {
+                serde_json::from_str::<Value>(line).unwrap()["phase"]
+                    .as_str()
+                    .unwrap()
+                    .to_string()
+            })
+            .collect();
+        assert_eq!(phases, ["done", "archived"]);
+    }
+
+    #[test]
     fn only_the_user_can_read_the_archives() {
         use std::os::unix::fs::PermissionsExt;
         let fixture = Fixture::new();
