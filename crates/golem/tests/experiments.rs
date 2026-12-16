@@ -1234,6 +1234,83 @@ fn a_call_whose_answers_never_fit_still_counts_the_usage_its_tries_reported() {
 }
 
 #[test]
+fn an_experiment_cancelled_while_the_daemon_is_stopped_is_archived_when_a_daemon_starts() {
+    let world = World::new();
+    world.touch("gate-draft-i1-labeled");
+    let daemon = world.daemon();
+    world.start();
+    let transcripts = world
+        .plugin
+        .state()
+        .join("experiments")
+        .join(ID)
+        .join("transcripts");
+    world.wait_for("a draft's transcript and the held draft", || {
+        transcripts.exists() && world.bin.join("inflight-draft-i1-labeled").exists()
+    });
+    stop(daemon);
+    world.plugin.run(&["experiment-cancel", "--item", ID]);
+    assert_eq!(world.status(), "cancelled");
+    std::fs::remove_file(world.bin.join("gate-draft-i1-labeled")).unwrap();
+
+    let daemon = world.daemon();
+    world.wait_for("the archive", || !world.details("archived").is_empty());
+    stop(daemon);
+    assert!(
+        world
+            .plugin
+            .state()
+            .join("archives")
+            .join(format!("{ID}.tar.xz"))
+            .exists()
+    );
+    assert!(!transcripts.exists());
+}
+
+#[test]
+fn an_archive_says_whether_the_dataset_changed_since_the_experiment_pinned_it() {
+    let archived_record = |world: &World| -> Value {
+        let archive = world
+            .plugin
+            .state()
+            .join("archives")
+            .join(format!("{ID}.tar.xz"));
+        let out = std::process::Command::new("/usr/bin/tar")
+            .arg("-xOJf")
+            .arg(&archive)
+            .arg("./experiment.json")
+            .output()
+            .unwrap();
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    let world = World::new();
+    let daemon = world.daemon();
+    world.start();
+    world.wait_for("the archive", || !world.details("archived").is_empty());
+    stop(daemon);
+    assert_eq!(archived_record(&world)["dataset_changed"], json!(false));
+
+    // Edited while the drafts ran, the archive holds the dataset as it is now, which the judges
+    // didn't all compare against, and says so.
+    let world = World::new();
+    world.touch("gate-draft-i1-labeled");
+    let daemon = world.daemon();
+    world.start();
+    world.wait_for("the held draft", || {
+        world.bin.join("inflight-draft-i1-labeled").exists()
+    });
+    let answer = world.plugin.folder.path().join("data/answers/i1.json");
+    let edited = std::fs::read_to_string(&answer)
+        .unwrap()
+        .replace('}', ", \"edited\": true}");
+    std::fs::write(&answer, edited).unwrap();
+    std::fs::remove_file(world.bin.join("gate-draft-i1-labeled")).unwrap();
+    world.wait_for("the archive", || !world.details("archived").is_empty());
+    stop(daemon);
+    assert_eq!(archived_record(&world)["dataset_changed"], json!(true));
+}
+
+#[test]
 fn cancelling_an_experiment_stops_its_call_in_flight() {
     let world = World::new();
     world.touch("gate-draft-i1-labeled");

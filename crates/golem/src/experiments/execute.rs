@@ -215,11 +215,36 @@ pub fn run(store: &ExperimentStore, id: &str, cancel: &AtomicBool) {
 }
 
 /// What runs once an experiment has ended (done, failed, or cancelled; not paused): the
-/// optional OpenTelemetry export, then the archive, whose failure leaves the loose transcripts:
-/// a resumed failed or cancelled experiment packs them at its next end, and a done one, which
-/// can't be resumed, keeps them loose.
+/// optional OpenTelemetry export, then the archive, whose failure leaves the loose transcripts
+/// for the next daemon start to pack (archive_ended).
 fn ended(store: &ExperimentStore, id: &str) {
     crate::telemetry::export_experiment(store, id);
+    archive(store, id);
+}
+
+/// Packs every ended experiment that still has loose transcripts, as the daemon starts: one
+/// cancelled while no daemon ran, or while it was paused, which never ran `ended`, and one whose
+/// archive failed.
+pub fn archive_ended(store: &ExperimentStore) {
+    let experiments = match store.list() {
+        Ok(experiments) => experiments,
+        Err(error) => {
+            eprintln!("golem daemon: listing experiments to archive: {error}");
+            return;
+        }
+    };
+    for experiment in experiments {
+        let id = &experiment.experiment_id;
+        if matches!(experiment.status.as_str(), "done" | "failed" | "cancelled")
+            && super::actions::folder(id).join("transcripts").is_dir()
+        {
+            archive(store, id);
+        }
+    }
+}
+
+/// Packs the ended experiment `id`, with an event saying how that went.
+fn archive(store: &ExperimentStore, id: &str) {
     match archive::write(store, &crate::state::state_dir(), id) {
         Ok(archived) => {
             let path = archived.path.display().to_string();

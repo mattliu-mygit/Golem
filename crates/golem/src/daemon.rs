@@ -269,6 +269,7 @@ impl Daemon {
 /// under way ending with an error, and the chats they were deleting are deleted.
 fn recover(experiment_store: &ExperimentStore, chats: &ChatStore) {
     experiments::execute::recover(experiment_store);
+    experiments::execute::archive_ended(experiment_store);
     match chats.recover() {
         Ok(released) => {
             for id in released {

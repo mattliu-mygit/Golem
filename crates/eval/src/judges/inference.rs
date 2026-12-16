@@ -4,7 +4,7 @@
 
 use std::sync::LazyLock;
 
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::canonical_json::{Style, dumps};
@@ -120,6 +120,111 @@ pub fn strict_compatible_schema(schema: &Value) -> Value {
         }
         Value::Array(items) => Value::Array(items.iter().map(strict_compatible_schema).collect()),
         other => other.clone(),
+    }
+}
+
+/// `schema` as Codex's strict mode takes it: strict_compatible_schema, with every property of an
+/// object listed in `required`, which Codex also demands, and each the schema left optional allowed
+/// to be null, so a step whose schema has optional fields runs on Codex. drop_optional_nulls takes
+/// those nulls out of the answer again.
+pub fn codex_strict_schema(schema: &Value) -> Value {
+    all_required(&strict_compatible_schema(schema))
+}
+
+fn all_required(schema: &Value) -> Value {
+    match schema {
+        Value::Object(map) => {
+            let mut out: Map<String, Value> = map
+                .iter()
+                .map(|(k, v)| {
+                    let v = match (k.as_str(), v) {
+                        ("properties", Value::Object(properties)) => Value::Object(
+                            properties
+                                .iter()
+                                .map(|(name, s)| (name.clone(), all_required(s)))
+                                .collect(),
+                        ),
+                        _ => all_required(v),
+                    };
+                    (k.clone(), v)
+                })
+                .collect();
+            if let Some(Value::Object(properties)) = out.get("properties").cloned() {
+                let required = required_names(map);
+                let mut names: Vec<String> = properties.keys().cloned().collect();
+                names.sort();
+                let properties: Map<String, Value> = properties
+                    .into_iter()
+                    .map(|(name, s)| {
+                        let s = if required.contains(&name) {
+                            s
+                        } else {
+                            nullable(s)
+                        };
+                        (name, s)
+                    })
+                    .collect();
+                out.insert("properties".into(), Value::Object(properties));
+                out.insert("required".into(), json!(names));
+            }
+            Value::Object(out)
+        }
+        Value::Array(items) => Value::Array(items.iter().map(all_required).collect()),
+        other => other.clone(),
+    }
+}
+
+/// The names an object schema's `required` lists.
+fn required_names(schema: &Map<String, Value>) -> Vec<String> {
+    schema
+        .get("required")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|name| name.as_str().map(str::to_string))
+        .collect()
+}
+
+/// `schema` that also allows null: "null" added to its type, or, for one with no type, such as an
+/// enum, either it or null.
+fn nullable(schema: Value) -> Value {
+    let mut schema = schema;
+    match schema.get_mut("type") {
+        Some(Value::String(kind)) if kind == "null" => {}
+        Some(kind @ Value::String(_)) => *kind = json!([kind.clone(), "null"]),
+        Some(Value::Array(kinds)) => {
+            if !kinds.contains(&json!("null")) {
+                kinds.push(json!("null"));
+            }
+        }
+        _ => return json!({"anyOf": [schema, {"type": "null"}]}),
+    }
+    schema
+}
+
+/// Takes out of `answer` each null `schema` left optional, which codex_strict_schema let Codex give
+/// for a field it would have left out, so the answer reads as the schema meant it.
+pub fn drop_optional_nulls(answer: &mut Map<String, Value>, schema: &Value) {
+    let Some(properties) = schema.get("properties").and_then(Value::as_object) else {
+        return;
+    };
+    let required = schema.as_object().map(required_names).unwrap_or_default();
+    answer.retain(|name, value| !value.is_null() || required.contains(name));
+    for (name, value) in answer.iter_mut() {
+        let Some(property) = properties.get(name) else {
+            continue;
+        };
+        match value {
+            Value::Object(inner) => drop_optional_nulls(inner, property),
+            Value::Array(items) => {
+                if let Some(item) = property.get("items") {
+                    for inner in items.iter_mut().filter_map(Value::as_object_mut) {
+                        drop_optional_nulls(inner, item);
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 }
 
@@ -255,6 +360,49 @@ pub fn explicit_schema_rejection_reason(text: &str) -> Option<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn codex_gets_optional_fields_as_required_but_nullable_and_their_nulls_are_dropped() {
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "reply": {"type": "string"},
+                "why": {"type": "string"},
+                "tags": {"type": ["array"], "items": {"type": "string"}},
+                "verdict": {"enum": ["ship", "hold"]},
+                "meta": {"type": "object", "properties": {"n": {"type": "number"}, "m": {"type": "number"}},
+                         "required": ["n"]},
+            },
+            "required": ["reply"],
+        });
+        assert_eq!(
+            codex_strict_schema(&schema),
+            json!({
+                "type": "object",
+                "properties": {
+                    "reply": {"type": "string"},
+                    "why": {"type": ["string", "null"]},
+                    "tags": {"type": ["array", "null"], "items": {"type": "string"}},
+                    "verdict": {"anyOf": [{"enum": ["ship", "hold"]}, {"type": "null"}]},
+                    "meta": {"type": ["object", "null"],
+                             "properties": {"n": {"type": "number"}, "m": {"type": ["number", "null"]}},
+                             "required": ["m", "n"], "additionalProperties": false},
+                },
+                "required": ["meta", "reply", "tags", "verdict", "why"],
+                "additionalProperties": false,
+            })
+        );
+        let mut answer = json!({"reply": "Ship it", "why": null, "tags": null, "verdict": "ship",
+                                "meta": {"n": 1, "m": null}})
+        .as_object()
+        .unwrap()
+        .clone();
+        drop_optional_nulls(&mut answer, &schema);
+        assert_eq!(
+            Value::Object(answer),
+            json!({"reply": "Ship it", "verdict": "ship", "meta": {"n": 1}})
+        );
+    }
 
     #[test]
     fn a_strict_schema_closes_every_object_that_doesnt_say_and_drops_unique_items() {

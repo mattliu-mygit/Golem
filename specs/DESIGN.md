@@ -47,7 +47,8 @@ Golem neither reads nor writes the CoreWeave Evaluations service.
 - **Experiments** pin the plan and copies of each arm's skill folder when they start, record every
   call as it ends, and on resume rerun only the calls that hadn't succeeded. A step with
   `"tools": true` runs each call in a copy-on-write branch of a warm Smol machine that sees only the
-  call's files and reaches only its provider's API hosts and the servers its stored login names.
+  call's files and reaches only its provider's API hosts and the servers its stored login names in `api_server_url`,
+  `devin_webapp_host`, and `devin_api_url`.
 - **Chats** are ACP sessions with the agent the `chat_harness` setting names; the agent drives
   experiments with the `hill-climb` skill, and `experiment-new` links the experiments it creates to
   the chat.

@@ -110,7 +110,9 @@ still hold retired settings (`target_registry`, `alert_webhook`, `port`, `ces`, 
 skips them and drops them at the next save. Each experiment's dataset and arm skills live in
 `<state>/experiments/<id>/`, and each chat's working folder in `<state>/chats/<id>/`. An ended
 experiment is packed into `<state>/archives/<id>.tar.xz`, which holds every prompt and transcript,
-so only you can read it.
+so only you can read it; its `experiment.json` says `dataset_changed: true` when the dataset it copies
+no longer matches the one the experiment pinned. One that ended while no daemon ran, such as one
+cancelled then, is packed when a daemon starts.
 
 Only one daemon may use a run database, so stop a `libexec/golem daemon` you started yourself
 before Prompting Time starts Golem on the same database.
@@ -134,7 +136,8 @@ A plan names its arms, one `draft` step and one `judge` step (each on `cursor`, 
 or `devin`), the primary metric, and optionally a `compare` block that ranks judge models instead of
 arms. Steps use no tools, except a Devin draft or custom step that sets `"tools": true`, which runs
 each call in its own Smol machine with only that call's files reachable, and only its provider's API
-hosts and the servers its stored login names. The
+hosts and the servers its stored login names in `api_server_url`, `devin_webapp_host`, and
+`devin_api_url`. The
 experiment starts one warm machine per arm's skill folder and gives each call a copy-on-write
 branch of it, deleted when the call ends, so a call starts in about a second rather than the tens
 of seconds creating a machine from the image takes; this needs Smol CLI 1.35.0 or newer, the first release whose allowed-hosts limit holds for a machine made from the runtime. The skill has the full plan

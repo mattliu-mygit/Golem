@@ -75,6 +75,17 @@ fn stage_files(
         .ok_or_else(|| format!("no experiment {id}"))?;
     let calls = store.finished_calls(id).map_err(|e| e.to_string())?;
     let (events, _) = store.events(id, EVENT_LIMIT).map_err(|e| e.to_string())?;
+    // Whether the dataset the archive copies now still has the digest the experiment pinned, so a
+    // reader knows whether its answers are the ones the judges compared against; null when it never
+    // pinned one.
+    let dataset_changed = experiment.pinned_plan.as_ref().and_then(|pinned| {
+        let digest = pinned["dataset_sha256"].as_str()?;
+        let plan = super::plan::Plan::parse(&pinned["plan"]).ok()?;
+        let now = super::dataset::load(&plan)
+            .ok()
+            .map(|dataset| dataset.sha256);
+        Some(now.as_deref() != Some(digest))
+    });
     let record = json!({
         "experiment_id": experiment.experiment_id,
         "status": experiment.status,
@@ -85,6 +96,7 @@ fn stage_files(
         "progress": experiment.progress,
         "result": experiment.result,
         "error": experiment.error,
+        "dataset_changed": dataset_changed,
     });
     let calls = calls.iter().map(|call| {
         json!({

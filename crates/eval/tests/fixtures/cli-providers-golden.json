@@ -377,7 +377,7 @@
      ],
      "cwd": "<TMP>/home/.codex-judge/sandbox\n",
      "stdin": "You rate agent sessions.\nBe strict. 😀\n\nREQUIRED_JSON_SCHEMA:\n{\"additionalProperties\":false,\"properties\":{\"note\":{\"description\":\"ünïcode — 日本\",\"type\":\"string\"},\"score\":{\"type\":\"number\"},\"tags\":{\"items\":{\"type\":\"string\"},\"type\":\"array\",\"uniqueItems\":true}},\"required\":[\"score\"],\"type\":\"object\"}\nCANONICAL_JSON_EXAMPLE_1:\n{\"note\":\"é\",\"score\":0.5,\"tags\":[\"a\"]}\n\nRate this turn:\n$ pytest -q\n12 passed",
-     "schema": "{\"type\": \"object\", \"properties\": {\"score\": {\"type\": \"number\"}, \"tags\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}}, \"note\": {\"type\": \"string\", \"description\": \"\\u00fcn\\u00efcode \\u2014 \\u65e5\\u672c\"}}, \"required\": [\"score\"], \"additionalProperties\": false}",
+     "schema": "{\"type\": \"object\", \"properties\": {\"score\": {\"type\": \"number\"}, \"tags\": {\"type\": [\"array\", \"null\"], \"items\": {\"type\": \"string\"}}, \"note\": {\"type\": [\"string\", \"null\"], \"description\": \"\\u00fcn\\u00efcode \\u2014 \\u65e5\\u672c\"}}, \"required\": [\"note\", \"score\", \"tags\"], \"additionalProperties\": false}",
      "home": ".\n",
      "links": ""
     }
@@ -579,7 +579,7 @@
      ],
      "cwd": "<TMP>/home/.codex-judge/sandbox\n",
      "stdin": "You rate agent sessions.\nBe strict. 😀\n\nREQUIRED_JSON_SCHEMA:\n{\"additionalProperties\":false,\"properties\":{\"note\":{\"description\":\"ünïcode — 日本\",\"type\":\"string\"},\"score\":{\"type\":\"number\"},\"tags\":{\"items\":{\"type\":\"string\"},\"type\":\"array\",\"uniqueItems\":true}},\"required\":[\"score\"],\"type\":\"object\"}\nCANONICAL_JSON_EXAMPLE_1:\n{\"note\":\"é\",\"score\":0.5,\"tags\":[\"a\"]}\n\nRate this turn:\n$ pytest -q\n12 passed",
-     "schema": "{\"type\": \"object\", \"properties\": {\"score\": {\"type\": \"number\"}, \"tags\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}}, \"note\": {\"type\": \"string\", \"description\": \"\\u00fcn\\u00efcode \\u2014 \\u65e5\\u672c\"}}, \"required\": [\"score\"], \"additionalProperties\": false}",
+     "schema": "{\"type\": \"object\", \"properties\": {\"score\": {\"type\": \"number\"}, \"tags\": {\"type\": [\"array\", \"null\"], \"items\": {\"type\": \"string\"}}, \"note\": {\"type\": [\"string\", \"null\"], \"description\": \"\\u00fcn\\u00efcode \\u2014 \\u65e5\\u672c\"}}, \"required\": [\"note\", \"score\", \"tags\"], \"additionalProperties\": false}",
      "home": ".\n",
      "links": ""
     },

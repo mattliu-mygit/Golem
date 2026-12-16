@@ -1151,18 +1151,24 @@ impl CliJudge {
             stream: transcript.is_some() && self.provider != Provider::Devin,
         };
         let found = match self.invoke(&call, activity, transcript) {
-            Ok((parsed, content, raw, count)) => Ok((
-                parsed,
-                content,
-                raw,
-                count,
-                if schema.is_some() {
-                    "json_schema"
-                } else {
-                    "json_object"
-                },
-                None,
-            )),
+            Ok((mut parsed, content, raw, count)) => {
+                // The nulls Codex gave for fields the schema left optional.
+                if let (Some(spec), true) = (schema, self.provider.schema_file()) {
+                    super::inference::drop_optional_nulls(&mut parsed, &spec.schema);
+                }
+                Ok((
+                    parsed,
+                    content,
+                    raw,
+                    count,
+                    if schema.is_some() {
+                        "json_schema"
+                    } else {
+                        "json_object"
+                    },
+                    None,
+                ))
+            }
             Err(CliError::SchemaUnsupported { request_count }) if schema.is_some() => {
                 let plain = Call {
                     schema: None,
@@ -1209,7 +1215,8 @@ impl CliJudge {
         ))
     }
 
-    /// Writes Codex's output schema inside the confined workspace; removed when the call ends.
+    /// Writes Codex's output schema inside the confined workspace, as its strict mode takes it
+    /// (codex_strict_schema); removed when the call ends.
     fn write_schema_file(&self, spec: &JsonSchemaSpec) -> std::io::Result<PathBuf> {
         let file = tempfile::Builder::new()
             .prefix(".judge-output-schema-")
@@ -1218,7 +1225,7 @@ impl CliJudge {
         let (mut stream, path) = file.keep().map_err(|e| e.error)?;
         stream.write_all(
             dumps(
-                &super::inference::strict_compatible_schema(&spec.schema),
+                &super::inference::codex_strict_schema(&spec.schema),
                 &PY_DUMPS,
             )
             .as_bytes(),

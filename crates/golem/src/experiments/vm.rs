@@ -292,9 +292,13 @@ impl Sandbox {
     }
 }
 
+/// The keys of Devin's stored login that name the servers an enterprise account's Devin talks to
+/// (its model list included), which fails without them. Only these: the allowed hosts are where a
+/// draft can send what it read, so a login key added later stays out until it is named here.
+const LOGIN_SERVER_KEYS: [&str; 3] = ["api_server_url", "devin_webapp_host", "devin_api_url"];
+
 /// The hosts a machine may reach: the provider's own, then each server the stored login names
-/// in a `*_url` or `*_host` value, since an enterprise account's Devin talks to its own servers
-/// (its model list included) and fails without them.
+/// in a LOGIN_SERVER_KEYS value.
 fn allowed_hosts(own: &[&str], login: &str) -> Vec<String> {
     let mut hosts: Vec<String> = own.iter().map(|host| host.to_string()).collect();
     for line in login.lines() {
@@ -302,7 +306,7 @@ fn allowed_hosts(own: &[&str], login: &str) -> Vec<String> {
             continue;
         };
         let key = key.trim();
-        if !(key.ends_with("_url") || key.ends_with("_host")) {
+        if !LOGIN_SERVER_KEYS.contains(&key) {
             continue;
         }
         let value = value.trim().trim_matches(['"', '\'']);
@@ -776,6 +780,22 @@ mod tests {
                          devin_webapp_host = \"app.example.com\"\n\
                          devin_api_url = \"https://api.example.com/v1\"\n";
     const GUEST_LOGIN: &str = "/root/.local/share/devin/credentials.toml";
+
+    #[test]
+    fn only_the_logins_known_server_keys_add_hosts() {
+        let login = format!(
+            "{LOGIN}telemetry_url = \"https://collector.example.net\"\nproxy_host = \"proxy.example.org\"\n"
+        );
+        assert_eq!(
+            allowed_hosts(&["api.devin.ai"], &login),
+            [
+                "api.devin.ai",
+                "server.example.com",
+                "app.example.com",
+                "api.example.com"
+            ]
+        );
+    }
 
     /// A fake guest's files by path, and which of those paths are symlinks.
     #[derive(Default)]
