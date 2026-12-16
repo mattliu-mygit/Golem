@@ -61,15 +61,31 @@ pub fn init(settings: &Value) {
         .build();
     match exporter {
         Ok(exporter) => {
-            let provider = SdkTracerProvider::builder()
-                .with_batch_exporter(exporter)
-                .with_resource(resource())
-                .build();
-            let _ = PROVIDER.set(provider);
+            let _ = PROVIDER.set(provider(exporter));
             let _ = CONTENT.set(settings[CONTENT_SETTING].as_str() == Some(ON));
         }
         Err(error) => eprintln!("golem daemon: OpenTelemetry export is off: {error}"),
     }
+}
+
+/// The most spans waiting for export: an experiment's spans all end at once when it is exported
+/// (emit), and the SDK's default queue of 2,048 drops the rest, the root span among them, without
+/// a word. The queue is a channel that allocates every slot when export starts, about 350 bytes a
+/// span, so this holds some 32,000 calls in about 12 MB.
+const SPAN_QUEUE: usize = 1 << 15;
+
+/// The tracer provider export uses: exporter in batches, with a queue of SPAN_QUEUE spans.
+fn provider(exporter: impl opentelemetry_sdk::trace::SpanExporter + 'static) -> SdkTracerProvider {
+    let config = opentelemetry_sdk::trace::BatchConfigBuilder::default()
+        .with_max_queue_size(SPAN_QUEUE)
+        .build();
+    let processor = opentelemetry_sdk::trace::BatchSpanProcessor::builder(exporter)
+        .with_batch_config(config)
+        .build();
+    SdkTracerProvider::builder()
+        .with_span_processor(processor)
+        .with_resource(resource())
+        .build()
 }
 
 /// Whether export is on and sends prompts and answers, so calls should record their prompts.
@@ -449,6 +465,52 @@ mod tests {
 
     fn spans() -> Vec<SpanData> {
         spans_with(false)
+    }
+
+    /// An exporter that takes 50 ms a batch, as a collector over the network can.
+    #[derive(Debug, Clone)]
+    struct Slow(InMemorySpanExporter);
+
+    impl opentelemetry_sdk::trace::SpanExporter for Slow {
+        async fn export(&self, batch: Vec<SpanData>) -> opentelemetry_sdk::error::OTelSdkResult {
+            std::thread::sleep(Duration::from_millis(50));
+            self.0.export(batch).await
+        }
+    }
+
+    #[test]
+    fn an_experiment_with_thousands_of_calls_exports_every_span() {
+        let calls: Vec<FinishedCall> = (0..3000)
+            .map(|n| {
+                call(
+                    &format!("draft/i{n}/base"),
+                    Some("base"),
+                    "succeeded",
+                    json!({}),
+                    "2026-12-10T00:00:02+00:00",
+                )
+            })
+            .collect();
+        let count = |provider: SdkTracerProvider, exporter: &InMemorySpanExporter| {
+            emit(
+                &provider.tracer("golem"),
+                &experiment(),
+                &calls,
+                false,
+                SystemTime::now(),
+            );
+            provider.force_flush().unwrap();
+            exporter.get_finished_spans().unwrap().len()
+        };
+        let all = InMemorySpanExporter::default();
+        let expected = count(
+            SdkTracerProvider::builder()
+                .with_simple_exporter(all.clone())
+                .build(),
+            &all,
+        );
+        let slow = InMemorySpanExporter::default();
+        assert_eq!(count(provider(Slow(slow.clone())), &slow), expected);
     }
 
     fn spans_with(content: bool) -> Vec<SpanData> {
