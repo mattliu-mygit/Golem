@@ -1153,7 +1153,9 @@ impl CliJudge {
         let found = match self.invoke(&call, activity, transcript) {
             Ok((mut parsed, content, raw, count)) => {
                 // The nulls Codex gave for fields the schema left optional.
-                if let (Some(spec), true) = (schema, self.provider.schema_file()) {
+                if self.provider.schema_file()
+                    && let Some(spec) = schema
+                {
                     super::inference::drop_optional_nulls(&mut parsed, &spec.schema);
                 }
                 Ok((

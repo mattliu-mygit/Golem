@@ -339,8 +339,19 @@ fn absolute(path: &str) -> bool {
 }
 
 impl Step {
+    /// The answer's schema, whose `required` lists every field when the plan's leaves it out, as
+    /// Golem reads such a schema (prompts::check_fields), so a provider that enforces the schema,
+    /// such as Codex, reads it the same way.
     pub fn answer_schema(&self) -> Value {
-        self.schema.clone().unwrap_or_else(default_draft_schema)
+        let mut schema = self.schema.clone().unwrap_or_else(default_draft_schema);
+        if let Some(object) = schema.as_object_mut()
+            && !object.contains_key("required")
+            && let Some(Value::Object(properties)) = object.get("properties")
+        {
+            let names: Vec<Value> = properties.keys().cloned().map(Value::String).collect();
+            object.insert("required".into(), Value::Array(names));
+        }
+        schema
     }
 
     pub fn fields(&self) -> Vec<String> {
@@ -1014,6 +1025,19 @@ impl Plan {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_step_schema_with_no_required_requires_every_field_as_golem_reads_it() {
+        let step: Step = serde_json::from_value(json!({
+            "name": "closeness", "type": "custom", "provider": "codex", "model": "m",
+            "schema": {"type": "object", "properties": {"closeness": {"type": "number"}}},
+        }))
+        .unwrap();
+        assert_eq!(step.answer_schema()["required"], json!(["closeness"]));
+        // So Codex's strict schema keeps it a number, not a field it may leave null.
+        let strict = golem_eval::judges::inference::codex_strict_schema(&step.answer_schema());
+        assert_eq!(strict["properties"]["closeness"]["type"], json!("number"));
+    }
 
     fn valid() -> Value {
         json!({

@@ -1311,6 +1311,46 @@ fn an_archive_says_whether_the_dataset_changed_since_the_experiment_pinned_it() 
 }
 
 #[test]
+fn an_archive_that_keeps_failing_records_its_failure_once_across_daemon_starts() {
+    let world = World::new();
+    world.touch("gate-draft-i1-labeled");
+    let daemon = world.daemon();
+    world.start();
+    world.wait_for("the held draft", || {
+        world.bin.join("inflight-draft-i1-labeled").exists()
+    });
+    // The dataset goes before the end, so its archive can't be written.
+    std::fs::remove_dir_all(world.plugin.folder.path().join("data")).unwrap();
+    std::fs::remove_file(world.bin.join("gate-draft-i1-labeled")).unwrap();
+    world.wait_for("the failed archive", || {
+        !world.details("archive_failed").is_empty()
+    });
+    stop(daemon);
+
+    // Each start tries again, and a failure like the last one adds no event.
+    for start in 0..2 {
+        let log = world
+            .plugin
+            .folder
+            .path()
+            .join(format!("daemon-{start}.log"));
+        let child = world
+            .plugin
+            .command(&["daemon"], &[("PATH", world.path.as_str())])
+            .stderr(std::fs::File::create(&log).unwrap())
+            .spawn()
+            .unwrap();
+        world.wait_for("the daemon to serve", || {
+            std::fs::read_to_string(&log).is_ok_and(|text| text.contains("serving"))
+        });
+        stop(child);
+        let text = std::fs::read_to_string(&log).unwrap();
+        assert!(text.contains("could not be archived"), "{text}");
+    }
+    assert_eq!(world.details("archive_failed").len(), 1);
+}
+
+#[test]
 fn cancelling_an_experiment_stops_its_call_in_flight() {
     let world = World::new();
     world.touch("gate-draft-i1-labeled");

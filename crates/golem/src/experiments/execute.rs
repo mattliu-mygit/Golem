@@ -258,6 +258,17 @@ fn archive(store: &ExperimentStore, id: &str) {
         }
         Err(error) => {
             eprintln!("Experiment {id} could not be archived: {error}");
+            // A start that tries again and fails as the last try did adds no event, so a failure
+            // that lasts, such as a deleted dataset, doesn't fill the events at each daemon start.
+            let newest = store
+                .events(id, 1)
+                .ok()
+                .and_then(|(events, _)| events.into_iter().next());
+            if newest.is_some_and(|e| {
+                e["phase"] == "archive_failed" && e["details"]["error"] == json!(error)
+            }) {
+                return;
+            }
             event(
                 store,
                 id,
