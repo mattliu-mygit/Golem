@@ -108,14 +108,19 @@ fn stage_files(
     }
     for part in FOLDER_PARTS {
         let source = folder.join(part);
-        if source.exists() {
+        if part == "transcripts" {
+            if source.exists() {
+                add_transcripts(&source, &stage.join(part))?;
+            }
+        } else if source.exists() {
             copy_tree(&source, &stage.join(part))?;
         }
     }
     let dataset = experiment.plan["dataset"]
         .as_str()
         .ok_or("the plan names no dataset")?;
-    copy_tree(Path::new(dataset), &stage.join("dataset"))
+    // As Plan::dataset_dir reads it, so a "~/" dataset is the home folder's.
+    copy_tree(&crate::state::expand_user(dataset), &stage.join("dataset"))
 }
 
 /// Archives hold every prompt and transcript, so only the user may read the archives folder
@@ -146,6 +151,44 @@ fn copy_tree(source: &Path, target: &Path) -> Result<(), String> {
         copy_tree(&source.join(&name), &target.join(&name))?;
     }
     Ok(())
+}
+
+/// Adds the loose transcripts to the earlier archive's. A cancelled call isn't recorded, so its
+/// resumed run numbers its transcripts from a1-1 again: one whose name the archive already holds
+/// with other contents goes under the attempt's next free run number, and the same copy is
+/// skipped.
+fn add_transcripts(source: &Path, target: &Path) -> Result<(), String> {
+    let failed = |error: std::io::Error| format!("copying {}: {error}", source.display());
+    if !source.is_dir() {
+        let mut target = target.to_path_buf();
+        while target.exists() {
+            if std::fs::read(&target).map_err(failed)? == std::fs::read(source).map_err(failed)? {
+                return Ok(());
+            }
+            target = next_run(&target);
+        }
+        return copy_tree(source, &target);
+    }
+    std::fs::create_dir_all(target).map_err(failed)?;
+    for entry in std::fs::read_dir(source).map_err(failed)? {
+        let name = entry.map_err(failed)?.file_name();
+        add_transcripts(&source.join(&name), &target.join(&name))?;
+    }
+    Ok(())
+}
+
+/// `a<attempt>-<run>.json` with the next run number, or any other name with `-2` before its
+/// extension.
+fn next_run(path: &Path) -> PathBuf {
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let name = match stem
+        .rsplit_once('-')
+        .and_then(|(head, run)| Some((head, run.parse::<u64>().ok()?)))
+    {
+        Some((head, run)) => format!("{head}-{}.json", run + 1),
+        None => format!("{stem}-2.json"),
+    };
+    path.with_file_name(name)
 }
 
 fn run_tar(args: &[&str]) -> Result<(), String> {
@@ -361,6 +404,40 @@ mod tests {
             );
         }
         assert!(!fixture.folder().join("transcripts").exists());
+    }
+
+    #[test]
+    fn a_resumed_calls_transcript_with_an_archived_ones_name_is_kept_beside_it() {
+        let fixture = Fixture::new();
+        write(&fixture.store, &fixture.state, &fixture.id).unwrap();
+        // A cancelled call isn't recorded, so its resumed run numbers its transcript a1-1 again.
+        put(
+            &fixture.folder().join("transcripts/draft/i1/base/a1-1.json"),
+            r#"{"steps": ["resumed"]}"#,
+        );
+
+        write(&fixture.store, &fixture.state, &fixture.id).unwrap();
+
+        assert_eq!(
+            fixture.member("transcripts/draft/i1/base/a1-1.json"),
+            r#"{"steps": []}"#
+        );
+        assert_eq!(
+            fixture.member("transcripts/draft/i1/base/a1-2.json"),
+            r#"{"steps": ["resumed"]}"#
+        );
+        // Archiving the same copy again adds nothing.
+        put(
+            &fixture.folder().join("transcripts/draft/i1/base/a1-2.json"),
+            r#"{"steps": ["resumed"]}"#,
+        );
+        write(&fixture.store, &fixture.state, &fixture.id).unwrap();
+        let transcripts: Vec<String> = fixture
+            .members()
+            .into_iter()
+            .filter(|m| m.starts_with("transcripts/draft/i1/base/a"))
+            .collect();
+        assert_eq!(transcripts.len(), 2, "{transcripts:?}");
     }
 
     #[test]

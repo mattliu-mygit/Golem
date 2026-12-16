@@ -495,10 +495,16 @@ impl Transcripts {
         }
     }
 
-    /// A transcript that can't be written never fails the call.
+    /// A transcript that can't be written never fails the call. A name an earlier run left, as a
+    /// call the daemon restarted during does, is skipped, so no run's transcript replaces another's.
     fn save(&self, atif: Value) {
-        let run = self.runs.fetch_add(1, Ordering::SeqCst) + 1;
-        let path = self.folder.join(format!("a{}-{run}.json", self.attempt));
+        let path = loop {
+            let run = self.runs.fetch_add(1, Ordering::SeqCst) + 1;
+            let path = self.folder.join(format!("a{}-{run}.json", self.attempt));
+            if !path.exists() {
+                break path;
+            }
+        };
         if let Err(error) = crate::state::write_atomic(&path, &atif.to_string()) {
             let why = format!("{}: {error}", path.display());
             self.unsaved.lock().unwrap().push(why);
@@ -1177,5 +1183,27 @@ mod tests {
         let unsaved = transcripts.unsaved.into_inner().unwrap();
         assert_eq!(unsaved.len(), 2, "{unsaved:?}");
         assert!(unsaved[1].contains("a1-2.json"), "{unsaved:?}");
+    }
+
+    #[test]
+    fn a_run_after_a_restart_skips_the_names_its_earlier_runs_left() {
+        let folder = tempfile::tempdir().unwrap();
+        let calls = folder.path().join("draft/i1/base");
+        std::fs::create_dir_all(&calls).unwrap();
+        std::fs::write(calls.join("a1-1.json"), "{}").unwrap();
+        let transcripts = Transcripts {
+            folder: calls.clone(),
+            attempt: 1,
+            runs: AtomicU32::new(0),
+            unsaved: Mutex::default(),
+        };
+
+        transcripts.save(json!({"schema_version": "ATIF-v1.7"}));
+
+        assert_eq!(
+            std::fs::read_to_string(calls.join("a1-1.json")).unwrap(),
+            "{}"
+        );
+        assert!(calls.join("a1-2.json").exists());
     }
 }

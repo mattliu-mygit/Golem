@@ -907,6 +907,44 @@ fn an_ended_experiment_is_archived_with_each_draft_runs_transcript_and_no_loose_
 }
 
 #[test]
+fn a_plan_whose_dataset_starts_with_a_tilde_is_archived_with_that_dataset() {
+    let world = World::new();
+    let root = world.plugin.folder.path();
+    let home = root.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::rename(root.join("data"), home.join("data")).unwrap();
+    let mut plan = world.plan();
+    plan["dataset"] = json!("~/data");
+    let daemon = world.daemon();
+    world.start_plan(&plan);
+    world.wait_for("the archive", || {
+        !world.details("archived").is_empty() || !world.details("archive_failed").is_empty()
+    });
+    stop(daemon);
+    assert_eq!(world.status(), "done", "{}", world.column("error"));
+    assert!(
+        world.details("archive_failed").is_empty(),
+        "{:?}",
+        world.details("archive_failed")
+    );
+    let archive = world
+        .plugin
+        .state()
+        .join("archives")
+        .join(format!("{ID}.tar.xz"));
+    let listed = std::process::Command::new("/usr/bin/tar")
+        .arg("-tJf")
+        .arg(&archive)
+        .output()
+        .unwrap();
+    let members = String::from_utf8(listed.stdout).unwrap();
+    assert!(
+        members.lines().any(|m| m == "./dataset/split.json"),
+        "{members}"
+    );
+}
+
+#[test]
 fn calls_record_their_prompts_only_when_the_export_sends_prompts_and_answers() {
     // Nothing listens on the endpoint, so each export fails at once and the run goes on.
     let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
