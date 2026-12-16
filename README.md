@@ -108,7 +108,9 @@ The daemon reads the run database, sandbox runtime, and export settings when it 
 to them applies after Golem restarts (or after `pkill -USR1 -f 'golem-run daemon'`). A settings file from before Golem was only hill climbing may
 still hold retired settings (`target_registry`, `alert_webhook`, `port`, `ces`, `models`); Golem
 skips them and drops them at the next save. Each experiment's dataset and arm skills live in
-`<state>/experiments/<id>/`, and each chat's working folder in `<state>/chats/<id>/`.
+`<state>/experiments/<id>/`, and each chat's working folder in `<state>/chats/<id>/`. An ended
+experiment is packed into `<state>/archives/<id>.tar.xz`, which holds every prompt and transcript,
+so only you can read it.
 
 Only one daemon may use a run database, so stop a `libexec/golem daemon` you started yourself
 before Prompting Time starts Golem on the same database.
@@ -131,7 +133,8 @@ bin/golem experiment-results --item <id>
 A plan names its arms, one `draft` step and one `judge` step (each on `cursor`, `claude`, `codex`,
 or `devin`), the primary metric, and optionally a `compare` block that ranks judge models instead of
 arms. Steps use no tools, except a Devin draft or custom step that sets `"tools": true`, which runs
-each call in its own Smol machine with only that call's files and the model API reachable. The
+each call in its own Smol machine with only that call's files reachable, and only its provider's API
+hosts and the servers its stored login names. The
 experiment starts one warm machine per arm's skill folder and gives each call a copy-on-write
 branch of it, deleted when the call ends, so a call starts in about a second rather than the tens
 of seconds creating a machine from the image takes; this needs Smol CLI 1.35.0 or newer, the first release whose allowed-hosts limit holds for a machine made from the runtime. The skill has the full plan

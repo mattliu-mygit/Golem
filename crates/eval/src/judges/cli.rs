@@ -1016,7 +1016,8 @@ fn run_process(
 
 /// What a CLI prints without its event stream, taken from the stream, so answers, usage, and
 /// failures read as they do without one: Claude's and Cursor's last line is the `result`
-/// envelope `--output-format json` prints; Codex's answer is its last agent message. A stream
+/// envelope `--output-format json` prints; Codex's answer is its last agent message once its
+/// turn completed. A stream
 /// without that keeps its text for the failure diagnostic, but for its `user` events: Cursor
 /// echoes the prompt as one, JSON-escaped where the diagnostic can't strip it, and a prompt that
 /// says "rate limit" or "timeout" would make a failure look worth retrying.
@@ -1030,12 +1031,23 @@ fn streamed_output(provider: Provider, stdout: &str) -> String {
             .into_iter()
             .find(|(_, event)| event["type"] == "result")
             .map(|(line, _)| line.to_string()),
-        Provider::Codex => events.into_iter().find_map(|(_, event)| {
-            let item = &event["item"];
-            (event["type"] == "item.completed" && item["type"] == "agent_message")
-                .then(|| item["text"].as_str().map(str::to_string))
-                .flatten()
-        }),
+        // Only a turn that completed answers: one that failed after a status message, as on a
+        // rate limit, keeps its stream, so the diagnostic holds the error.
+        Provider::Codex => {
+            let events: Vec<(&str, Value)> = events.collect();
+            let completed = events
+                .iter()
+                .any(|(_, event)| event["type"] == "turn.completed");
+            events
+                .into_iter()
+                .filter(|_| completed)
+                .find_map(|(_, event)| {
+                    let item = &event["item"];
+                    (event["type"] == "item.completed" && item["type"] == "agent_message")
+                        .then(|| item["text"].as_str().map(str::to_string))
+                        .flatten()
+                })
+        }
         Provider::Devin => None,
     };
     found.unwrap_or_else(|| {
@@ -1461,6 +1473,31 @@ impl CliJudge {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_codex_turn_that_failed_after_a_message_keeps_its_error() {
+        let stdout = [
+            serde_json::json!({"type": "item.completed",
+                               "item": {"type": "agent_message", "text": "I'll read the note first."}}),
+            serde_json::json!({"type": "error", "message": "stream error: rate limit reached"}),
+            serde_json::json!({"type": "turn.failed", "error": {"message": "rate limit reached"}}),
+        ]
+        .map(|event| event.to_string())
+        .join("\n");
+        let output = streamed_output(Provider::Codex, &stdout);
+        assert!(
+            is_retryable(&failure_diagnostic(&output, "", "")),
+            "{output}"
+        );
+        // A turn that completed answers with its last message.
+        let done = format!(
+            "{}\n{}",
+            serde_json::json!({"type": "item.completed",
+                               "item": {"type": "agent_message", "text": "{\"score\": 1}"}}),
+            serde_json::json!({"type": "turn.completed"})
+        );
+        assert_eq!(streamed_output(Provider::Codex, &done), "{\"score\": 1}");
+    }
 
     #[test]
     fn a_failed_stream_leaves_the_echoed_prompt_out_of_its_diagnostic() {

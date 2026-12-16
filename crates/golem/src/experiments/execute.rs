@@ -215,8 +215,9 @@ pub fn run(store: &ExperimentStore, id: &str, cancel: &AtomicBool) {
 }
 
 /// What runs once an experiment has ended (done, failed, or cancelled; not paused): the
-/// optional OpenTelemetry export, then the archive, whose failure leaves the loose transcripts
-/// for the next end to pack.
+/// optional OpenTelemetry export, then the archive, whose failure leaves the loose transcripts:
+/// a resumed failed or cancelled experiment packs them at its next end, and a done one, which
+/// can't be resumed, keeps them loose.
 fn ended(store: &ExperimentStore, id: &str) {
     crate::telemetry::export_experiment(store, id);
     match archive::write(store, &crate::state::state_dir(), id) {

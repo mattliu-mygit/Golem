@@ -112,6 +112,12 @@ fn stage_files(
             if source.exists() {
                 add_transcripts(&source, &stage.join(part))?;
             }
+        } else if source.is_dir() {
+            // A skill's links stay links, as its pinned copy keeps them (snapshot::copy_dir), so
+            // a link out of the folder pulls nothing from outside into the archive, and the
+            // pinned copy still hashes to the digest the result reports.
+            super::snapshot::copy_dir(&source, &stage.join(part))
+                .map_err(|e| format!("copying {}: {e}", source.display()))?;
         } else if source.exists() {
             copy_tree(&source, &stage.join(part))?;
         }
@@ -136,8 +142,8 @@ fn lines(values: impl Iterator<Item = Value>) -> String {
 }
 
 /// Copies a file, or a folder and everything in it, following symlinks; files already at the
-/// destination are replaced. A link that points at nothing, as a skill's relative link out of its
-/// folder does in the pinned copy, is copied as the link, so it can't fail the archive.
+/// destination are replaced. A link that points at nothing, such as a dataset's link to a file
+/// since deleted, is copied as the link, so it can't fail the archive.
 fn copy_tree(source: &Path, target: &Path) -> Result<(), String> {
     let failed = |error: std::io::Error| format!("copying {}: {error}", source.display());
     if !source.exists() && source.is_symlink() {
@@ -395,6 +401,31 @@ mod tests {
                 .contains(&"pinned-skills/base/notes.md".to_string())
         );
         assert_eq!(fixture.member("pinned-skills/base/SKILL.md"), "Be brief.\n");
+    }
+
+    #[test]
+    fn a_skill_link_to_an_outside_folder_is_archived_as_the_link_not_its_files() {
+        let fixture = Fixture::new();
+        let outside = fixture.state.parent().unwrap().join("notes");
+        put(&outside.join("private.md"), "mine\n");
+        let pinned = fixture
+            .state
+            .join("experiments")
+            .join(&fixture.id)
+            .join("pinned-skills/base/refs");
+        std::os::unix::fs::symlink(&outside, &pinned).unwrap();
+
+        write(&fixture.store, &fixture.state, &fixture.id).unwrap();
+
+        let members = fixture.members();
+        assert!(
+            members.contains(&"pinned-skills/base/refs".to_string()),
+            "{members:?}"
+        );
+        assert!(
+            !members.iter().any(|m| m.ends_with("private.md")),
+            "{members:?}"
+        );
     }
 
     #[test]
