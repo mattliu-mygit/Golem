@@ -136,9 +136,18 @@ fn lines(values: impl Iterator<Item = Value>) -> String {
 }
 
 /// Copies a file, or a folder and everything in it, following symlinks; files already at the
-/// destination are replaced.
+/// destination are replaced. A link that points at nothing, as a skill's relative link out of its
+/// folder does in the pinned copy, is copied as the link, so it can't fail the archive.
 fn copy_tree(source: &Path, target: &Path) -> Result<(), String> {
     let failed = |error: std::io::Error| format!("copying {}: {error}", source.display());
+    if !source.exists() && source.is_symlink() {
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).map_err(failed)?;
+        }
+        let _ = std::fs::remove_file(target);
+        let link = std::fs::read_link(source).map_err(failed)?;
+        return std::os::unix::fs::symlink(link, target).map_err(failed);
+    }
     if !source.is_dir() {
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent).map_err(failed)?;
@@ -365,6 +374,27 @@ mod tests {
                 .join(format!(".staging-{}", fixture.id))
                 .exists()
         );
+    }
+
+    #[test]
+    fn a_skill_link_that_points_at_nothing_is_archived_as_a_link() {
+        let fixture = Fixture::new();
+        // A link to a file beside the arm's folder, which the pinned copy keeps as a link.
+        let pinned = fixture
+            .state
+            .join("experiments")
+            .join(&fixture.id)
+            .join("pinned-skills/base/notes.md");
+        std::os::unix::fs::symlink("../notes.md", &pinned).unwrap();
+
+        write(&fixture.store, &fixture.state, &fixture.id).unwrap();
+
+        assert!(
+            fixture
+                .members()
+                .contains(&"pinned-skills/base/notes.md".to_string())
+        );
+        assert_eq!(fixture.member("pinned-skills/base/SKILL.md"), "Be brief.\n");
     }
 
     #[test]

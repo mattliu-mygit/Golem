@@ -1017,7 +1017,9 @@ fn run_process(
 /// What a CLI prints without its event stream, taken from the stream, so answers, usage, and
 /// failures read as they do without one: Claude's and Cursor's last line is the `result`
 /// envelope `--output-format json` prints; Codex's answer is its last agent message. A stream
-/// without that keeps its whole text, for the failure diagnostic.
+/// without that keeps its text for the failure diagnostic, but for its `user` events: Cursor
+/// echoes the prompt as one, JSON-escaped where the diagnostic can't strip it, and a prompt that
+/// says "rate limit" or "timeout" would make a failure look worth retrying.
 fn streamed_output(provider: Provider, stdout: &str) -> String {
     let events = stdout
         .lines()
@@ -1036,7 +1038,15 @@ fn streamed_output(provider: Provider, stdout: &str) -> String {
         }),
         Provider::Devin => None,
     };
-    found.unwrap_or_else(|| stdout.to_string())
+    found.unwrap_or_else(|| {
+        stdout
+            .lines()
+            .filter(|line| {
+                serde_json::from_str::<Value>(line).map_or(true, |event| event["type"] != "user")
+            })
+            .map(|line| format!("{line}\n"))
+            .collect()
+    })
 }
 
 /// The usage Claude's JSON envelope reports for the answered request: its integer token counts
@@ -1451,6 +1461,20 @@ impl CliJudge {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_stream_leaves_the_echoed_prompt_out_of_its_diagnostic() {
+        // Cursor echoes the prompt as a user event; a failure with no result line keeps the stream.
+        let echo = serde_json::json!({"type": "user", "message": {"content": [
+            {"type": "text", "text": "Retry on a rate limit or a timeout."}]}});
+        let stdout = format!("{{\"type\":\"system\",\"subtype\":\"init\"}}\n{echo}\n");
+        let output = streamed_output(Provider::Cursor, &stdout);
+        assert!(output.contains("init"), "{output}");
+        assert!(
+            !is_retryable(&failure_diagnostic(&output, "", "")),
+            "{output}"
+        );
+    }
 
     #[test]
     fn claudes_envelope_reports_its_token_counts_and_cost_and_the_other_clis_none() {
