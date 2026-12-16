@@ -562,4 +562,28 @@ fn experiment_compare_checks_the_metrics_the_goal_picks() {
         json!(["separation", "pairwise_order"])
     );
     assert_eq!(compared["leaderboard"]["metric_default"], "separation");
+
+    // An experiment with no result yet is refused before anything is saved, so no compare block
+    // lies over the plan the agent writes later.
+    let conn = rusqlite::Connection::open(plugin.db()).unwrap();
+    conn.execute(
+        "INSERT INTO experiments (experiment_id, status, created_at, plan, plan_revision) \
+         VALUES ('exp-draft', 'draft', '2026-12-04T00:00:00+00:00', ?, 1)",
+        [plan.to_string()],
+    )
+    .unwrap();
+    let early = plugin.run(&[
+        "experiment-compare",
+        "--item",
+        "exp-draft",
+        &compare(json!(["separation", "pairwise_order"])),
+    ]);
+    assert_eq!(early.code, 1);
+    assert!(early.err.contains("no result yet"), "{}", early.err);
+    assert!(
+        !plugin
+            .state()
+            .join("experiments/exp-draft/compare.json")
+            .exists()
+    );
 }

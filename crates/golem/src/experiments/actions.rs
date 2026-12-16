@@ -488,6 +488,14 @@ const COMPARE_FILE: &str = "compare.json";
 pub fn set_compare(path: &Path, id: &str, text: &str) -> Result<Value> {
     let store = open(path)?;
     let found = experiment(&store, id)?;
+    // Refused before the block is saved: compare.json would otherwise lie over the plan's own
+    // compare block from then on.
+    if found.result.is_none() {
+        return Err(refused(format!(
+            "Experiment {id} is {}; it has no result yet.",
+            found.status
+        )));
+    }
     let compare: Value = serde_json::from_str(text)
         .map_err(|error| refused(format!("The compare block isn't JSON: {error}")))?;
     let mut plan = found.plan.clone();
