@@ -19,6 +19,9 @@ use super::store::{EVENT_LIMIT, ExperimentStore};
 const TAR: &str = "/usr/bin/tar";
 const FOLDER_PARTS: [&str; 4] = ["skills", "pinned-skills", "views.json", "transcripts"];
 
+/// The parts of a dataset folder every run reads, whichever links lead to them (dataset::load).
+const DATASET_READ: [&str; 3] = ["split.json", "items", "answers"];
+
 /// A written archive and its size.
 pub struct Archived {
     pub path: PathBuf,
@@ -126,12 +129,21 @@ fn stage_files(
         .as_str()
         .ok_or("the plan names no dataset")?;
     // As Plan::dataset_dir reads it, so a "~/" dataset is the home folder's. Its links stay
-    // links, as the skills' do: dataset::load reads no file outside the folder, so a link out of
-    // it pulls nothing the experiment read into the archive, and a link to its own folder can't
-    // nest it.
+    // links, as the skills' do, so a link out of the folder pulls in nothing the run didn't read
+    // and a link to its own folder can't nest it; but the files the run read through links,
+    // DATASET_READ, the dataset digest covers, so those are copied as files.
     let dataset = crate::state::expand_user(dataset);
-    super::snapshot::copy_dir(&dataset, &stage.join("dataset"))
-        .map_err(|e| format!("copying {}: {e}", dataset.display()))
+    let target = stage.join("dataset");
+    super::snapshot::copy_dir(&dataset, &target)
+        .map_err(|e| format!("copying {}: {e}", dataset.display()))?;
+    for part in DATASET_READ {
+        let (source, copy) = (dataset.join(part), target.join(part));
+        if source.exists() {
+            let _ = std::fs::remove_file(&copy).or_else(|_| std::fs::remove_dir_all(&copy));
+            copy_tree(&source, &copy)?;
+        }
+    }
+    Ok(())
 }
 
 /// Archives hold every prompt and transcript, so only the user may read the archives folder
@@ -442,6 +454,25 @@ mod tests {
             fixture.member("dataset/answers/i1.json"),
             r#"{"id": "i1", "real": "ship"}"#
         );
+    }
+
+    #[test]
+    fn the_archive_holds_the_answers_the_run_read_through_a_link() {
+        let fixture = Fixture::new();
+        let shared = fixture.state.parent().unwrap().join("shared");
+        std::fs::rename(shared.join("data-v5/answers"), shared.join("answers-v1")).unwrap();
+        std::os::unix::fs::symlink("../answers-v1", shared.join("data-v5/answers")).unwrap();
+        // An item linked one by one, too.
+        std::fs::rename(shared.join("data-v5/items/i1.json"), shared.join("i1.json")).unwrap();
+        std::os::unix::fs::symlink("../../i1.json", shared.join("data-v5/items/i1.json")).unwrap();
+
+        write(&fixture.store, &fixture.state, &fixture.id).unwrap();
+
+        assert_eq!(
+            fixture.member("dataset/answers/i1.json"),
+            r#"{"id": "i1", "real": "ship"}"#
+        );
+        assert_eq!(fixture.member("dataset/items/i1.json"), r#"{"id": "i1"}"#);
     }
 
     #[test]

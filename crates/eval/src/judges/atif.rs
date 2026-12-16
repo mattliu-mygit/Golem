@@ -141,6 +141,18 @@ impl Trajectory {
             .find(|step| step.tool_calls.iter().any(|call| call.tool_call_id == id))
     }
 
+    /// Reasoning no step after it took, as when a timeout killed the run mid-thought, as a last
+    /// agent step of its own, so the transcript shows where the run got to.
+    fn left_over(&mut self, reasoning: Option<String>) {
+        if let Some(thought) = reasoning {
+            self.push(Step {
+                source: "agent",
+                reasoning_content: Some(thought),
+                ..Step::default()
+            });
+        }
+    }
+
     fn finish(&mut self, usage: Option<Metrics>, cost: Option<f64>) {
         if let Some(usage) = usage {
             self.final_metrics = Some(FinalMetrics {
@@ -411,6 +423,7 @@ pub fn from_cursor_stream(prompt: &Prompt, model: &str, stdout: &str) -> Traject
             _ => {}
         }
     }
+    trajectory.left_over(reasoning);
     trajectory.finish(usage, None);
     trajectory
 }
@@ -502,6 +515,7 @@ pub fn from_codex_jsonl(prompt: &Prompt, model: &str, stdout: &str) -> Trajector
             _ => {}
         }
     }
+    trajectory.left_over(reasoning);
     trajectory.finish(usage, None);
     trajectory
 }
@@ -600,6 +614,33 @@ mod tests {
             json!({"total_prompt_tokens": 550, "total_completion_tokens": 49,
                    "total_cached_tokens": 80, "total_cost_usd": 0.01, "total_steps": 5})
         );
+    }
+
+    #[test]
+    fn a_run_cut_off_mid_thought_keeps_its_last_thinking() {
+        let prompt = Prompt {
+            system: None,
+            user: "Draft a reply.",
+        };
+        let cursor = [
+            json!({"type": "system", "subtype": "init", "session_id": "s1"}),
+            json!({"type": "thinking", "subtype": "delta", "text": "Reading the note"}),
+        ]
+        .map(|event| event.to_string())
+        .join("\n");
+        let codex = json!({"type": "item.completed",
+                           "item": {"type": "reasoning", "text": "Reading the note"}})
+        .to_string();
+        for atif in [
+            from_cursor_stream(&prompt, "m", &cursor),
+            from_codex_jsonl(&prompt, "m", &codex),
+        ] {
+            let last = atif.steps.last().unwrap();
+            assert_eq!(
+                (last.source, last.reasoning_content.as_deref()),
+                ("agent", Some("Reading the note"))
+            );
+        }
     }
 
     #[test]
