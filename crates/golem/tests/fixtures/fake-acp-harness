@@ -14,6 +14,9 @@ calls authenticate. A prompt then sends a cursor/update_todos notification (whic
 ignores) and asks cursor/ask_question; the answer brings cursor/create_plan, and the plan's answer
 adds a chunk naming its outcome and ends the turn.
 
+With --forget, session/load fails with "no such session"; with --no-load, initialize says it
+can't load sessions (loadSession false). Either way the client must open a new session.
+
 It appends what it saw to harness.jsonl in its working folder: its start (GOLEM_CHAT_ID, the
 folder, ACP_BACKEND), each session it opened, each prompt's blocks, each authenticate, and each
 answer it got.
@@ -25,6 +28,8 @@ import sys
 
 SESSION = "sess-1"
 CURSOR = "--cursor" in sys.argv[1:]
+FORGET = "--forget" in sys.argv[1:]
+NO_LOAD = "--no-load" in sys.argv[1:]
 signed_in = not CURSOR
 
 
@@ -62,7 +67,7 @@ for line in sys.stdin:
         send({"method": "_cognition.ai/hello", "params": {}})
         methods = [{"id": "cursor_login", "name": "Cursor login"}] if CURSOR else []
         send({"id": message["id"], "result": {
-            "protocolVersion": 1, "agentCapabilities": {"loadSession": True},
+            "protocolVersion": 1, "agentCapabilities": {"loadSession": not NO_LOAD},
             "authMethods": methods}})
     elif method == "authenticate":
         log({"event": "authenticate", "params": message["params"]})
@@ -78,6 +83,10 @@ for line in sys.stdin:
             "currentModeId": "smart", "availableModes": [{"id": "smart", "name": "Smart"}]}}})
     elif method == "session/load":
         log({"event": "load", "params": message["params"]})
+        if FORGET:
+            send({"id": message["id"],
+                  "error": {"code": -32002, "message": "no such session"}})
+            continue
         chunk("(an old reply, replayed)")
         send({"id": message["id"], "result": None})
     elif method == "session/prompt":

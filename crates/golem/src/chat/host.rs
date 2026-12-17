@@ -202,37 +202,44 @@ fn start_failure(harness: &Harness, error: &Error) -> String {
 }
 
 /// Starts the chat's harness and opens its session: the chat's own when the agent loads it,
-/// else a new one, which the chat keeps.
+/// else a new one, which the chat keeps, with a note that the earlier messages are gone.
+///
+/// Any failure to resume starts a new session, as Golem's own ACP client did when
+/// `session/load` failed or the agent couldn't load sessions, except a harness that isn't
+/// installed (`CliMissing`), which can't start one either. A refusal of the spec itself refuses
+/// the new session the same way, so its error is the turn's and no note is written: the note
+/// goes in only once a new session is open.
 fn start(store: &ChatStore, chat: &Chat) -> Result<Session, String> {
     let id = &chat.chat_id;
     let harness = Harness::from_setting(&chat.harness)?;
     let spec = spec(&harness, id)?;
+    let mut unloaded = None;
     if let Some(session) = &chat.acp_session_id {
         match Session::resume(&spec, session) {
             Ok(resumed) => return Ok(resumed),
-            Err(error) if error.message.contains("can't load an earlier session") => note(
-                store,
-                id,
-                "The harness can't load an earlier session, so this message starts a new \
-                 session without the earlier messages.",
-            ),
-            Err(error) if error.message.contains("couldn't load the session") => note(
-                store,
-                id,
-                &format!(
-                    "The agent couldn't load this chat's session ({}), so this message starts \
-                     a new session without the earlier messages.",
-                    error.message
-                ),
-            ),
-            Err(error) => return Err(start_failure(&harness, &error)),
+            Err(error) if error.kind == Kind::CliMissing => {
+                return Err(start_failure(&harness, &error));
+            }
+            Err(error) => unloaded = Some(error),
         }
     }
     let session = Session::start(&spec).map_err(|error| start_failure(&harness, &error))?;
     store
         .set_session(id, session.id())
         .map_err(|error| error.to_string())?;
+    if let Some(error) = unloaded {
+        note(store, id, &unloaded_note(&error.message));
+    }
     Ok(session)
+}
+
+/// The note for a chat whose session didn't load because of `why`.
+fn unloaded_note(why: &str) -> String {
+    let why = sentence(why);
+    format!(
+        "{}, so this message starts a new session without the earlier messages.",
+        why.trim_end_matches(['.', '!', '?'])
+    )
 }
 
 /// A tool kind as the page names it.
@@ -641,6 +648,15 @@ mod tests {
         );
         assert!(
             matches!(exited, Err(Halt(text)) if text == "Python3 exited during the turn: boom.")
+        );
+    }
+
+    #[test]
+    fn the_unloaded_note_says_why_once() {
+        assert_eq!(
+            unloaded_note("python3 couldn't load the session s: session/load failed: gone"),
+            "Python3 couldn't load the session s: session/load failed: gone, so this message \
+             starts a new session without the earlier messages."
         );
     }
 

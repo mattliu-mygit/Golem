@@ -338,6 +338,61 @@ fn a_chat_streams_the_agents_reply_asks_permission_in_the_page_and_survives_a_re
 }
 
 #[test]
+fn a_session_the_agent_cant_load_continues_in_a_new_one_with_a_note() {
+    for (flag, why) in [
+        ("--forget", "session/load failed: no such session"),
+        ("--no-load", "can't load an earlier session"),
+    ] {
+        let world = World::running(json!(["python3", HARNESS, flag]));
+        let daemon = world.daemon();
+        let id = world.new_chat();
+        world.send(&id, "Hello agent");
+        world.wait_for(&id, "needs_you");
+        world.approve(&id, "allow");
+        world.wait_for(&id, "idle");
+        stop(daemon);
+
+        // A new daemon can't load the session, so the message opens a new one.
+        let daemon = world.daemon();
+        world.send(&id, "Still there?");
+        let asked = world.wait_for(&id, "needs_you");
+        let shown = items(&asked);
+        let notes: Vec<&Value> = shown
+            .iter()
+            .filter(|item| item["kind"] == "error")
+            .map(|item| &item["text"])
+            .collect();
+        assert_eq!(notes.len(), 1, "{flag}: {asked}");
+        let note = notes[0].as_str().unwrap();
+        assert!(
+            note.contains(why)
+                && note.ends_with(
+                    ", so this message starts a new session without the earlier messages."
+                ),
+            "{flag}: {note}"
+        );
+        assert_eq!(world.events(&id, "new").len(), 2, "{flag}");
+        let prompts = world.events(&id, "prompt");
+        let blocks = prompts[1]["prompt"].as_array().unwrap();
+        assert_eq!(
+            blocks.len(),
+            2,
+            "{flag}: a new session gets the skill again"
+        );
+        assert_eq!(blocks[1], json!({"type": "text", "text": "Still there?"}));
+        world.approve(&id, "allow");
+        let done = world.wait_for(&id, "idle");
+        assert_eq!(done["error"], Value::Null, "{flag}");
+        assert_eq!(
+            items(&done).last().unwrap()["text"],
+            "Chose allow.",
+            "{flag}"
+        );
+        stop(daemon);
+    }
+}
+
+#[test]
 fn a_cursor_like_agent_signs_in_when_asked_and_gets_its_question_and_plan_answered_in_the_page() {
     let world = World::running(json!(["python3", HARNESS, "--cursor"]));
     let daemon = world.daemon();
@@ -874,9 +929,16 @@ fn deleting_a_chat_during_a_turn_has_the_daemon_cancel_the_turn_stop_the_harness
     let daemon = world.daemon();
     let id = world.new_chat();
     let folder = world.plugin.state().join("chats").join(&id);
+    let transcripts = world
+        .plugin
+        .state()
+        .join("chats")
+        .join(".transcripts")
+        .join(&id);
     world.send(&id, "Take it slow");
     world.wait_for(&id, "running");
     world.send(&id, "Queued behind it");
+    assert!(transcripts.is_dir(), "the session keeps its transcript");
     let started = world.events(&id, "started");
     assert_eq!(started.len(), 1);
 
@@ -904,7 +966,7 @@ fn deleting_a_chat_during_a_turn_has_the_daemon_cancel_the_turn_stop_the_harness
     );
 
     let deadline = Instant::now() + Duration::from_secs(60);
-    while folder.exists() || chat_rows(&world, &id) != no_rows() {
+    while folder.exists() || transcripts.exists() || chat_rows(&world, &id) != no_rows() {
         assert!(
             Instant::now() < deadline,
             "the chat wasn't deleted: {:?}\ndaemon: {}",
