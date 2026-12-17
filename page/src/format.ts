@@ -20,9 +20,23 @@ export const signed = (value: number) => `${value < 0 ? "−" : "+"}${score(Math
 export const PROVIDER_WORDS: Record<ProviderState, string> = {
   signed_in: "Signed in",
   signed_out: "Signed out",
+  outdated: "Needs an update",
   not_installed: "Not installed",
   unknown: "Couldn't tell",
 };
 
-/** Whether a provider stops the experiment steps that call it: a CLI that is signed out. */
-export const blocking = (provider: ProviderCheck["providers"][number]) => provider.state === "signed_out";
+/** Whether a provider stops the experiment steps that call it: a CLI that is signed out, or too
+ * old for eevee to run. */
+export const blocking = (provider: ProviderCheck["providers"][number]) => provider.state === "signed_out" || provider.state === "outdated";
+
+/** "1 signed out", "2 outdated", "1 signed out, 1 outdated", or "" when nothing blocks. */
+export function blockedWords(providers: ProviderCheck["providers"]): string {
+  const count = (state: string) => providers.filter((provider) => provider.state === state).length;
+  return [
+    [count("signed_out"), "signed out"],
+    [count("outdated"), "outdated"],
+  ]
+    .filter(([found]) => found)
+    .map(([found, words]) => `${found} ${words}`)
+    .join(", ");
+}

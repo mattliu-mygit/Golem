@@ -34,7 +34,7 @@ const SIGN_IN_WORDS: Record<SignIn["state"], string> = {
  * Whether each CLI an experiment step can call is signed in, from the last check, with Check all.
  * A CLI that isn't signed in gets Sign in, which runs its own login after Prompting Time's
  * confirmation and waits for the browser; Codex warns first, since starting its login removes the
- * current one.
+ * current one. A CLI too old for eevee shows eevee's message instead, since signing in can't help.
  */
 export function Providers(props: { store: PageStore }) {
   const store = props.store;
@@ -97,7 +97,7 @@ export function Providers(props: { store: PageStore }) {
                 <span>{PROVIDER_WORDS[provider.state]}</span>
                 <span class="m-actions">
                   <Show when={provider.detail}>{(detail) => <span class="m-quiet">{detail()}</span>}</Show>
-                  <Show when={CLIS.has(provider.id) && provider.state !== "not_installed" && (provider.state !== "signed_in" || provider.id === "codex")}>
+                  <Show when={CLIS.has(provider.id) && provider.state !== "not_installed" && provider.state !== "outdated" && (provider.state !== "signed_in" || provider.id === "codex")}>
                     <Button
                       disabled={waiting() !== null || store.held()}
                       onClick={() => (provider.id === "codex" ? setAsking("codex") : void signIn(provider.id))}

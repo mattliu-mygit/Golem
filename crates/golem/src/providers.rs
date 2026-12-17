@@ -2,7 +2,9 @@
 //! in, checked without calling a model (`plugin/providers.py`), and the last check and sign-in as
 //! `providers` prints them and `status` turns into blockers.
 //!
-//! Each local CLI runs its own status command in the environment a judge call's CLI gets from
+//! Each local CLI's version is checked first, as eevee checks it before every call: one older
+//! than eevee's minimum, or whose version eevee can't read, is `outdated`, with eevee's message,
+//! since every call would refuse it. Then each runs its own status command in the environment a judge call's CLI gets from
 //! eevee (the user's home for Claude, else an isolated home linking only the stored login and
 //! holding level `none`'s files, removed after the check), so the check sees the same stored
 //! login and settings a judge call would. `claude auth status` and `devin models` ask the
@@ -167,6 +169,11 @@ fn check_cli(provider: Provider, argv: &[&str]) -> Value {
             Some(&format!("{} is not on PATH", argv[0])),
         );
     };
+    // eevee refuses to run a CLI older than its minimum, so a signed-in one that old would fail
+    // every call. A CLI newer than eevee tested still runs, so its warning blocks nothing.
+    if let Err(error) = eevee::version::check(provider.cli(), &program, &env) {
+        return result(name, "outdated", Some(&error.message));
+    }
     let command = argv.join(" ");
     let (stdout, stderr, code) =
         match run_captured(&program, argv, &env, folder.path(), CHECK_TIMEOUT) {
@@ -286,7 +293,8 @@ pub fn parse_time(text: &str) -> Result<Timestamp, String> {
         .map_err(|error| format!("Invalid isoformat string: {text:?} ({error})"))
 }
 
-/// Status-format blockers for the providers a check in the last day found signed out.
+/// Status-format blockers for the providers a check in the last day found signed out, or too
+/// old for eevee to run.
 pub fn blockers(now: Timestamp) -> Result<Vec<Value>, String> {
     let check = last_check();
     let Some(checked_at) = check
@@ -304,11 +312,13 @@ pub fn blockers(now: Timestamp) -> Result<Vec<Value>, String> {
     for provider in providers.into_iter().flatten() {
         let state = provider.get("state").and_then(Value::as_str).unwrap_or("");
         let id = provider.get("id").and_then(Value::as_str).unwrap_or("");
-        if state != "signed_out" {
-            continue;
-        }
+        let words = match state {
+            "signed_out" => "is signed out",
+            "outdated" => "needs an update",
+            _ => continue,
+        };
         let title = format!(
-            "{} is signed out",
+            "{} {words}",
             provider.get("title").and_then(Value::as_str).unwrap_or("")
         );
         found.push(json!({

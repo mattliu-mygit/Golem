@@ -1,5 +1,5 @@
 import { flush, For, Match, onSettled, Switch } from "solid-js";
-import { blocking } from "./format";
+import { blockedWords } from "./format";
 import { ChatPage } from "./hillclimb/Chat";
 import { ExperimentPage } from "./hillclimb/ExperimentPage";
 import { HillClimbs } from "./hillclimb/HillClimbs";
@@ -30,10 +30,10 @@ export function App(props: { store: PageStore }) {
     const place = store.place();
     return place.kind === "chat" ? place.chatId : null;
   };
-  const signedOut = () => store.state.providers?.providers.filter(blocking).length ?? 0;
+  const blocked = () => blockedWords(store.state.providers?.providers ?? []);
   const tabs = () => [
     { kind: "hillclimbs", route: "/", label: "Hill climbs", count: "" },
-    { kind: "providers", route: "/providers", label: "Providers", count: signedOut() ? `${signedOut()} signed out` : "" },
+    { kind: "providers", route: "/providers", label: "Providers", count: blocked() },
     { kind: "settings", route: "/settings", label: "Settings", count: "" },
   ];
   const [sideOpen, setSideOpenNow] = rememberedOpen(SIDEBAR_KEY);
@@ -57,7 +57,7 @@ export function App(props: { store: PageStore }) {
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   });
-  const railWords = () => ["Golem", signedOut() ? `${signedOut()} signed out` : ""].filter(Boolean).join(" · ");
+  const railWords = () => ["Golem", blocked()].filter(Boolean).join(" · ");
   const current = (tab: string) => kind() === tab || (tab === "hillclimbs" && (kind() === "hillclimb" || kind() === "chat"));
   return (
     <div class="m-page" data-folded={sideOpen() ? undefined : ""}>
@@ -87,7 +87,7 @@ export function App(props: { store: PageStore }) {
             {(tab) => (
               <button type="button" class="m-tab-button" aria-current={current(tab.kind) ? "page" : undefined} onClick={() => store.open(tab.route)}>
                 <span>{tab.label}</span>
-                <span class={{ "m-count": true, "m-failed": tab.kind === "providers" && signedOut() > 0 }}>{tab.count}</span>
+                <span class={{ "m-count": true, "m-failed": tab.kind === "providers" && blocked() !== "" }}>{tab.count}</span>
               </button>
             )}
           </For>

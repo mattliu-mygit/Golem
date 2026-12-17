@@ -73,3 +73,27 @@ describe("provider sign-in", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 });
+
+describe("an outdated CLI", () => {
+  it("shows eevee's message, counts as blocking, and offers no sign-in", async () => {
+    const message = "`devin` is version 3000.11.1, older than 3000.11.234, the oldest eevee runs: update devin";
+    renderWithFakeHost({
+      openOnReady: "/providers",
+      providerCheck: () => ({
+        format: 1,
+        checked_at: "2026-11-26T18:00:00+00:00",
+        providers: [
+          { id: "claude", title: "Claude", state: "signed_in", detail: null },
+          { id: "codex", title: "Codex", state: "signed_out", detail: "Not logged in" },
+          { id: "devin", title: "Devin", state: "outdated", detail: message },
+        ],
+      }),
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Check providers" }));
+    const devin = (await screen.findByText("Devin")).closest("li")!;
+    expect(within(devin).getByText("Needs an update")).toBeInTheDocument();
+    expect(within(devin).getByText(message)).toBeInTheDocument();
+    expect(within(devin).queryByRole("button", { name: "Sign in" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^Providers\s*1 signed out, 1 outdated$/ })).toBeInTheDocument();
+  });
+});

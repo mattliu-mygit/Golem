@@ -62,7 +62,8 @@ export const PROTOCOL_VERSION = 2;
  * schemas/plugin-settings.json. */
 export type Settings = Record<string, unknown>;
 
-export type ProviderState = "signed_in" | "signed_out" | "not_installed" | "unknown";
+/** `outdated`: older than eevee runs, or its version unreadable, so every call would refuse it. */
+export type ProviderState = "signed_in" | "signed_out" | "outdated" | "not_installed" | "unknown";
 
 /** A sign-in the sign-in action runs or ran; `link` is the CLI's fallback sign-in link, or for a
  * Codex device-code sign-in, the page where the user enters `device_code`. */

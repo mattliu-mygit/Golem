@@ -60,6 +60,27 @@ fn a_recent_check_that_found_providers_signed_out_blocks_every_experiment() {
 }
 
 #[test]
+fn a_recent_check_that_found_a_cli_too_old_for_eevee_blocks_every_experiment() {
+    let plugin = Plugin::new();
+    save_check(
+        &plugin,
+        1,
+        json!([
+            {"id": "devin", "title": "Devin", "state": "outdated",
+             "detail": "`devin` is version 3000.11.1, older than 3000.11.234, the oldest eevee runs: update devin"},
+            {"id": "claude", "title": "Claude", "state": "signed_in", "detail": null},
+        ]),
+    );
+    let printed = plugin.run(&["status"]).json();
+    assert_eq!(
+        printed["blockers"],
+        json!([
+            {"id": "devin-outdated", "title": "Devin needs an update", "dot": "error", "route": "/providers", "action": "check-providers"},
+        ])
+    );
+}
+
+#[test]
 fn a_check_older_than_a_day_blocks_nothing() {
     let plugin = Plugin::new();
     save_check(

@@ -9,13 +9,14 @@ use std::time::{Duration, Instant};
 use common::*;
 use serde_json::{Value, json};
 
-// Each stand-in notes the home it ran in, beside it, in `<name>.home`.
-const CLAUDE_IN: &str = "#!/bin/sh\necho \"$HOME\" >\"$0.home\"\necho '{\"loggedIn\": true, \"authMethod\": \"claude.ai\"}'\nexit 1\n";
-const CODEX_IN: &str = "#!/bin/sh\necho \"$HOME\" >\"$0.home\"\necho 'Logged in using ChatGPT'\n";
+// Each check stand-in answers `--version` with its CLI's last tested version, as eevee checks it
+// first, and notes the home its status command ran in, beside it, in `<name>.home`.
+const CLAUDE_IN: &str = "#!/bin/sh\n[ \"$1\" = --version ] && echo '2.1.314 (Claude Code)' && exit 0\necho \"$HOME\" >\"$0.home\"\necho '{\"loggedIn\": true, \"authMethod\": \"claude.ai\"}'\nexit 1\n";
+const CODEX_IN: &str = "#!/bin/sh\n[ \"$1\" = --version ] && echo 'codex-cli 0.162.1' && exit 0\necho \"$HOME\" >\"$0.home\"\necho 'Logged in using ChatGPT'\n";
 /// Devin and Cursor also copy the settings in their home to `<name>.config`.
-const DEVIN_OUT: &str = "#!/bin/sh\necho \"$HOME\" >\"$0.home\"\ncp \"$HOME/.config/devin/config.json\" \"$0.config\" 2>/dev/null\necho 'Error: Not logged in. Run devin auth login' >&2\nexit 1\n";
+const DEVIN_OUT: &str = "#!/bin/sh\n[ \"$1\" = --version ] && echo 'devin 3000.11.234 (0a1b2c3)' && exit 0\necho \"$HOME\" >\"$0.home\"\ncp \"$HOME/.config/devin/config.json\" \"$0.config\" 2>/dev/null\necho 'Error: Not logged in. Run devin auth login' >&2\nexit 1\n";
 /// `agent status` signed out, exiting 0 as Cursor's CLI may.
-const CURSOR_OUT: &str = "#!/bin/sh\necho \"$HOME\" >\"$0.home\"\ncp \"$HOME/.cursor/cli-config.json\" \"$0.config\" 2>/dev/null\n[ \"$1\" = status ] || exit 2\necho 'Not logged in'\n";
+const CURSOR_OUT: &str = "#!/bin/sh\n[ \"$1\" = --version ] && echo '2026.12.04-0a1b2c3' && exit 0\necho \"$HOME\" >\"$0.home\"\ncp \"$HOME/.cursor/cli-config.json\" \"$0.config\" 2>/dev/null\n[ \"$1\" = status ] || exit 2\necho 'Not logged in'\n";
 
 fn by_id(result: &Value) -> serde_json::Map<String, Value> {
     result["providers"]
@@ -126,8 +127,14 @@ fn missing_programs_and_unexpected_answers() {
     let path = fake_bin(
         plugin.folder.path(),
         &[
-            ("claude", "#!/bin/sh\necho '{}'\n"),
-            ("codex", "#!/bin/sh\necho 'Not logged in'\nexit 1\n"),
+            (
+                "claude",
+                "#!/bin/sh\n[ \"$1\" = --version ] && echo '2.1.314 (Claude Code)' && exit 0\necho '{}'\n",
+            ),
+            (
+                "codex",
+                "#!/bin/sh\n[ \"$1\" = --version ] && echo 'codex-cli 0.162.1' && exit 0\necho 'Not logged in'\nexit 1\n",
+            ),
         ],
     );
     // No devin anywhere on this PATH.
@@ -146,7 +153,7 @@ fn missing_programs_and_unexpected_answers() {
 }
 
 /// `claude auth status` signed out (Claude Code 2.x): pretty-printed JSON on stdout, exit 1.
-const CLAUDE_OUT: &str = "#!/bin/sh\ncat <<'EOF'\n{\n  \"loggedIn\": false,\n  \"authMethod\": \"none\",\n  \"apiProvider\": \"firstParty\"\n}\nEOF\nexit 1\n";
+const CLAUDE_OUT: &str = "#!/bin/sh\n[ \"$1\" = --version ] && echo '2.1.314 (Claude Code)' && exit 0\ncat <<'EOF'\n{\n  \"loggedIn\": false,\n  \"authMethod\": \"none\",\n  \"apiProvider\": \"firstParty\"\n}\nEOF\nexit 1\n";
 
 #[test]
 fn signed_out_claude_reads_its_json_instead_of_showing_a_brace() {
@@ -169,7 +176,10 @@ fn a_cli_that_does_not_answer_is_unknown_after_the_timeout() {
     let plugin = Plugin::new();
     let path = fake_bin(
         plugin.folder.path(),
-        &[("claude", "#!/bin/sh\nexec sleep 30\n")],
+        &[(
+            "claude",
+            "#!/bin/sh\n[ \"$1\" = --version ] && echo '2.1.314 (Claude Code)' && exit 0\nexec sleep 30\n",
+        )],
     );
     let env = vec![("PATH", path)];
     let started = Instant::now();
@@ -185,6 +195,7 @@ fn a_cli_that_does_not_answer_is_unknown_after_the_timeout() {
     );
 }
 
+// The sign-in stand-ins answer `--version` too, for the check that follows a sign-in.
 fn wait_for(condition: impl Fn() -> bool, seconds: u64) {
     let deadline = Instant::now() + Duration::from_secs(seconds);
     while !condition() {
@@ -193,11 +204,10 @@ fn wait_for(condition: impl Fn() -> bool, seconds: u64) {
     }
 }
 
-const FAKE_CLAUDE: &str = "#!/bin/sh\necho \"Opening browser to sign in...\"\necho \"If the browser didn't open, visit: https://claude.com/cai/oauth/authorize?code=true&state=abc\"\nprintf \"Paste code here if prompted > \"\nread code\necho \"$code\" > \"$FAKE_OUT\"\necho \"Login successful.\"\n";
-const FAKE_CODEX_FAILS: &str = "#!/bin/sh\necho \"Starting local login server on http://localhost:1455\"\necho \"Error: login was not completed\" >&2\nexit 1\n";
-const FAKE_CODEX_DEVICE: &str = "#!/bin/sh\n[ \"$*\" = \"login --device-auth\" ] || exit 2\necho \"Follow these steps to sign in with ChatGPT using device code authorization:\"\necho\necho \"1. Open this link in your browser and sign in to your account\"\nprintf \"   \\033[94mhttps://auth.openai.com/codex/device\\033[0m\\n\"\necho\necho \"2. Enter this one-time code \\033[90m(expires in 15 minutes)\\033[0m\"\nprintf \"   \\033[94mBUT6-0M8K4\\033[0m\\n\"\nwhile [ ! -e \"$FAKE_OUT\" ]; do sleep 0.02; done\necho \"Successfully logged in\"\n";
-const FAKE_WAITS: &str =
-    "#!/bin/sh\n[ \"$1\" = models ] && exit 0\necho \"Waiting for the browser...\"\nsleep 30\n";
+const FAKE_CLAUDE: &str = "#!/bin/sh\n[ \"$1\" = --version ] && echo '2.1.314 (Claude Code)' && exit 0\necho \"Opening browser to sign in...\"\necho \"If the browser didn't open, visit: https://claude.com/cai/oauth/authorize?code=true&state=abc\"\nprintf \"Paste code here if prompted > \"\nread code\necho \"$code\" > \"$FAKE_OUT\"\necho \"Login successful.\"\n";
+const FAKE_CODEX_FAILS: &str = "#!/bin/sh\n[ \"$1\" = --version ] && echo 'codex-cli 0.162.1' && exit 0\necho \"Starting local login server on http://localhost:1455\"\necho \"Error: login was not completed\" >&2\nexit 1\n";
+const FAKE_CODEX_DEVICE: &str = "#!/bin/sh\n[ \"$1\" = --version ] && echo 'codex-cli 0.162.1' && exit 0\n[ \"$*\" = \"login --device-auth\" ] || exit 2\necho \"Follow these steps to sign in with ChatGPT using device code authorization:\"\necho\necho \"1. Open this link in your browser and sign in to your account\"\nprintf \"   \\033[94mhttps://auth.openai.com/codex/device\\033[0m\\n\"\necho\necho \"2. Enter this one-time code \\033[90m(expires in 15 minutes)\\033[0m\"\nprintf \"   \\033[94mBUT6-0M8K4\\033[0m\\n\"\nwhile [ ! -e \"$FAKE_OUT\" ]; do sleep 0.02; done\necho \"Successfully logged in\"\n";
+const FAKE_WAITS: &str = "#!/bin/sh\n[ \"$1\" = --version ] && echo 'devin 3000.11.234 (0a1b2c3)' && exit 0\n[ \"$1\" = models ] && exit 0\necho \"Waiting for the browser...\"\nsleep 30\n";
 
 /// A plugin whose claude, codex, and devin are the fake login scripts; their status commands
 /// answer the provider check the same way, so it runs nothing real either.
@@ -453,5 +463,48 @@ fn only_codex_signs_in_with_a_device_code() {
         refused
             .err
             .contains("Only Codex signs in with a device code")
+    );
+}
+
+#[test]
+fn a_cli_older_than_eevee_runs_is_outdated_with_eevees_message_and_its_status_never_runs() {
+    let plugin = Plugin::new();
+    let path = fake_bin(
+        plugin.folder.path(),
+        &[
+            // Signed in, but older than eevee's minimum.
+            (
+                "devin",
+                "#!/bin/sh\n[ \"$1\" = --version ] && echo 'devin 3000.11.1 (0a1b2c3)' && exit 0\n\
+                 touch \"$0.ran\"\n",
+            ),
+            // Newer than eevee tested: a warning, which blocks nothing.
+            (
+                "codex",
+                "#!/bin/sh\n[ \"$1\" = --version ] && echo 'codex-cli 1.0.0' && exit 0\n\
+                 echo 'Logged in using ChatGPT'\n",
+            ),
+        ],
+    );
+    let env = vec![("PATH", path)];
+    let result = plugin
+        .run_with(&["check-providers"], &env_refs(&env))
+        .json();
+    let found = by_id(&result);
+    assert_eq!(found["devin"]["state"], "outdated");
+    assert_eq!(
+        found["devin"]["detail"],
+        "`devin` is version 3000.11.1, older than 3000.11.234, the oldest eevee runs: update devin"
+    );
+    assert!(!plugin.folder.path().join("bin/devin.ran").exists());
+    assert_eq!(found["codex"]["state"], "signed_in");
+    let blockers = plugin.run(&["status"]).json()["blockers"].clone();
+    assert!(
+        blockers
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|blocker| blocker["id"] == "devin-outdated"),
+        "{blockers}"
     );
 }

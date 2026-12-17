@@ -30,6 +30,8 @@ export interface FakeHostOptions {
   /** The agent saves each hill climb's plan before the page's first plan write, so that write is
    * refused with exit 10 as the plan revision's compare-and-swap refuses it. */
   planMovedOn?: boolean;
+  /** What check-providers prints instead of fixtures.providerCheck(). */
+  providerCheck?: () => ProviderCheck;
   /** The chats the host starts with, instead of the three of fixtures.chatCards(). */
   chats?: ChatCard[];
   /** What a call of action with args waits for before it runs, as a slow command keeps the page
@@ -186,7 +188,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       case "providers":
         return { ...providers, sign_in: signIn };
       case "check-providers":
-        providers = fixtures.providerCheck();
+        providers = options.providerCheck ? options.providerCheck() : fixtures.providerCheck();
         return providers;
       case "sign-in": {
         const provider = item(args);
