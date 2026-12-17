@@ -375,6 +375,51 @@ fn a_provider_whose_check_fails_fails_the_start_with_its_reason() {
 }
 
 #[test]
+fn a_provider_that_never_answers_check_fails_the_start_with_its_no_response_reason() {
+    let world = World::new();
+    // A provider that answers `initialize` and never sees, so never answers, `check`.
+    let script = world.root().join("silent-at-check");
+    common::write_executable(
+        &script,
+        &format!(
+            "#!/bin/sh\n\
+             {{ IFS= read -r line; printf '%s\\n' \"$line\"; cat >/dev/null; }} | {:?} \"$@\"\n",
+            fake_provider()
+        ),
+    );
+    let config = world.config(&format!(
+        "[providers.silent]\ncommand = {:?}\n\n[golem]\ndraft_calls = \"silent\"\n\
+         calls_image = \"registry.example/calls:1\"\n",
+        script.display().to_string()
+    ));
+    let started = Instant::now();
+    world.run(
+        &world.plan(),
+        &[
+            ("EXECUTION_PROVIDERS_CONFIG", config.to_str().unwrap()),
+            ("GOLEM_TEST_PROVIDER_CHECK_TIMEOUT", "1"),
+        ],
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(30),
+        "took {:?}",
+        started.elapsed()
+    );
+    assert_eq!(world.column("status"), "failed");
+    let error = world.column("error");
+    assert!(
+        error.contains("Provider silent failed its check"),
+        "{error}"
+    );
+    assert!(error.contains("no_response"), "{error}");
+    assert!(
+        error.contains("didn't answer check within 1 seconds"),
+        "{error}"
+    );
+    assert_eq!(world.calls(), Vec::<String>::new());
+}
+
+#[test]
 fn kinds_naming_the_same_provider_share_one_provider_process() {
     let world = World::new();
     let starts = world.root().join("starts.log");

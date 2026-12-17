@@ -18,6 +18,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::time::Duration;
 
 use execution_provider::client::Provider;
 use execution_provider::config::{Config, ProviderSpec};
@@ -26,6 +27,8 @@ use super::plan::{Plan, Step};
 
 /// Golem's table in the config.
 const PRODUCT: &str = "golem";
+/// How long a provider may take to answer `check` before the start fails.
+const CHECK_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// A kind of experiment call, which the config places on its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -151,7 +154,17 @@ fn start(spec: &ProviderSpec) -> Result<Provider, String> {
         ));
     }
     provider
-        .check()
+        .check_within(check_timeout())
         .map_err(|error| format!("Provider {name} failed its check: {error}"))?;
     Ok(provider)
+}
+
+/// How long a provider may take to answer `check`: a minute, or what black-box tests name in
+/// `GOLEM_TEST_PROVIDER_CHECK_TIMEOUT`, in seconds.
+fn check_timeout() -> Duration {
+    std::env::var("GOLEM_TEST_PROVIDER_CHECK_TIMEOUT")
+        .ok()
+        .and_then(|text| text.parse::<f64>().ok())
+        .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
+        .unwrap_or(CHECK_TIMEOUT)
 }
