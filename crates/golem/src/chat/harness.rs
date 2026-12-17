@@ -24,9 +24,15 @@
 //!
 //! A chat keeps the harness it was created with, since an ACP session loads only in the agent
 //! that created it.
+//!
+//! eevee runs the harness (`agent`): the devin and cursor presets as its Devin and Cursor
+//! presets, which build the same `devin [--model M] acp` and `agent [--model M] acp`; the claude
+//! and codex presets and a custom command as its custom ACP command (`Agent::Acp`), word for
+//! word.
 
 use std::collections::BTreeMap;
 
+use eevee::spec::{Agent, CursorOptions, DevinOptions};
 use serde_json::{Value, json};
 
 /// The harness when the setting is missing.
@@ -168,6 +174,26 @@ impl Harness {
         }
     }
 
+    /// The agent eevee runs: Devin's or Cursor's preset, whose command line eevee builds as
+    /// `command` says, or `command` as a custom ACP command with `env`.
+    pub fn agent(&self) -> Agent {
+        let model = self.model.clone();
+        match self.name.as_str() {
+            "devin" => Agent::Devin {
+                model,
+                options: DevinOptions::default(),
+            },
+            "cursor" => Agent::Cursor {
+                model,
+                options: CursorOptions::default(),
+            },
+            _ => Agent::Acp {
+                command: self.command.clone(),
+                env: self.env.clone(),
+            },
+        }
+    }
+
     /// The setting as settings.json and a chat keep it: the preset's name, the preset and its
     /// model, or the command and its environment.
     pub fn setting(&self) -> Value {
@@ -248,6 +274,45 @@ mod tests {
             let error = Harness::from_setting(&value).unwrap_err();
             assert!(error.starts_with(message), "{value}: {error}");
         }
+    }
+
+    #[test]
+    fn devin_and_cursor_run_as_eevees_presets_and_the_rest_as_their_acp_command() {
+        let devin = Harness::from_settings(&json!({"chat_harness_model": "m"})).unwrap();
+        assert_eq!(
+            devin.agent(),
+            Agent::Devin {
+                model: Some("m".into()),
+                options: DevinOptions::default(),
+            }
+        );
+        let cursor = Harness::from_setting(&json!("cursor")).unwrap();
+        assert_eq!(
+            cursor.agent(),
+            Agent::Cursor {
+                model: None,
+                options: CursorOptions::default(),
+            }
+        );
+        for preset in ["claude", "codex"] {
+            let harness = Harness::from_setting(&json!(preset)).unwrap();
+            assert_eq!(
+                harness.agent(),
+                Agent::Acp {
+                    command: harness.command.clone(),
+                    env: BTreeMap::new(),
+                }
+            );
+        }
+        let custom =
+            Harness::from_setting(&json!({"command": ["a", "--acp"], "env": {"X": "1"}})).unwrap();
+        assert_eq!(
+            custom.agent(),
+            Agent::Acp {
+                command: vec!["a".into(), "--acp".into()],
+                env: BTreeMap::from([("X".into(), "1".into())]),
+            }
+        );
     }
 
     #[test]

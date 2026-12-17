@@ -1,44 +1,48 @@
-//! The daemon's side of a chat: a thread per claimed chat, which runs the chat's harness and
-//! relays between its agent and the run database.
+//! The daemon's side of a chat: a thread per claimed chat, which runs the chat's harness through
+//! an eevee session and relays between its agent and the run database.
 //!
 //! ```text
-//! start: the harness in <state>/chats/<id>/ with GOLEM_CHAT_ID set; initialize; session/load
-//!        of the chat's ACP session when the agent can load one, else session/new, after
-//!        authenticate when the agent asks for Cursor's login
-//! turn:  waiting → running; session/prompt (a new session's first prompt carries the hill-climb
-//!        skill before the user's text); updates become items; a permission request, or Cursor's
-//!        cursor/ask_question or cursor/create_plan, becomes a waiting permission, question, or
-//!        plan item and the chat needs_you, until chat-approve saves the answer and the thread
-//!        passes it on; cancelling (chat-cancel or chat-steer) sends session/cancel and answers
-//!        waiting requests cancelled; the prompt's answer: idle, or
-//!        waiting again with the front queued message as the next turn, which runs at once
-//! delete: deleting (chat-delete) cancels a turn as cancelling does; once it ends, the harness
-//!        stops and the chat's rows and folder are deleted
+//! start: an eevee session (`Session::resume` of the chat's ACP session, else `Session::start`)
+//!        of the harness in <state>/chats/<id>/ with GOLEM_CHAT_ID set; a new session's first
+//!        prompt carries the hill-climb skill before the user's text (the spec's system prompt)
+//! turn:  waiting → running; `Session::turn`; its events become items; an approval, or a
+//!        question, becomes a waiting permission, plan, or question item and the chat
+//!        needs_you, until chat-approve saves the answer and the thread passes it on
+//!        (`Turn::respond`); cancelling (chat-cancel or chat-steer) interrupts the turn, which
+//!        answers waiting requests cancelled; the turn's end: idle, or waiting again with the
+//!        front queued message as the next turn, which runs at once
+//! delete: deleting (chat-delete) cancels a turn as cancelling does; once it ends, the session
+//!        stops and the chat's rows and folders are deleted
 //! ```
 //!
-//! The harness stays up between turns and stops after IDLE_LIMIT without one, or with the
-//! daemon; the next turn starts it again and loads the session. A harness that exits, an agent
-//! that stops answering, or a daemon that stops ends the turn with an error item.
+//! eevee speaks ACP with the harness, answers what the client doesn't offer, and stops an agent
+//! that doesn't end its turn within 30 s of a cancel. The session stays up between turns and
+//! stops after IDLE_LIMIT without one, or with the daemon; the next turn starts it again and
+//! loads the session. A harness that exits, an agent that stops answering, or a daemon that stops
+//! ends the turn with an error item; a harness that exited between turns is started again for
+//! the next one.
 //!
 //! The agent works with its own tools, login, and the daemon's environment (without Devin
-//! Desktop's ACP_BACKEND and WINDSURF_EXT_HOST_PID, as Whooper runs Devin): it is the user's
-//! agent, which builds datasets with `gh` and its own tools, and it asks in the chat before what its
-//! mode needs permission for.
+//! Desktop's ACP_BACKEND and WINDSURF_EXT_HOST_PID, as Whooper runs Devin), passed as the spec's
+//! `additions.env` over eevee's minimal environment: it is the user's agent, which builds
+//! datasets with `gh` and its own tools, and it asks in the chat before what its mode needs
+//! permission for (eevee's level ask). eevee keeps each session's transcript in
+//! `<state>/chats/.transcripts/<id>/`, deleted with the chat.
 
-use std::collections::HashMap;
-use std::io::{BufReader, Read};
-use std::os::unix::process::CommandExt;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
-use std::process::{Child, ChildStderr, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
+use eevee::error::{Error, Kind};
+use eevee::events::{ApprovalKind, ApprovalOption, EndReason, Event, StepStatus, ToolKind};
+use eevee::session::{Answer, Session, Turn};
+use eevee::spec::{Additions, Level, Login, Placement, Profile, RunSpec, Settings};
 use serde_json::{Value, json};
 
-use super::acp::{self, Client, Incoming, Recv, Update};
 use super::harness::Harness;
-use super::{Chat, ChatStore, finish_delete, folder};
+use super::{Chat, ChatStore, finish_delete, folder, transcripts};
 use crate::db::StoreError;
 
 /// What a new session's first prompt carries before the user's text.
@@ -51,13 +55,11 @@ const POLL: Duration = Duration::from_millis(250);
 /// How long a harness stays up without a turn; the next turn starts it again and loads the
 /// session.
 const IDLE_LIMIT: Duration = Duration::from_secs(30 * 60);
-/// How long initialize, session/new, and session/load may take: npx may download the adapter
-/// first.
-const SETUP_TIMEOUT: Duration = Duration::from_secs(180);
-/// How long the agent may take to end its turn after session/cancel.
-const CANCEL_GRACE: Duration = Duration::from_secs(30);
-/// How much of the harness's stderr an error item quotes, at most.
-const STDERR_KEPT: usize = 2000;
+/// The daemon's variables the harness doesn't get.
+const WITHHELD: [&str; 3] = ["ACP_BACKEND", "WINDSURF_EXT_HOST_PID", "HOME"];
+/// What a Cursor question asks past its first, which the page can't answer.
+const LATER_QUESTIONS: &str =
+    "Only the first question can be answered here; answer these in your next message:";
 
 /// Why a turn ended so that the harness must stop: the error item's text.
 struct Halt(String);
@@ -74,70 +76,18 @@ impl From<StoreError> for Halt {
     }
 }
 
-/// A running harness and its ACP session; dropping it stops the harness.
-struct Agent {
-    child: Child,
-    client: Client,
-    stderr: Arc<Mutex<String>>,
-    session_id: String,
-    /// Created by session/new and not prompted yet, so its first prompt carries the skill.
-    fresh: bool,
-}
-
-impl Agent {
-    /// `what`, with the end of what the harness wrote to stderr.
-    fn failure(&self, what: &str) -> String {
-        let kept = self.stderr.lock().unwrap_or_else(|e| e.into_inner());
-        match kept.trim() {
-            "" => what.to_string(),
-            tail => format!("{what}: {tail}"),
-        }
+/// An eevee message as an item's sentence: capitalized, with a full stop.
+fn sentence(text: &str) -> String {
+    let text = text.trim();
+    let mut chars = text.chars();
+    let Some(first) = chars.next() else {
+        return String::new();
+    };
+    let mut out: String = first.to_uppercase().chain(chars).collect();
+    if !out.ends_with(['.', '!', '?']) {
+        out.push('.');
     }
-}
-
-impl Drop for Agent {
-    /// Stops the harness and what it started: TERM to its process group, KILL after 2 s.
-    fn drop(&mut self) {
-        let group = self.child.id() as i32;
-        // SAFETY: signals the process group this harness leads; it is unreaped until the wait
-        // below, so the ID can't name another group.
-        unsafe { libc::killpg(group, libc::SIGTERM) };
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while matches!(self.child.try_wait(), Ok(None)) {
-            if Instant::now() > deadline {
-                // SAFETY: as above.
-                unsafe { libc::killpg(group, libc::SIGKILL) };
-                let _ = self.child.wait();
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    }
-}
-
-/// Keeps the last STDERR_KEPT bytes the harness writes to stderr.
-fn keep_stderr(pipe: Option<ChildStderr>) -> Arc<Mutex<String>> {
-    let kept = Arc::new(Mutex::new(String::new()));
-    if let Some(mut pipe) = pipe {
-        let kept = kept.clone();
-        std::thread::spawn(move || {
-            let mut buffer = [0u8; 4096];
-            while let Ok(read) = pipe.read(&mut buffer) {
-                if read == 0 {
-                    break;
-                }
-                let mut text = kept.lock().unwrap_or_else(|e| e.into_inner());
-                text.push_str(&String::from_utf8_lossy(&buffer[..read]));
-                if text.len() > STDERR_KEPT {
-                    let from = (text.len() - STDERR_KEPT..text.len())
-                        .find(|index| text.is_char_boundary(*index))
-                        .unwrap_or(text.len());
-                    text.drain(..from);
-                }
-            }
-        });
-    }
-    kept
+    out
 }
 
 /// Records a notice in the chat; a failure to record it never stops the chat.
@@ -172,360 +122,357 @@ fn devin_data() -> Result<PathBuf, String> {
     Ok(data)
 }
 
-/// Starts the chat's harness and opens its session: the chat's own when the agent loads it,
-/// else a new one, which the chat keeps.
-fn start(store: &ChatStore, chat: &Chat) -> Result<Agent, String> {
-    let id = &chat.chat_id;
-    let harness = Harness::from_setting(&chat.harness)?;
-    let cwd = folder(id);
-    std::fs::create_dir_all(&cwd)
-        .map_err(|error| format!("Couldn't create {}: {error}", cwd.display()))?;
-    let mut command = Command::new(&harness.command[0]);
+/// What a new session's first prompt opens with: the skill and the chart guide.
+fn preamble() -> String {
+    let golem = std::env::current_exe()
+        .map_or_else(|_| "bin/golem".into(), |path| path.display().to_string());
+    format!(
+        "You are the agent in the chat on Golem's Hill climbs page, and the user writes to \
+         you there. Follow the skill below. Run `golem` as {golem}; the experiments you \
+         create from this chat show beside it.\n\n{SKILL}\n\n# Showing charts\n\nThe \
+         chat draws the charts you write in your replies compact, and Maximize opens one \
+         drawn full.\n\n{VIEW_GUIDE}"
+    )
+}
+
+/// The variables the harness runs with on top of eevee's minimal environment: the daemon's,
+/// without Devin Desktop's and HOME (eevee's own), then the harness's own, Devin's data folder
+/// for the devin preset, and the chat's ID.
+fn harness_env(harness: &Harness, id: &str) -> Result<BTreeMap<String, String>, String> {
+    let mut env: BTreeMap<String, String> = std::env::vars_os()
+        .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
+        .filter(|(key, _)| !WITHHELD.contains(&key.as_str()))
+        .collect();
+    env.extend(harness.env.clone());
     if harness.name == "devin" {
         // Devin keeps its sessions in its data folder, which Devin Desktop lists as recents; a
         // data folder of the chats' own keeps them out of that list, with only the login linked.
-        command.env("XDG_DATA_HOME", devin_data()?);
+        env.insert("XDG_DATA_HOME".into(), devin_data()?.display().to_string());
     }
-    let mut child = command
-        .args(&harness.command[1..])
-        .env_remove("ACP_BACKEND")
-        .env_remove("WINDSURF_EXT_HOST_PID")
-        .envs(&harness.env)
-        .env("GOLEM_CHAT_ID", id)
-        .current_dir(&cwd)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .process_group(0)
-        .spawn()
-        .map_err(|error| {
-            format!(
-                "Couldn't start the {} harness ({}): {error}",
-                harness.name,
-                harness.command.join(" ")
-            )
-        })?;
-    let stderr = keep_stderr(child.stderr.take());
-    let stdin = child.stdin.take().expect("stdin is piped");
-    let stdout = child.stdout.take().expect("stdout is piped");
-    let mut agent = Agent {
-        child,
-        client: Client::new(stdin, BufReader::new(stdout)),
-        stderr,
-        session_id: String::new(),
-        fresh: false,
-    };
-    let cwd = cwd.display().to_string();
-    let hello = json!({"protocolVersion": acp::PROTOCOL_VERSION, "clientCapabilities": {}});
-    let initialized = agent
-        .client
-        .call("initialize", hello, SETUP_TIMEOUT)
-        .map_err(|error| agent.failure(&error))?;
-    let loads = initialized["agentCapabilities"]["loadSession"] == json!(true);
-    let login = acp::login_method(&initialized);
+    env.insert("GOLEM_CHAT_ID".into(), id.into());
+    Ok(env)
+}
+
+/// The eevee spec a chat's session runs: its harness at level ask with the user's settings, in
+/// the chat's folder, with no turn timeout.
+fn spec(harness: &Harness, id: &str) -> Result<RunSpec, String> {
+    let workdir = folder(id);
+    std::fs::create_dir_all(&workdir)
+        .map_err(|error| format!("Couldn't create {}: {error}", workdir.display()))?;
+    Ok(RunSpec {
+        agent: harness.agent(),
+        profile: Profile {
+            level: Level::Ask,
+            settings: Settings::User,
+            folders: Vec::new(),
+            network: true,
+            web: true,
+            effort: None,
+            keep_session: true,
+        },
+        workdir,
+        placement: Placement::Local,
+        login: Login::Stored,
+        additions: Additions {
+            env: harness_env(harness, id)?,
+            ..Additions::default()
+        },
+        system_prompt: Some(preamble()),
+        answer_schema: None,
+        resume: None,
+        // A turn too long to have a deadline: a chat's turn runs until it ends or is cancelled.
+        timeout: Duration::MAX,
+        transcript_dir: transcripts(id),
+        allow_full_locally: false,
+        parent_env: None,
+    })
+}
+
+/// Why the harness couldn't start or open a session, for the chat.
+fn start_failure(harness: &Harness, error: &Error) -> String {
+    match error.kind {
+        Kind::CliMissing => format!(
+            "Couldn't start the {} harness ({}): {}",
+            harness.name,
+            harness.command.join(" "),
+            error.message
+        ),
+        _ => sentence(&error.message),
+    }
+}
+
+/// Starts the chat's harness and opens its session: the chat's own when the agent loads it,
+/// else a new one, which the chat keeps.
+fn start(store: &ChatStore, chat: &Chat) -> Result<Session, String> {
+    let id = &chat.chat_id;
+    let harness = Harness::from_setting(&chat.harness)?;
+    let spec = spec(&harness, id)?;
     if let Some(session) = &chat.acp_session_id {
-        if loads {
-            let request = json!({"sessionId": session, "cwd": cwd, "mcpServers": []});
-            match open(&mut agent, login, "session/load", request) {
-                Ok(_) => {
-                    agent.session_id = session.clone();
-                    return Ok(agent);
-                }
-                Err(error) => note(
-                    store,
-                    id,
-                    &format!(
-                        "The agent couldn't load this chat's session ({error}), so this message \
-                         starts a new session without the earlier messages."
-                    ),
-                ),
-            }
-        } else {
-            note(
+        match Session::resume(&spec, session) {
+            Ok(resumed) => return Ok(resumed),
+            Err(error) if error.message.contains("can't load an earlier session") => note(
                 store,
                 id,
                 "The harness can't load an earlier session, so this message starts a new \
                  session without the earlier messages.",
-            );
+            ),
+            Err(error) if error.message.contains("couldn't load the session") => note(
+                store,
+                id,
+                &format!(
+                    "The agent couldn't load this chat's session ({}), so this message starts \
+                     a new session without the earlier messages.",
+                    error.message
+                ),
+            ),
+            Err(error) => return Err(start_failure(&harness, &error)),
         }
     }
-    let created = open(
-        &mut agent,
-        login,
-        "session/new",
-        json!({"cwd": cwd, "mcpServers": []}),
-    )
-    .map_err(|error| agent.failure(&error))?;
-    let Some(session) = created["sessionId"].as_str() else {
-        return Err(agent.failure("session/new answered without a sessionId"));
-    };
+    let session = Session::start(&spec).map_err(|error| start_failure(&harness, &error))?;
     store
-        .set_session(id, session)
+        .set_session(id, session.id())
         .map_err(|error| error.to_string())?;
-    agent.session_id = session.to_string();
-    agent.fresh = true;
-    Ok(agent)
+    Ok(session)
 }
 
-/// Opens a session with session/new or session/load. When that fails because the agent wants a
-/// login and it offers `login` (Cursor's), signs in with `authenticate` and asks once more; an
-/// agent already signed in never gets `authenticate`.
-fn open(
-    agent: &mut Agent,
-    login: Option<&str>,
-    method: &str,
-    params: Value,
-) -> Result<Value, String> {
-    match (
-        agent.client.call(method, params.clone(), SETUP_TIMEOUT),
-        login,
-    ) {
-        (Err(error), Some(login)) if acp::needs_login(&error) => {
-            agent
-                .client
-                .call("authenticate", json!({"methodId": login}), SETUP_TIMEOUT)
-                .map_err(|failed| format!("{error}; authenticate with {login}: {failed}"))?;
-            agent.client.call(method, params, SETUP_TIMEOUT)
-        }
-        (other, _) => other,
+/// A tool kind as the page names it.
+fn tool_kind(kind: ToolKind) -> &'static str {
+    match kind {
+        ToolKind::Read => "read",
+        ToolKind::Edit => "edit",
+        ToolKind::Search => "search",
+        ToolKind::Execute => "execute",
+        ToolKind::Fetch => "fetch",
+        ToolKind::Think => "think",
+        _ => "other",
     }
 }
 
-/// The prompt's content blocks: a new session's first prompt opens with the skill.
-fn prompt(agent: &mut Agent, text: &str) -> Vec<Value> {
-    let mut blocks = Vec::new();
-    if std::mem::take(&mut agent.fresh) {
-        let golem = std::env::current_exe()
-            .map_or_else(|_| "bin/golem".into(), |path| path.display().to_string());
-        let preamble = format!(
-            "You are the agent in the chat on Golem's Hill climbs page, and the user writes to \
-             you there. Follow the skill below. Run `golem` as {golem}; the experiments you \
-             create from this chat show beside it.\n\n{SKILL}\n\n# Showing charts\n\nThe \
-             chat draws the charts you write in your replies compact, and Maximize opens one \
-             drawn full.\n\n{VIEW_GUIDE}"
-        );
-        blocks.push(json!({"type": "text", "text": preamble}));
-    }
-    blocks.push(json!({"type": "text", "text": text}));
-    blocks
-}
-
-/// The error a turn's stop reason means; none for a turn that ended or was cancelled.
-fn stop_problem(result: &Value) -> Option<String> {
-    match result["stopReason"].as_str() {
-        None | Some("end_turn" | "cancelled") => None,
-        Some(reason) => Some(format!("The agent stopped its turn: {reason}.")),
+/// A tool step's status as the page names it (ACP's).
+fn tool_status(status: StepStatus) -> &'static str {
+    match status {
+        StepStatus::Pending => "pending",
+        StepStatus::Running => "in_progress",
+        StepStatus::Completed => "completed",
+        StepStatus::Failed => "failed",
     }
 }
 
-/// Writes one turn's updates as items: consecutive agent text into one item, and each tool call
-/// into one item that its updates rewrite.
+fn approval_kind(kind: ApprovalKind) -> &'static str {
+    match kind {
+        ApprovalKind::AllowOnce => "allow_once",
+        ApprovalKind::AllowAlways => "allow_always",
+        ApprovalKind::RejectOnce => "reject_once",
+        ApprovalKind::RejectAlways => "reject_always",
+    }
+}
+
+/// A request waiting for the user's answer: its item's seq, its request ID, and its item's kind
+/// (permission, question, or plan).
+struct Pending {
+    seq: i64,
+    request: String,
+    kind: &'static str,
+}
+
+/// Writes one turn's events as items: each agent message into one item, each tool call into one
+/// item that its updates rewrite, and each request the user answers into a waiting item.
 struct Relay<'a> {
     store: &'a ChatStore,
     id: &'a str,
-    /// The agent item text goes to, and its text so far.
-    text: Option<(i64, String)>,
+    /// The message being written: its ID, its item, and its text so far.
+    text: Option<(String, i64, String)>,
     /// Each tool call's item and fields, by tool call ID.
     tools: HashMap<String, (i64, Value)>,
+    /// The requests waiting for the user's answer.
+    pending: Vec<Pending>,
 }
 
 impl Relay<'_> {
-    fn update(&mut self, params: &Value) -> Result<(), StoreError> {
-        match acp::update(params) {
-            Update::AgentText(chunk) => {
-                if let Some((seq, text)) = &mut self.text {
-                    text.push_str(&chunk);
-                    self.store.set_item(self.id, *seq, &json!({"text": text}))?;
-                } else {
+    /// Writes `event`; the turn's end, how it ended and why, for TurnEnded.
+    fn event(&mut self, event: Event) -> Result<Option<(EndReason, Option<String>)>, StoreError> {
+        match event {
+            Event::MessageDelta { message_id, text } => match &mut self.text {
+                Some((open, seq, held)) if *open == message_id => {
+                    held.push_str(&text);
+                    self.store.set_item(self.id, *seq, &json!({"text": held}))?;
+                }
+                _ => {
                     let seq = self
                         .store
-                        .add_item(self.id, "agent", &json!({"text": chunk}))?;
-                    self.text = Some((seq, chunk));
+                        .add_item(self.id, "agent", &json!({"text": text}))?;
+                    self.text = Some((message_id, seq, text));
                 }
-            }
-            Update::ToolCall(call) | Update::ToolProgress(call) => {
-                self.text = None;
-                if let Some((seq, item)) = self.tools.get_mut(&call.id) {
-                    let changed = [
-                        ("title", call.title),
-                        ("tool_kind", call.kind),
-                        ("status", call.status),
-                    ];
-                    for (field, value) in changed {
-                        if let Some(value) = value {
-                            item[field] = json!(value);
-                        }
+            },
+            Event::Message { message_id, text } => match self.text.take() {
+                Some((open, seq, held)) if open == message_id => {
+                    if held != text {
+                        self.store.set_item(self.id, seq, &json!({"text": text}))?;
                     }
-                    self.store.set_item(self.id, *seq, item)?;
+                }
+                _ if !text.is_empty() => {
+                    self.store
+                        .add_item(self.id, "agent", &json!({"text": text}))?;
+                }
+                _ => {}
+            },
+            Event::ToolStep {
+                step_id,
+                kind,
+                title,
+                status,
+                ..
+            } => {
+                self.text = None;
+                let fields = [
+                    ("title", title),
+                    ("tool_kind", tool_kind(kind).to_string()),
+                    ("status", tool_status(status).to_string()),
+                ];
+                if let Some((seq, item)) = self.tools.get_mut(&step_id) {
+                    let before = item.clone();
+                    for (field, value) in fields {
+                        item[field] = json!(value);
+                    }
+                    if *item != before {
+                        self.store.set_item(self.id, *seq, item)?;
+                    }
                 } else {
-                    let item = json!({
-                        "tool_call_id": call.id,
-                        "title": call.title.unwrap_or_else(|| "Tool call".into()),
-                        "tool_kind": call.kind.unwrap_or_else(|| "other".into()),
-                        "status": call.status.unwrap_or_else(|| "pending".into()),
-                    });
+                    let mut item = json!({"tool_call_id": step_id});
+                    for (field, value) in fields {
+                        item[field] = json!(value);
+                    }
                     let seq = self.store.add_item(self.id, "tool", &item)?;
-                    self.tools.insert(call.id, (seq, item));
+                    self.tools.insert(step_id, (seq, item));
                 }
             }
-            Update::Other => {}
+            Event::ApprovalRequested {
+                request_id,
+                title,
+                options,
+                plan,
+                ..
+            } => {
+                let kind = if plan.is_some() { "plan" } else { "permission" };
+                let options: Vec<Value> = options
+                    .iter()
+                    .map(
+                        |ApprovalOption {
+                             option_id,
+                             label,
+                             kind,
+                         }| {
+                            json!({"option_id": option_id, "name": label,
+                               "kind": approval_kind(*kind)})
+                        },
+                    )
+                    .collect();
+                let mut item = json!({"request_id": request_id, "title": title,
+                                      "options": options, "status": "waiting"});
+                if let Some(plan) = plan.filter(|plan| !plan.is_empty()) {
+                    item["text"] = json!(plan);
+                }
+                self.ask(kind, request_id, &item)?;
+            }
+            Event::QuestionAsked {
+                request_id,
+                questions,
+            } => {
+                let first = questions.first();
+                let title = first
+                    .map(|question| question.question.clone())
+                    .filter(|title| !title.is_empty())
+                    .unwrap_or_else(|| "The agent asks you a question".into());
+                let options: Vec<Value> = first
+                    .into_iter()
+                    .flat_map(|question| &question.options)
+                    .map(|option| {
+                        json!({"option_id": option.option_id, "name": option.label, "kind": ""})
+                    })
+                    .collect();
+                let mut item = json!({"request_id": request_id, "title": title,
+                                      "options": options, "status": "waiting"});
+                let later: Vec<String> = questions
+                    .iter()
+                    .skip(1)
+                    .filter(|asked| !asked.question.is_empty())
+                    .map(|asked| format!("- {}", asked.question))
+                    .collect();
+                if !later.is_empty() {
+                    item["text"] = json!(format!("{LATER_QUESTIONS}\n\n{}", later.join("\n")));
+                }
+                self.ask("question", request_id, &item)?;
+            }
+            Event::Raw { value, .. }
+                if value["method"] == "cursor/ask_question" && !value["id"].is_null() =>
+            {
+                note(
+                    self.store,
+                    self.id,
+                    "The agent asked a question whose options Golem couldn't read, so Golem \
+                     declined it.",
+                );
+            }
+            Event::TurnEnded { reason, error } => return Ok(Some((reason, error))),
+            _ => {}
         }
+        Ok(None)
+    }
+
+    /// Adds a request's waiting item of kind `kind`; the chat needs the user.
+    fn ask(&mut self, kind: &'static str, request: String, item: &Value) -> Result<(), StoreError> {
+        self.text = None;
+        let seq = self.store.add_item(self.id, kind, item)?;
+        self.pending.push(Pending { seq, request, kind });
+        self.store.move_status(self.id, "running", "needs_you")?;
         Ok(())
     }
 }
 
-/// A request waiting for the user's answer: its item's seq, the request's ID, its item's kind
-/// (permission, question, or plan), and its params, which a Cursor question's answer names.
-struct Pending {
-    seq: i64,
-    request: Value,
-    kind: &'static str,
-    params: Value,
+/// The error item a turn's end means: none for a turn that ended or was cancelled, a Halt when
+/// the harness must stop (it exited, or eevee stopped it).
+fn ended(
+    reason: EndReason,
+    error: Option<String>,
+    waited: Result<EndReason, Error>,
+) -> Result<Option<String>, Halt> {
+    match (waited, reason, error) {
+        (Err(error), _, _) => Err(Halt(sentence(&error.message))),
+        (Ok(_), EndReason::Interrupted, Some(error)) => Err(Halt(sentence(&error))),
+        (Ok(_), EndReason::Failed, error) => Ok(Some(sentence(
+            error.as_deref().unwrap_or("the agent's turn failed"),
+        ))),
+        _ => Ok(None),
+    }
 }
 
-/// The item for a request of item kind `kind` the user answers in the page: its title, the
-/// options it offers, and a plan's text. None for a Cursor question without options Golem
-/// could read, which nobody could answer. Logs the params fields a Cursor request carries that
-/// Golem doesn't read, since their shapes are guesses (`acp`).
-fn asked_item(
-    store: &ChatStore,
-    id: &str,
-    kind: &str,
-    method: &str,
-    request: &Value,
-    params: &Value,
-) -> Option<Value> {
-    let (asked, unknown) = match kind {
-        "question" => acp::question(params),
-        "plan" => acp::plan(params),
-        _ => (acp::permission(params), Vec::new()),
-    };
-    if !unknown.is_empty() {
-        eprintln!(
-            "golem daemon: chat {id}: {method} sent fields Golem doesn't read: {}",
-            unknown.join(", ")
-        );
-    }
-    if kind == "question" && asked.options.is_empty() {
-        return None;
-    }
-    let fallback = match kind {
-        "question" => "The agent asks you a question",
-        "plan" => "The agent proposes a plan",
-        _ => "The agent asks for permission",
-    };
-    // Devin's request may name only the tool call; its title came with the call.
-    let title = Some(asked.title.clone())
-        .filter(|title| !title.is_empty())
-        .or_else(|| {
-            let call = asked.tool_call_id.as_deref()?;
-            store.items(id).ok()?.iter().rev().find_map(|item| {
-                (item["kind"] == "tool" && item["tool_call_id"] == call)
-                    .then(|| item["title"].as_str().map(str::to_string))
-                    .flatten()
-            })
-        })
-        .unwrap_or_else(|| fallback.into());
-    let options: Vec<Value> = asked
-        .options
-        .iter()
-        .map(|option| {
-            json!({"option_id": option.option_id, "name": option.name, "kind": option.kind})
-        })
-        .collect();
-    let mut item = json!({"request_id": acp::request_key(request), "title": title,
-                          "options": options, "status": "waiting"});
-    if let Some(text) = asked.text {
-        item["text"] = json!(text);
-    }
-    Some(item)
-}
-
-/// Runs the chat's waiting turn to its end, its newest user item the message; a Halt when the
-/// harness must stop.
-fn turn(store: &ChatStore, id: &str, agent: &mut Agent, stop: &AtomicBool) -> Result<(), Halt> {
-    let Some(text) = store.last_user_text(id)? else {
-        store.end_turn(id, None)?;
-        return Ok(());
-    };
-    if !store.move_status(id, "waiting", "running")? {
-        // Cancelled before the turn started.
-        return Ok(());
-    }
-    let blocks = prompt(agent, &text);
-    let request = json!({"sessionId": agent.session_id, "prompt": blocks});
-    let prompt_id = agent
-        .client
-        .request("session/prompt", request)
-        .map_err(|error| agent.failure(&format!("Couldn't send the message: {error}")))?;
+/// Relays the running `turn` to its end; a Halt when the harness must stop.
+fn relay(store: &ChatStore, id: &str, turn: &Turn, stop: &AtomicBool) -> Result<(), Halt> {
     let mut relay = Relay {
         store,
         id,
         text: None,
         tools: HashMap::new(),
+        pending: Vec::new(),
     };
-    // The requests waiting for the user's answer.
-    let mut pending: Vec<Pending> = Vec::new();
-    let mut cancelled: Option<Instant> = None;
+    let mut cancelled = false;
     let mut polled = Instant::now();
     loop {
-        match agent.client.recv(POLL) {
-            Recv::Message(Incoming::Notification { method, params })
-                if method == "session/update" =>
-            {
-                relay.update(&params)?;
+        match turn.events().recv_timeout(POLL) {
+            Ok(event) => {
+                if let Some((reason, error)) = relay.event(event)? {
+                    let error = ended(reason, error, turn.wait())?;
+                    store.end_turn(id, error.as_deref())?;
+                    return Ok(());
+                }
             }
-            Recv::Message(Incoming::Request {
-                id: request,
-                method,
-                params,
-            }) => match acp::asked_kind(&method) {
-                None => {
-                    let _ = agent.client.refuse(&request, &method);
-                }
-                Some(kind) if cancelled.is_some() => {
-                    let _ = agent
-                        .client
-                        .respond(&request, acp::answer(kind, &params, None));
-                }
-                Some(kind) => {
-                    relay.text = None;
-                    match asked_item(store, id, kind, &method, &request, &params) {
-                        Some(item) => {
-                            let seq = store.add_item(id, kind, &item)?;
-                            pending.push(Pending {
-                                seq,
-                                request,
-                                kind,
-                                params,
-                            });
-                            store.move_status(id, "running", "needs_you")?;
-                        }
-                        None => {
-                            let _ = agent.client.refuse(&request, &method);
-                            note(
-                                store,
-                                id,
-                                "The agent asked a question whose options Golem couldn't \
-                                 read, so Golem declined it.",
-                            );
-                        }
-                    }
-                }
-            },
-            Recv::Message(Incoming::Response {
-                id: answered,
-                outcome,
-            }) if answered.as_i64() == Some(prompt_id) => {
-                let error = match outcome {
-                    Ok(result) => stop_problem(&result),
-                    Err(error) => Some(format!("The agent's turn failed: {error}")),
-                };
-                store.end_turn(id, error.as_deref())?;
-                return Ok(());
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => {
+                return Err(Halt(
+                    ended(EndReason::Failed, None, turn.wait())?
+                        .unwrap_or_else(|| "The agent's turn ended without an end.".into()),
+                ));
             }
-            Recv::Message(_) | Recv::Idle => {}
-            Recv::Closed => return Err(Halt(agent.failure("The harness exited during the turn"))),
         }
         if polled.elapsed() < POLL {
             continue;
@@ -537,7 +484,7 @@ fn turn(store: &ChatStore, id: &str, agent: &mut Agent, stop: &AtomicBool) -> Re
             ));
         }
         let mut answered = Vec::new();
-        for (index, asked) in pending.iter().enumerate() {
+        for (index, asked) in relay.pending.iter().enumerate() {
             if let Some(item) = store.item(id, asked.seq)?
                 && item["status"] == "answered"
             {
@@ -548,68 +495,72 @@ fn turn(store: &ChatStore, id: &str, agent: &mut Agent, stop: &AtomicBool) -> Re
             }
         }
         for (index, option) in answered.into_iter().rev() {
-            let asked = pending.remove(index);
-            let reply = acp::answer(asked.kind, &asked.params, Some(&option));
-            let _ = agent.client.respond(&asked.request, reply);
+            let asked = relay.pending.remove(index);
+            let answer = match asked.kind {
+                "question" => Answer::Text(vec![option]),
+                _ => Answer::Option(option),
+            };
+            if let Err(error) = turn.respond(&asked.request, answer) {
+                eprintln!("golem daemon: chat {id}: {}", error.message);
+            }
         }
         let status = store.get(id)?.map(|chat| chat.status).unwrap_or_default();
-        if status == "needs_you" && pending.is_empty() {
+        if status == "needs_you" && relay.pending.is_empty() {
             store.move_status(id, "needs_you", "running")?;
         }
-        if matches!(status.as_str(), "cancelling" | "deleting") && cancelled.is_none() {
-            let _ = agent
-                .client
-                .notify("session/cancel", json!({"sessionId": agent.session_id}));
-            for asked in pending.drain(..) {
-                let reply = acp::answer(asked.kind, &asked.params, None);
-                let _ = agent.client.respond(&asked.request, reply);
-            }
+        if matches!(status.as_str(), "cancelling" | "deleting") && !cancelled {
+            // eevee answers the waiting requests cancelled.
+            let _ = turn.interrupt();
+            relay.pending.clear();
             store.cancel_permissions(id)?;
-            cancelled = Some(Instant::now());
-        }
-        if cancelled.is_some_and(|at| at.elapsed() > CANCEL_GRACE) {
-            return Err(Halt(format!(
-                "The agent didn't stop within {} s of the cancel, so Golem stopped its harness.",
-                CANCEL_GRACE.as_secs()
-            )));
+            cancelled = true;
         }
     }
 }
 
-/// Answers what the agent sent between turns; false when the harness exited.
-fn drain(agent: &mut Agent) -> bool {
-    loop {
-        match agent.client.recv(Duration::ZERO) {
-            Recv::Message(Incoming::Request { id, method, .. }) => {
-                let _ = agent.client.refuse(&id, &method);
-            }
-            Recv::Message(_) => {}
-            Recv::Idle => return true,
-            Recv::Closed => return false,
-        }
-    }
-}
-
-/// Starts the harness if it isn't running, then runs the waiting turn.
+/// Starts the harness if it isn't running, then runs the waiting turn, its newest user item the
+/// message.
 fn run_turn(
     store: &ChatStore,
     chat: &Chat,
-    agent: &mut Option<Agent>,
+    agent: &mut Option<Session>,
     stop: &AtomicBool,
 ) -> Result<(), Halt> {
-    let running = match agent.take() {
-        Some(running) => running,
-        None => start(store, chat)?,
+    let id = &chat.chat_id;
+    let fresh = agent.is_none();
+    if fresh {
+        *agent = Some(start(store, chat)?);
+    }
+    let Some(text) = store.last_user_text(id)? else {
+        store.end_turn(id, None)?;
+        return Ok(());
     };
-    let running = agent.insert(running);
-    turn(store, &chat.chat_id, running, stop)
+    if !store.move_status(id, "waiting", "running")? {
+        // Cancelled before the turn started.
+        return Ok(());
+    }
+    let session = agent.as_ref().expect("started above");
+    let turn = match session.turn(&text) {
+        Ok(turn) => turn,
+        // The harness exited since the last turn: start it again, loading the session.
+        Err(error) if !fresh && error.kind == Kind::Failed => {
+            *agent = None;
+            let chat = store.get(id)?.unwrap_or_else(|| chat.clone());
+            agent
+                .insert(start(store, &chat)?)
+                .turn(&text)
+                .map_err(|error| Halt(sentence(&error.message)))?
+        }
+        Err(error) => return Err(Halt(sentence(&error.message))),
+    };
+    relay(store, id, &turn, stop)
 }
 
 /// Hosts chat `id`, which this daemon claimed as `claim`: runs each turn the chat waits for,
 /// until the harness has had no turn for IDLE_LIMIT, `stop`, or chat-delete; then stops the
 /// harness, deletes a chat being deleted, and releases the claim.
 pub fn serve(store: &ChatStore, id: &str, claim: &str, stop: &AtomicBool) {
-    let mut agent: Option<Agent> = None;
+    let mut agent: Option<Session> = None;
     let mut active = Instant::now();
     while !stop.load(Ordering::SeqCst) {
         let chat = match store.get(id) {
@@ -635,9 +586,6 @@ pub fn serve(store: &ChatStore, id: &str, claim: &str, stop: &AtomicBool) {
         } else if chat.status == "idle" && active.elapsed() > IDLE_LIMIT {
             break;
         }
-        if !agent.as_mut().is_none_or(drain) {
-            agent = None;
-        }
         std::thread::sleep(POLL);
     }
     drop(agent);
@@ -657,13 +605,42 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_an_unusual_stop_reason_is_an_error() {
-        assert_eq!(stop_problem(&json!({"stopReason": "end_turn"})), None);
-        assert_eq!(stop_problem(&json!({"stopReason": "cancelled"})), None);
-        assert_eq!(stop_problem(&json!(null)), None);
-        assert_eq!(
-            stop_problem(&json!({"stopReason": "max_tokens"})),
-            Some("The agent stopped its turn: max_tokens.".into())
+    fn only_a_failed_turn_or_a_stopped_agent_is_an_error() {
+        let ok = |reason| Ok(reason);
+        assert!(matches!(
+            ended(EndReason::Completed, None, ok(EndReason::Completed)),
+            Ok(None)
+        ));
+        assert!(matches!(
+            ended(EndReason::Interrupted, None, ok(EndReason::Interrupted)),
+            Ok(None)
+        ));
+        assert!(matches!(
+            ended(
+                EndReason::Failed,
+                Some("the agent stopped its turn: max_tokens".into()),
+                ok(EndReason::Failed)
+            ),
+            Ok(Some(text)) if text == "The agent stopped its turn: max_tokens."
+        ));
+        let stopped = ended(
+            EndReason::Interrupted,
+            Some(
+                "python3 didn't end its turn within 30 s of the cancel, so eevee stopped it".into(),
+            ),
+            ok(EndReason::Interrupted),
+        );
+        assert!(matches!(stopped, Err(Halt(text)) if text.starts_with("Python3 didn't end")));
+        let exited = ended(
+            EndReason::Failed,
+            Some("python3 exited during the turn: boom".into()),
+            Err(Error::new(
+                Kind::Failed,
+                "python3 exited during the turn: boom".into(),
+            )),
+        );
+        assert!(
+            matches!(exited, Err(Halt(text)) if text == "Python3 exited during the turn: boom.")
         );
     }
 
@@ -671,5 +648,6 @@ mod tests {
     fn the_skill_is_embedded() {
         assert!(SKILL.contains("# Hill-climb a skill with Golem"));
         assert!(VIEW_GUIDE.contains("```ditto-view"));
+        assert!(preamble().contains(SKILL));
     }
 }

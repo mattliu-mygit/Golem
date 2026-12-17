@@ -1,6 +1,6 @@
-//! The Hill climbs page's chat with the orchestrator agent. Each chat is a live ACP session
-//! (`acp`) with an agent in the harness the settings choose (`harness`), which Golem's daemon
-//! hosts (`host`); the page drives it through plugin actions (`actions`).
+//! The Hill climbs page's chat with the orchestrator agent. Each chat is a live ACP session, run
+//! through eevee's `Session`, with an agent in the harness the settings choose (`harness`), which
+//! Golem's daemon hosts (`host`); the page drives it through plugin actions (`actions`).
 //!
 //! Chats live in the run database, beside experiments: `chats` holds each chat's
 //! harness, ACP session, and status, `chat_items` what the chat shows, in order, and
@@ -48,7 +48,6 @@ use serde_json::{Map, Value, json};
 
 use crate::db::{SORTED, StoreError, StoreResult, getrandom, now};
 
-pub mod acp;
 pub mod actions;
 pub mod harness;
 pub mod host;
@@ -152,12 +151,24 @@ pub enum Deletion {
     ByDaemon,
 }
 
-/// Deletes the chat's folder; one already gone is no error.
+/// Where eevee keeps the transcripts of the chat's sessions: outside the chat's folder, which
+/// is the agent's workspace.
+pub fn transcripts(id: &str) -> PathBuf {
+    crate::state::state_dir()
+        .join("chats")
+        .join(".transcripts")
+        .join(id)
+}
+
+/// Deletes the chat's folder and its sessions' transcripts; one already gone is no error.
 pub fn remove_folder(id: &str) -> std::io::Result<()> {
-    match std::fs::remove_dir_all(folder(id)) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        done => done,
+    for path in [folder(id), transcripts(id)] {
+        match std::fs::remove_dir_all(path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            done => done?,
+        }
     }
+    Ok(())
 }
 
 /// Deletes chat `id` if it is marked deleting, its rows and then its folder, once nothing runs in
