@@ -28,7 +28,7 @@
 //! API, and the agent's sessions vanish with the branch. Branches copy the warm machine on
 //! write, so nothing one call writes reaches the warm machine or another call.
 //!
-//! When the execution-providers config places tool-using calls on a provider
+//! When the eevee config places tool-using calls on a provider
 //! (`Sandbox::from_placement`), the machines are its environments (`remote_machine`): the call's
 //! files go in by `write_file`, Devin's login is the environment's secret rather than a command's
 //! environment variable, and the transcript, the answer, and the agent's output (which goes to
@@ -139,7 +139,7 @@ pub fn configured_runtime() -> Option<Result<SandboxRuntime, String>> {
 
 /// The problems a plan's tool-using steps have with the configured sandbox runtime: there must
 /// be one, it must load, and its image's `executables` must list each step's agent. Tool-using
-/// steps the execution-providers config places on a provider don't use the runtime; callers
+/// steps the eevee config places on a provider don't use the runtime; callers
 /// don't check it for them.
 pub fn check_runtime(
     plan: &Plan,

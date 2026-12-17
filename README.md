@@ -185,8 +185,8 @@ have no recorded prompt, so their spans carry only the answer.
 
 ### Run calls on an execution provider
 
-The execution-providers config (`~/.config/execution-providers/config.toml`, or
-`$EXECUTION_PROVIDERS_CONFIG`) can run an experiment's draft and judge calls in a provider's
+The eevee config (`~/.config/eevee/config.toml`, or
+`$EEVEE_CONFIG`) can run an experiment's draft and judge calls in a provider's
 environments instead of on the Mac:
 
 ```toml

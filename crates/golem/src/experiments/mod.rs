@@ -8,7 +8,7 @@
 //! a backup (`install`). A result ranks the arms, or the steps that score them, as the plan's
 //! `compare` block says (`compare`), and carries Ditto chart views built from that ranking or
 //! attached by an agent (`views`). An ended experiment is packed with its draft transcripts into
-//! one archive (`archive`). The execution-providers config says whether each kind of call runs on
+//! one archive (`archive`). The eevee config says whether each kind of call runs on
 //! the Mac or on a provider (`placement`); draft and judge calls placed on a provider run there
 //! (`remote_calls`), and so do tool-using calls, each in an environment of their own instead of a
 //! Smol machine (`remote_machine`).
@@ -51,7 +51,7 @@ pub fn check(value: &Value) -> Result<Checked, Vec<Problem>> {
 }
 
 /// `check`, given whether the plan's tool-using calls run on a provider (`tools_placed`), as a
-/// run's placements say; `None` reads the execution-providers config for it.
+/// run's placements say; `None` reads the eevee config for it.
 pub fn check_placed(value: &Value, tools_placed: Option<bool>) -> Result<Checked, Vec<Problem>> {
     let plan = Plan::parse(value).map_err(|found| vec![found])?;
     let mut problems = plan.check();

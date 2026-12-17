@@ -1,5 +1,5 @@
-//! Where each kind of experiment call runs: the execution-providers config
-//! (`EXECUTION_PROVIDERS_CONFIG`) names a provider for `[golem] draft_calls`, `judge_calls`, or
+//! Where each kind of experiment call runs: the eevee config
+//! (`EEVEE_CONFIG`) names a provider for `[golem] draft_calls`, `judge_calls`, or
 //! `tool_calls`, and an experiment's start checks it: an image setting it needs, the provider's
 //! capabilities, and its `check`. A config naming no provider for Golem leaves every call local.
 //! The provider is `golem-fake-provider`, with its state in a temporary folder.
@@ -140,9 +140,9 @@ impl World {
         plan
     }
 
-    /// Writes `text` as the execution-providers config and returns its path.
+    /// Writes `text` as the eevee config and returns its path.
     fn config(&self, text: &str) -> PathBuf {
-        let path = self.root().join("execution-providers.toml");
+        let path = self.root().join("eevee.toml");
         std::fs::write(&path, text).unwrap();
         path
     }
@@ -295,10 +295,7 @@ fn an_experiment_whose_tool_calls_name_a_provider_without_an_image_fails_at_star
         "[providers.fake]\ncommand = {:?}\n\n[golem]\ntool_calls = \"fake\"\ncalls_image = \"x\"\n",
         fake_provider()
     ));
-    world.run(
-        &plan,
-        &[("EXECUTION_PROVIDERS_CONFIG", config.to_str().unwrap())],
-    );
+    world.run(&plan, &[("EEVEE_CONFIG", config.to_str().unwrap())]);
     assert_eq!(world.column("status"), "failed");
     let error = world.column("error");
     assert!(error.contains("[golem] tools_image"), "{error}");
@@ -320,7 +317,7 @@ fn a_provider_lacking_a_network_allowlist_fails_the_start_with_its_name() {
     world.run(
         &world.plan(),
         &[
-            ("EXECUTION_PROVIDERS_CONFIG", config.to_str().unwrap()),
+            ("EEVEE_CONFIG", config.to_str().unwrap()),
             (
                 "FAKE_PROVIDER_CAPABILITIES",
                 r#"{"network_allowlist":false}"#,
@@ -346,7 +343,7 @@ fn a_provider_lacking_stdin_fails_the_start_of_draft_and_judge_calls_with_its_na
     world.run(
         &world.plan(),
         &[
-            ("EXECUTION_PROVIDERS_CONFIG", config.to_str().unwrap()),
+            ("EEVEE_CONFIG", config.to_str().unwrap()),
             ("FAKE_PROVIDER_CAPABILITIES", r#"{"stdin":false}"#),
         ],
     );
@@ -377,10 +374,7 @@ fn a_provider_whose_check_fails_fails_the_start_with_its_reason() {
          calls_image = \"registry.example/calls:1\"\n",
         script.display().to_string()
     ));
-    world.run(
-        &world.plan(),
-        &[("EXECUTION_PROVIDERS_CONFIG", config.to_str().unwrap())],
-    );
+    world.run(&world.plan(), &[("EEVEE_CONFIG", config.to_str().unwrap())]);
     assert_eq!(world.column("status"), "failed");
     let error = world.column("error");
     assert!(error.contains("flaky"), "{error}");
@@ -411,7 +405,7 @@ fn a_provider_that_never_answers_check_fails_the_start_with_its_no_response_reas
     world.run(
         &world.plan(),
         &[
-            ("EXECUTION_PROVIDERS_CONFIG", config.to_str().unwrap()),
+            ("EEVEE_CONFIG", config.to_str().unwrap()),
             ("GOLEM_TEST_PROVIDER_CHECK_TIMEOUT", "1"),
         ],
     );
@@ -452,10 +446,7 @@ fn kinds_naming_the_same_provider_share_one_provider_process() {
          judge_calls = \"fake\"\ncalls_image = \"registry.example/calls:1\"\n",
         script.display().to_string()
     ));
-    world.run(
-        &world.plan(),
-        &[("EXECUTION_PROVIDERS_CONFIG", config.to_str().unwrap())],
-    );
+    world.run(&world.plan(), &[("EEVEE_CONFIG", config.to_str().unwrap())]);
     assert_eq!(
         std::fs::read_to_string(&starts).unwrap_or_default(),
         "start\n",
@@ -467,7 +458,7 @@ fn kinds_naming_the_same_provider_share_one_provider_process() {
 #[test]
 fn with_no_config_every_call_runs_locally_as_before() {
     let world = World::new();
-    // The harness clears the environment, so EXECUTION_PROVIDERS_CONFIG is unset and the
+    // The harness clears the environment, so EEVEE_CONFIG is unset and the
     // config under the test's HOME doesn't exist.
     world.run(&world.plan(), &[]);
     assert_ran_locally(&world);
@@ -481,9 +472,6 @@ fn a_config_naming_no_provider_for_golem_runs_every_call_locally() {
         "default = \"local\"\n\n[providers.elsewhere]\ncommand = \"/nonexistent/provider\"\n\n\
          [whooper]\nreview = \"elsewhere\"\n\n[golem]\njudge_calls = \"local\"\n",
     );
-    world.run(
-        &world.plan(),
-        &[("EXECUTION_PROVIDERS_CONFIG", config.to_str().unwrap())],
-    );
+    world.run(&world.plan(), &[("EEVEE_CONFIG", config.to_str().unwrap())]);
     assert_ran_locally(&world);
 }

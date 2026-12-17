@@ -1,5 +1,5 @@
-//! Where each kind of experiment call runs, as the execution-providers config
-//! (`~/.config/execution-providers/config.toml`, or `$EXECUTION_PROVIDERS_CONFIG`) says:
+//! Where each kind of experiment call runs, as the eevee config
+//! (`~/.config/eevee/config.toml`, or `$EEVEE_CONFIG`) says:
 //!
 //! ```toml
 //! [golem]
@@ -21,8 +21,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use execution_provider::client::Provider;
-use execution_provider::config::{Config, ProviderSpec};
+use eevee_sandbox::client::Provider;
+use eevee_sandbox::config::{Config, ProviderSpec};
 
 use super::plan::{Plan, Step};
 
@@ -85,12 +85,8 @@ pub struct Placement {
 /// provider and its reason.
 pub fn placements(plan: &Plan) -> Result<BTreeMap<Kind, Placement>, String> {
     let kinds: BTreeSet<Kind> = plan.steps.iter().map(Kind::of).collect();
-    let config = Config::load().map_err(|error| {
-        format!(
-            "The execution providers config can't be read: {}",
-            error.message
-        )
-    })?;
+    let config = Config::load()
+        .map_err(|error| format!("The eevee config can't be read: {}", error.message))?;
     // Every setting is checked before any provider starts.
     let mut wanted = Vec::new();
     for kind in kinds {
@@ -149,12 +145,8 @@ pub fn placements(plan: &Plan) -> Result<BTreeMap<Kind, Placement>, String> {
 /// Whether the config names a provider for `kind`, read without starting it; tool-using steps
 /// placed on a provider need no Smol runtime. The error names the unreadable config or setting.
 pub fn places(kind: Kind) -> Result<bool, String> {
-    let config = Config::load().map_err(|error| {
-        format!(
-            "The execution providers config can't be read: {}",
-            error.message
-        )
-    })?;
+    let config = Config::load()
+        .map_err(|error| format!("The eevee config can't be read: {}", error.message))?;
     let setting = format!("[{PRODUCT}] {}", kind.config_key());
     config
         .provider_for(PRODUCT, kind.config_key())

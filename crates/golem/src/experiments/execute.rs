@@ -14,7 +14,7 @@
 //! Every call is recorded in `experiment_calls` as it ends, and a call that succeeded before is
 //! reused, never repeated, so an experiment a stopped or killed daemon left resumes where it
 //! was. Tool-free calls go through the confined CLI judge client, so Devin keeps its deny-all
-//! configuration and its sessions are deleted; a kind of call the execution-providers config
+//! configuration and its sessions are deleted; a kind of call the eevee config
 //! places on a provider runs each of its calls in an environment there (`remote_calls`). A step with `"tools": true` runs each call in its
 //! own branch of a warm Smol machine from the sandbox runtime's image (`vm`), whose digest the
 //! experiment pins; a draft's warm machine shares the arm's skill folder as the experiment copied

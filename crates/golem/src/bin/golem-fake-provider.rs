@@ -1,4 +1,4 @@
-//! `golem-fake-provider serve`: the execution providers' fake provider, which tests name as a
+//! `golem-fake-provider serve`: eevee-sandbox's fake provider, which tests name as a
 //! provider's command in the config, with its state in `$FAKE_PROVIDER_STATE`. It serves the
 //! contract with each environment as a folder on the Mac. `scripts/build-release` ships only
 //! `golem`, never this.
@@ -16,7 +16,7 @@ fn main() -> ExitCode {
         eprintln!("golem-fake-provider: set FAKE_PROVIDER_STATE to the folder for its state");
         return ExitCode::from(2);
     };
-    match execution_provider::fake::serve(Path::new(&state)) {
+    match eevee_sandbox::fake::serve(Path::new(&state)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("golem-fake-provider: {e}");

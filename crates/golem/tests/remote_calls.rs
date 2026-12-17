@@ -131,7 +131,7 @@ impl World {
     /// Writes the config placing draft and judge calls on the provider `command` starts.
     fn place_on(root: &Path, command: &str) {
         std::fs::write(
-            root.join("execution-providers.toml"),
+            root.join("eevee.toml"),
             format!(
                 "[providers.fake]\ncommand = {command:?}\n\n[golem]\ndraft_calls = \"fake\"\n\
                  judge_calls = \"fake\"\ncalls_image = {IMAGE:?}\n"
@@ -178,7 +178,7 @@ impl World {
     }
 
     fn env(&self) -> Vec<(String, String)> {
-        let config = self.root().join("execution-providers.toml");
+        let config = self.root().join("eevee.toml");
         vec![
             ("PATH".into(), self.path.clone()),
             (
@@ -191,10 +191,7 @@ impl World {
                 "FAKE_PROVIDER_CAPABILITIES".into(),
                 r#"{"snapshots":false}"#.into(),
             ),
-            (
-                "EXECUTION_PROVIDERS_CONFIG".into(),
-                config.display().to_string(),
-            ),
+            ("EEVEE_CONFIG".into(), config.display().to_string()),
         ]
     }
 

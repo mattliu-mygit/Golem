@@ -340,6 +340,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1aaf95b3e5c8f23aa320147307562d361db0ae0d51242340f558153b4eb2439b"
 
 [[package]]
+name = "eevee-sandbox"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "libc",
+ "serde",
+ "serde_json",
+ "tar",
+ "toml",
+]
+
+[[package]]
 name = "either"
 version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -368,18 +380,6 @@ checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "execution-provider"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "libc",
- "serde",
- "serde_json",
- "tar",
- "toml",
 ]
 
 [[package]]
@@ -605,7 +605,7 @@ dependencies = [
  "bytes",
  "clap",
  "dotenvy",
- "execution-provider",
+ "eevee-sandbox",
  "golem-eval",
  "hex",
  "http",

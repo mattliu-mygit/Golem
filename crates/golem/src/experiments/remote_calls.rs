@@ -17,9 +17,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use execution_provider::client::Provider as ExecutionProvider;
-use execution_provider::error::{Error, ErrorKind};
-use execution_provider::types::{
+use eevee_sandbox::client::Provider as ExecutionProvider;
+use eevee_sandbox::error::{Error, ErrorKind};
+use eevee_sandbox::types::{
     CreateRequest, EnvironmentDefinition, EnvironmentId, ExecRequest, Network, Resources, Stream,
 };
 use golem_eval::judges::cli::{AttemptSpec, CliError, Provider, Runner, timed_out_stderr};

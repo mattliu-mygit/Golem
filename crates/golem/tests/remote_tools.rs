@@ -173,7 +173,7 @@ impl World {
         );
         let path = common::fake_bin(&root, &[("devin", FAKE_DEVIN), ("provider", &wrapper)]);
         std::fs::write(
-            root.join("execution-providers.toml"),
+            root.join("eevee.toml"),
             format!(
                 "[providers.fake]\ncommand = {:?}\n\n[golem]\ntool_calls = \"fake\"\n\
                  tools_image = {IMAGE:?}\n",
@@ -223,14 +223,14 @@ impl World {
 
     /// The daemon with the stand-ins, the fake provider offering no snapshots, and `more`.
     fn daemon_with(&self, more: &[(&str, &str)]) -> Child {
-        let config = self.root().join("execution-providers.toml");
+        let config = self.root().join("eevee.toml");
         let state = self.provider_state();
         let mut env = vec![
             ("PATH", self.path.as_str()),
             ("FAKE_PROVIDER_STATE", state.to_str().unwrap()),
             ("FAKE_PROVIDER_SECRET_DEVIN_CREDS", SECRET),
             ("FAKE_PROVIDER_CAPABILITIES", r#"{"snapshots":false}"#),
-            ("EXECUTION_PROVIDERS_CONFIG", config.to_str().unwrap()),
+            ("EEVEE_CONFIG", config.to_str().unwrap()),
         ];
         env.extend_from_slice(more);
         let child = self

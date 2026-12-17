@@ -22,9 +22,9 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use execution_provider::client::Provider as ExecutionProvider;
-use execution_provider::error::Error;
-use execution_provider::types::{
+use eevee_sandbox::client::Provider as ExecutionProvider;
+use eevee_sandbox::error::Error;
+use eevee_sandbox::types::{
     CreateRequest, EnvironmentDefinition, EnvironmentId, ExecRequest, Network, Resources,
 };
 
