@@ -161,7 +161,7 @@ Commands exit 2 on a configuration error and 1 on any other error.
   per state folder. Actions hand experiments to the daemon through
   `experiments.stage_claim` (NULL = waiting) and chat turns through
   `chats.claim`; never run paid work or start an agent in an action.
-- Plugin state (settings, provider check and sign-in, confirmation requests,
+- Plugin state (settings, provider check and sign-in, the provider owner id, confirmation requests,
   experiment and chat folders, experiment archives, and the `runs-changed` file
   Prompting Time watches) lives in
   `$XDG_STATE_HOME/golem`, default `~/.local/state/golem`; tests point
@@ -230,8 +230,9 @@ Commands exit 2 on a configuration error and 1 on any other error.
   files there rather than streaming) comes only through eevee's redaction there, which reads
   each file once and prints it without the login, never by `get`, and a path holding anything
   but a plain file, or a file over eevee's 64 MiB cap, fails the call. Golem makes no snapshot
-  on a provider. Every environment carries the labels `owner` (the run database's tag),
-  `product=golem`, `experiment`, `kind`, and `job`; the daemon's start deletes the ones labeled
+  on a provider. Every environment carries the labels `owner` (this install's random id in
+  `<state>/provider-owner`, `placement::provider_owner`; Smol machines keep the run database's
+  tag), `product=golem`, `experiment`, `kind`, and `job`; the daemon's start deletes the ones labeled
   with its owner and product on every provider the config names for Golem
   (`daemon::remove_leftover_environments`), listing them before it claims any experiment so it
   never deletes its own calls' environments. Estimates say where each kind of call runs, with

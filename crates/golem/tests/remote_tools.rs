@@ -559,11 +559,14 @@ fn a_tool_using_call_runs_in_an_environment_of_its_own_and_reads_only_its_files(
         assert_eq!(labels["experiment"], ID);
         assert_eq!(labels["kind"], "tool");
         assert_eq!(labels["job"], "tool_calls");
+        // The install's owner id, made on first use in its state folder.
         let owner = labels["owner"].as_str().unwrap();
         assert!(
-            owner.len() == 8 && owner.bytes().all(|b| b.is_ascii_hexdigit()),
+            owner.len() == 16 && owner.bytes().all(|b| b.is_ascii_hexdigit()),
             "{labels}"
         );
+        let kept = std::fs::read_to_string(world.plugin.state().join("provider-owner")).unwrap();
+        assert_eq!(owner, kept.trim());
     }
     let used = world.environments_used();
     assert_eq!(used.len(), 4, "one environment per call");

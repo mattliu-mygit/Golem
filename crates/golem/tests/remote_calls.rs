@@ -404,11 +404,14 @@ fn a_draft_and_a_judge_run_in_fake_provider_environments_and_leave_none() {
         let labels = &meta["labels"];
         assert_eq!(labels["product"], "golem");
         assert_eq!(labels["experiment"], ID);
+        // The install's owner id, made on first use in its state folder.
         let owner = labels["owner"].as_str().unwrap();
         assert!(
-            owner.len() == 8 && owner.bytes().all(|b| b.is_ascii_hexdigit()),
+            owner.len() == 16 && owner.bytes().all(|b| b.is_ascii_hexdigit()),
             "{labels}"
         );
+        let kept = std::fs::read_to_string(world.plugin.state().join("provider-owner")).unwrap();
+        assert_eq!(owner, kept.trim());
         let definition = &meta["definition"];
         assert_eq!(definition["image"], IMAGE);
         assert_eq!(definition["secrets"], json!(["DEVIN_CREDS"]));

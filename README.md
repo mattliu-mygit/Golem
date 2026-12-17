@@ -233,7 +233,8 @@ item's files, read-only, at `/in`, and an empty `/out` for its answer, and is de
 call ends. Each call may run 30 minutes, which covers creating the environment, signing in, and
 sending its files as well as Devin's run, with 4 GiB of memory, in the image's own environment.
 A transcript, answer, or output file over 64 MiB fails the call, since eevee reads back no file
-larger. Devin's login is the provider secret `DEVIN_CREDS`. Golem gets a call's transcript, answer,
+larger. So does a call whose files, the item's files and the skill folder packed with the prompt
+as one tar, come to over 64 MiB, eevee's limit for what one call puts into its environment. Devin's login is the provider secret `DEVIN_CREDS`. Golem gets a call's transcript, answer,
 and agent output, or a draft's Devin export, only as perl in the environment prints them
 without that login, so it never leaves the environment; both images have perl.
 `sandbox/tools.Dockerfile` builds the image:
@@ -247,14 +248,21 @@ A kind with no setting, or set to `local`, runs on the Mac. An experiment's cost
 where each kind of call runs, such as "drafts and judges on coreweave, tool-using calls on this
 Mac", and gives no dollar figure for what the provider charges for its environments' time.
 
+Every environment is labeled `owner` with this install's id, 16 random hex digits made once in
+`<state>/provider-owner`, and `product=golem`. The id is random, not derived from a path, so two
+Macs with the same username and run database path that share a provider account never mistake
+each other's environments for their own.
+
 A call deletes its environment when it ends. One whose provider or daemon died mid-call keeps
 running until its lifetime ends, so the daemon's start deletes the environments an earlier daemon
-serving the same run database left: on each provider the config names for a kind of Golem call, it
-lists the environments labeled with that database's `owner` tag and `product=golem` and deletes
-each. Other owners' and products' environments are left alone. The daemon claims no experiment
-until the lists are read (each provider has 10 seconds to list), so they never name an environment
-of its own calls; chats start at once. A provider that fails to start, list, or delete is logged
-to the daemon's stderr and the daemon serves anyway.
+of this install left: on each provider the config names for a kind of Golem call, it lists the
+environments labeled with this install's `owner` id and `product=golem` and deletes each. Other
+installs' and products' environments are left alone. The daemon claims no experiment until every
+list is read, so a list never names an environment of its own calls; chats start at once. The
+providers are listed at once, so experiments wait for the slowest: at most 60 seconds for it to
+start, 10 to list, and 5 for one that failed to exit. A setting that can't be used, or a provider
+that fails to start, list, or delete, is logged to the daemon's stderr and skipped; the daemon
+serves anyway.
 
 ## Releases
 

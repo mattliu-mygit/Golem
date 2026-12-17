@@ -330,7 +330,7 @@ fn execute(store: &ExperimentStore, id: &str, cancel: &AtomicBool) -> Result<(),
     let sandbox = match placements.get(&placement::Kind::Tool) {
         Some(placed) => Some(Sandbox::from_placement(
             placed,
-            placement::labels(id, placement::Kind::Tool),
+            placed.labels(id, placement::Kind::Tool),
         )),
         None => runtime.as_ref().map(Sandbox::from_runtime),
     };

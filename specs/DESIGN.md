@@ -54,9 +54,10 @@ Golem neither reads nor writes the CoreWeave Evaluations service.
   environment of its own made from Golem's image and deleted when the call ends. Golem runs every
   CLI, environment, and chat session through eevee (`github.com/mattliu-mygit/rust-eevee`). An
   experiment's estimate says where each kind runs and puts no price on a provider's environment
-  time. Environments carry the run database's `owner` tag and `product=golem`, so the daemon's
-  start deletes the ones an earlier daemon's dead calls left, and only those, before it claims any
-  experiment.
+  time. Environments carry this install's random `owner` id (`<state>/provider-owner`) and
+  `product=golem`, so the daemon's start deletes the ones an earlier daemon's dead calls left, and
+  only those, before it claims any experiment; another Mac sharing the provider account, even
+  with the same run database path, is never touched.
 - **Chats** are ACP sessions with the agent the `chat_harness` setting names; the agent drives
   experiments with the `hill-climb` skill, and `experiment-new` links the experiments it creates to
   the chat.

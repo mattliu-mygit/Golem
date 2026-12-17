@@ -11,8 +11,9 @@
 //!   on `<db>.daemon-lock`, which the OS drops even on SIGKILL.
 //! - At start, experiments an earlier daemon claimed go back to the queue: each of their calls is
 //!   recorded as it ends, so only the calls that hadn't succeeded run again. A chat turn an
-//!   earlier daemon ran ends with an error, since its harness stopped with it. Smol machines and
-//!   provider environments an earlier daemon serving this database left behind are deleted.
+//!   earlier daemon ran ends with an error, since its harness stopped with it. Smol machines an
+//!   earlier daemon serving this database left behind are deleted, and so are provider
+//!   environments an earlier daemon of this install left.
 //! - An experiment cancelled in the database gets its cancel token within one poll; its CLI and
 //!   machine processes are stopped.
 //! - Every commit by anyone touches `<state>/runs-changed`, which Prompting Time watches.
@@ -336,34 +337,40 @@ fn remove_leftover_machines() {
     });
 }
 
-/// Deletes the provider environments an earlier daemon serving this database left behind, on
-/// every provider the eevee config names for a Golem kind of call. A call deletes its
-/// environment when it ends, but one whose provider or daemon died mid-call leaves it running
-/// until its lifetime ends. Only environments labeled with this database's owner tag and
-/// `product=golem` are touched, never another owner's or product's. It runs beside serving and
-/// sets `listed` once every provider's list is read (or failed); the daemon claims no experiment
-/// before then, so a list never names an environment of this daemon's own calls, while chats,
-/// which use no provider, start at once. A provider that won't start, list, or delete is logged
-/// and skipped.
+/// Deletes the provider environments an earlier daemon of this install left behind, on every
+/// provider the eevee config names for a Golem kind of call. A call deletes its environment when
+/// it ends, but one whose provider or daemon died mid-call leaves it running until its lifetime
+/// ends. Only environments labeled with this install's owner id
+/// (`placement::provider_owner`) and `product=golem` are touched, never another install's or
+/// product's. It runs beside serving, listing on every provider at once, and sets `listed` once
+/// every list is read or has failed: at most 60 seconds for a provider to start, 10 to list, and
+/// 5 for one that failed to exit. The daemon claims no experiment before then, so a list never
+/// names an environment of this daemon's own calls, while chats, which use no provider, start at
+/// once. A setting, provider, list, or delete that fails is logged and skipped.
 fn remove_leftover_environments(listed: Arc<AtomicBool>) {
     use eevee_sandbox::client::{Deadlines, Provider};
     std::thread::spawn(move || {
-        let providers = match experiments::placement::golem_providers() {
-            Ok(providers) => providers,
+        let (providers, problems) = experiments::placement::golem_providers();
+        for problem in problems {
+            eprintln!("golem daemon: can't sweep leftover environments: {problem}");
+        }
+        if providers.is_empty() {
+            listed.store(true, Ordering::SeqCst);
+            return;
+        }
+        let owner = match experiments::placement::provider_owner() {
+            Ok(owner) => owner,
             Err(error) => {
                 eprintln!("golem daemon: can't sweep leftover environments: {error}");
-                Vec::new()
+                listed.store(true, Ordering::SeqCst);
+                return;
             }
         };
         let labels = std::collections::BTreeMap::from([
-            (
-                "owner".to_string(),
-                crate::smol::machine::owner().to_string(),
-            ),
+            ("owner".to_string(), owner),
             ("product".to_string(), "golem".to_string()),
         ]);
-        let mut leftovers = Vec::new();
-        for spec in providers {
+        let list = |spec: eevee_sandbox::config::ProviderSpec| {
             let name = spec.name;
             let found = Provider::spawn(&spec.command, &spec.options, &[]).and_then(|provider| {
                 let provider = provider.with_deadlines(Deadlines {
@@ -374,13 +381,26 @@ fn remove_leftover_environments(listed: Arc<AtomicBool>) {
                 Ok((provider.with_deadlines(Deadlines::default()), found))
             });
             match found {
-                Ok((_, found)) if found.is_empty() => {}
-                Ok((provider, found)) => leftovers.push((name, provider, found)),
-                Err(error) => eprintln!(
-                    "golem daemon: provider {name}: can't sweep leftover environments: {error}"
-                ),
+                Ok((_, found)) if found.is_empty() => None,
+                Ok((provider, found)) => Some((name, provider, found)),
+                Err(error) => {
+                    eprintln!(
+                        "golem daemon: provider {name}: can't sweep leftover environments: {error}"
+                    );
+                    None
+                }
             }
-        }
+        };
+        let leftovers: Vec<_> = std::thread::scope(|scope| {
+            let listing: Vec<_> = providers
+                .into_iter()
+                .map(|spec| scope.spawn(|| list(spec)))
+                .collect();
+            listing
+                .into_iter()
+                .filter_map(|listing| listing.join().ok().flatten())
+                .collect()
+        });
         listed.store(true, Ordering::SeqCst);
         for (name, provider, found) in leftovers {
             for environment in found {
