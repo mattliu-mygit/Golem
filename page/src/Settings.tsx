@@ -1,5 +1,5 @@
-import { createMemo, createSignal, createUniqueId, For, Show } from "solid-js";
-import { Button, changedSettings, fieldKey, formValue, leafFields, NumberField, Select, settingFields, Textarea, TextField, valueAt, type FormValue, type LeafField } from "solid-ditto";
+import { createMemo, createSignal, createUniqueId, For, Show, untrack } from "solid-js";
+import { Button, changedSettings, fieldKey, formValue, leafFields, NumberField, searchSettingFields, Select, settingFields, SettingsSearch, SettingsSearchNotes, Textarea, TextField, valueAt, type FormValue, type LeafField } from "solid-ditto";
 import schema from "../../schemas/plugin-settings.json";
 import { PageHeader } from "./PageHeader";
 import type { PageStore } from "./store";
@@ -28,7 +28,9 @@ function fieldOf(reason: string): { key: string; text: string } | null {
  * Golem's settings, the same ones Prompting Time's Settings tab edits: read with get-settings,
  * drawn from schemas/plugin-settings.json, and saved with save-settings, which checks them. Only
  * the changed fields are sent. A refusal shows under the field it names, and after a save that
- * changed what the daemon reads when it starts, the page says to restart Golem.
+ * changed what the daemon reads when it starts, the page says to restart Golem. A search box above
+ * the form shows only the settings that match; it hides fields without dropping their edits, so
+ * Save still sends them, and says how many changed settings it hides.
  */
 export function Settings(props: { store: PageStore }) {
   const store = props.store;
@@ -39,6 +41,12 @@ export function Settings(props: { store: PageStore }) {
   const value = (leaf: LeafField) => draft()[fieldKey(leaf)] ?? formValue(leaf, valueAt(store.state.settings, leaf.path));
   const changes = createMemo(() => changedSettings(fields, store.state.settings, draft()));
   const dirty = () => Object.keys(changes()).length > 0;
+  const [query, setQuery] = createSignal("");
+  const found = createMemo(() => searchSettingFields(fields, query()));
+  const hiddenEdits = createMemo(() => {
+    const shown = new Set(leafFields(found().fields).map(fieldKey));
+    return leaves.filter((leaf) => !shown.has(fieldKey(leaf)) && Object.keys(changedSettings([leaf], store.state.settings, draft())).length > 0).length;
+  });
 
   function edit(leaf: LeafField, text: string) {
     setDraft((all) => ({ ...all, [fieldKey(leaf)]: text }));
@@ -114,21 +122,32 @@ export function Settings(props: { store: PageStore }) {
           )}
         </Show>
         <Show when={store.state.settings} fallback={<Show when={!store.state.loadError}><p class="m-hint" role="status">Reading the settings…</p></Show>}>
+          {/* Outside the form, so Enter in the box doesn't submit it. */}
+          <SettingsSearch value={query()} onInput={setQuery} count={found().count} total={found().total} />
+          <SettingsSearchNotes query={query()} count={found().count} hiddenEdits={hiddenEdits()} onClear={() => setQuery("")} />
           {/* novalidate: Golem checks the values, so its refusal shows under the field. */}
           <form class="m-settings-form" aria-label="Golem settings" novalidate onSubmit={(event) => void save(event)}>
             <p class="m-quiet">{schema.description}</p>
-            <For each={fields}>
-              {(group) =>
-                group.kind === "group" ? (
+            {/* Keyed by path: the search returns a new object for a group it prunes, and the group's
+                fields keep their elements, and so their focus, as the query changes. */}
+            <For each={found().fields} keyed={(item) => JSON.stringify(item.path)}>
+              {(item) => {
+                // A path's kind never changes; only a group's fields do, which item() keeps following.
+                const first = untrack(item);
+                const groupFields = () => {
+                  const group = item();
+                  return group.kind === "group" ? leafFields(group.fields) : [];
+                };
+                return first.kind === "group" ? (
                   <fieldset class="m-panel">
-                    <legend>{group.title}</legend>
-                    <Show when={group.description}>{(text) => <p class="m-quiet">{text()}</p>}</Show>
-                    <For each={leafFields(group.fields)}>{field}</For>
+                    <legend>{first.title}</legend>
+                    <Show when={first.description}>{(text) => <p class="m-quiet">{text()}</p>}</Show>
+                    <For each={groupFields()}>{field}</For>
                   </fieldset>
                 ) : (
-                  field(group)
-                )
-              }
+                  field(first)
+                );
+              }}
             </For>
             <Show when={refusal()?.key === null}>
               <p class="m-error" role="alert">

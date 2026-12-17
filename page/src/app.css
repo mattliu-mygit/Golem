@@ -907,6 +907,11 @@ ol {
   max-inline-size: 640px;
 }
 
+/* The search box above the form lines up with its fields. */
+.m-settings .pt-settings-search {
+  max-inline-size: 640px;
+}
+
 .m-settings-form legend {
   font-size: var(--s-size-sm);
   font-weight: var(--s-weight-semibold);
