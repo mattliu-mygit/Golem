@@ -20,7 +20,7 @@
 //! experiment pins; a draft's warm machine shares the arm's skill folder as the experiment copied
 //! it at its start, and the warm machines are deleted when the experiment's run ends. When the
 //! config places tool-using calls on a provider, the same calls run in its environments instead
-//! (`remote_machine`), with no Smol runtime needed and no Smol image pinned.
+//! (`remote_machine`), with the Smol runtime ignored and no Smol image pinned.
 //!
 //! The experiment's events let a reader follow it: the pinned plan, the pilot and full run
 //! starting and ending, each call's start, retries, and end (with its step, item, arm or judge,
@@ -293,13 +293,25 @@ fn execute(store: &ExperimentStore, id: &str, cancel: &AtomicBool) -> Result<(),
     if !matches!(experiment.status.as_str(), "pilot" | "running") {
         return Ok(());
     }
-    let (checked, tools, snapshots) = match &experiment.pinned_plan {
-        None => pin(store, id, &experiment.plan)?,
-        Some(pinned) => resume(id, pinned)?,
+    // The providers the config names for the plan's kinds of call, started before anything is
+    // pinned and kept up until the run ends; the one config read the run makes. A plan that
+    // doesn't parse places nothing, and pinning or resuming it reports why.
+    let plan = match &experiment.pinned_plan {
+        None => &experiment.plan,
+        Some(pinned) => &pinned["plan"],
+    };
+    let placements = match Plan::parse(plan) {
+        Ok(plan) => placement::placements(&plan).map_err(Stop::Failed)?,
+        Err(_) => BTreeMap::new(),
+    };
+    let tools_placed = placements.contains_key(&placement::Kind::Tool);
+    let (checked, runtime, snapshots) = match &experiment.pinned_plan {
+        None => pin(store, id, &experiment.plan, tools_placed)?,
+        Some(pinned) => resume(id, pinned, tools_placed)?,
     };
     if experiment.pinned_plan.is_some() {
         let (succeeded, failed) = store.call_counts(id)?;
-        let mut details = pinned_details(&checked, tools.digest(), &snapshots);
+        let mut details = pinned_details(&checked, runtime.as_ref(), &snapshots);
         details["succeeded_calls"] = json!(succeeded);
         details["failed_calls"] = json!(failed);
         event(
@@ -312,16 +324,14 @@ fn execute(store: &ExperimentStore, id: &str, cancel: &AtomicBool) -> Result<(),
             details,
         );
     }
-    // The providers the config names for the plan's kinds of call stay up until the run ends.
-    let placements = placement::placements(&checked.plan).map_err(Stop::Failed)?;
-    // Declared after `placements`, so the warm snapshots are deleted while the provider is up.
+    // Declared after `placements`, so the calls' environments are deleted while the provider is
+    // up.
     let sandbox = match placements.get(&placement::Kind::Tool) {
         Some(placed) => Some(Sandbox::from_placement(
             placed,
-            tools.runtime.as_ref(),
             remote_calls::labels(id, placement::Kind::Tool),
         )),
-        None => tools.runtime.as_ref().map(Sandbox::from_runtime),
+        None => runtime.as_ref().map(Sandbox::from_runtime),
     };
     // One client per kind of call and CLI: a kind placed on a provider runs its calls there.
     let mut clients: Clients = BTreeMap::new();
@@ -376,67 +386,47 @@ fn execute(store: &ExperimentStore, id: &str, cancel: &AtomicBool) -> Result<(),
     })
 }
 
-/// What a plan's tool-using steps run with: the Smol runtime, when one is set, and whether the
-/// execution-providers config places them on a provider, where the runtime gives only the
-/// timeout, memory, and guest environment.
-struct Tools {
-    runtime: Option<SandboxRuntime>,
-    placed: bool,
-}
-
-impl Tools {
-    /// The digest of the Smol image the calls run in, which the experiment pins; none when they
-    /// run on a provider.
-    fn digest(&self) -> Option<&str> {
-        self.runtime
-            .as_ref()
-            .filter(|_| !self.placed)
-            .map(|runtime| runtime.image_digest.as_str())
+/// The sandbox runtime the plan's tool-using steps run in, none when it has none or they run on a
+/// provider (`tools_placed`), which ignores it; a missing or unusable runtime, or an image
+/// without a step's agent, fails the experiment.
+fn sandbox_runtime(plan: &Plan, tools_placed: bool) -> Result<Option<SandboxRuntime>, Stop> {
+    if tools_placed || !plan.steps.iter().any(|step| step.tools) {
+        return Ok(None);
     }
-}
-
-/// What the plan's tool-using steps run with; a missing or unusable runtime, or an image without a
-/// step's agent, fails the experiment, and only an unusable one when the steps run on a provider.
-fn sandbox_runtime(plan: &Plan) -> Result<Tools, Stop> {
-    if !plan.steps.iter().any(|step| step.tools) {
-        return Ok(Tools {
-            runtime: None,
-            placed: false,
-        });
-    }
-    let placed = placement::places(placement::Kind::Tool).map_err(Stop::Failed)?;
     let configured = vm::configured_runtime();
-    let problems = vm::check_runtime(plan, configured.as_ref(), placed);
+    let problems = vm::check_runtime(plan, configured.as_ref());
     if !problems.is_empty() {
         return Err(Stop::Failed(format!(
             "The plan has problems: {}",
             listed(&problems)
         )));
     }
-    Ok(Tools {
-        runtime: configured.and_then(Result::ok),
-        placed,
-    })
+    Ok(configured.and_then(Result::ok))
 }
 
-/// What a pinned experiment runs: its checked plan, what its tool-using steps run with, and the
-/// digests of its copies of the arms' skill folders.
-type Pinned = (Checked, Tools, Snapshots);
+/// What a pinned experiment runs: its checked plan, the sandbox runtime its tool-using steps run
+/// in, and the digests of its copies of the arms' skill folders.
+type Pinned = (Checked, Option<SandboxRuntime>, Snapshots);
 
 /// Checks the plan and pins it with its skills, a copy of each arm's skill folder, its dataset's
 /// digest, and the digest of the sandbox image its tool-using steps run in.
-fn pin(store: &ExperimentStore, id: &str, plan: &Value) -> Result<Pinned, Stop> {
-    let checked = super::check(plan).map_err(|problems| {
+fn pin(
+    store: &ExperimentStore,
+    id: &str,
+    plan: &Value,
+    tools_placed: bool,
+) -> Result<Pinned, Stop> {
+    let checked = super::check_placed(plan, Some(tools_placed)).map_err(|problems| {
         Stop::Failed(format!("The plan has problems: {}", listed(&problems)))
     })?;
-    let tools = sandbox_runtime(&checked.plan)?;
+    let runtime = sandbox_runtime(&checked.plan, tools_placed)?;
     let snapshots = snapshot::take(id, &checked.plan).map_err(Stop::Failed)?;
     let pinned = json!({
         "plan": plan,
         "skills": checked.skills,
         "skill_snapshots": snapshots,
         "dataset_sha256": checked.dataset.sha256,
-        "sandbox_image_digest": tools.digest(),
+        "sandbox_image_digest": runtime.as_ref().map(|found| found.image_digest.clone()),
     });
     store.pin(id, &pinned)?;
     let exceptions = checked.plan.safeguards.exceptions.len();
@@ -455,15 +445,19 @@ fn pin(store: &ExperimentStore, id: &str, plan: &Value) -> Result<Pinned, Stop> 
             checked.plan.arms.len(),
             checked.plan.steps.len()
         ),
-        pinned_details(&checked, tools.digest(), &snapshots),
+        pinned_details(&checked, runtime.as_ref(), &snapshots),
     );
-    Ok((checked, tools, snapshots))
+    Ok((checked, runtime, snapshots))
 }
 
 /// What a pinned plan runs, as an event's details: its items, arms, steps, and judges, the
 /// safeguards it runs without, and the digests of its dataset, skill folder copies, and sandbox
 /// image.
-fn pinned_details(checked: &Checked, digest: Option<&str>, snapshots: &Snapshots) -> Value {
+fn pinned_details(
+    checked: &Checked,
+    runtime: Option<&SandboxRuntime>,
+    snapshots: &Snapshots,
+) -> Value {
     let plan = &checked.plan;
     let items = checked.dataset.items.len();
     let steps: Vec<Value> = plan
@@ -490,13 +484,13 @@ fn pinned_details(checked: &Checked, digest: Option<&str>, snapshots: &Snapshots
         "safeguard_exceptions": plan.safeguards.exceptions,
         "dataset_sha256": checked.dataset.sha256,
         "skill_snapshots": snapshots,
-        "sandbox_image_digest": digest,
+        "sandbox_image_digest": runtime.map(|found| found.image_digest.as_str()),
     })
 }
 
 /// The pinned plan and skills, with the dataset and the sandbox runtime loaded again, which
 /// must still match, and the copies of the arms' skill folders, which must still be there.
-fn resume(id: &str, pinned: &Value) -> Result<Pinned, Stop> {
+fn resume(id: &str, pinned: &Value, tools_placed: bool) -> Result<Pinned, Stop> {
     let plan = Plan::parse(&pinned["plan"]).map_err(|found| Stop::Failed(found.to_string()))?;
     let skills = serde_json::from_value(pinned["skills"].clone())
         .map_err(|error| Stop::Failed(format!("The pinned skills are unreadable: {error}")))?;
@@ -521,8 +515,9 @@ fn resume(id: &str, pinned: &Value) -> Result<Pinned, Stop> {
             "The dataset changed since the experiment started; start a new experiment".into(),
         ));
     }
-    let tools = sandbox_runtime(&plan)?;
-    if pinned["sandbox_image_digest"].as_str() != tools.digest() {
+    let runtime = sandbox_runtime(&plan, tools_placed)?;
+    let digest = runtime.as_ref().map(|found| found.image_digest.as_str());
+    if pinned["sandbox_image_digest"].as_str() != digest {
         return Err(Stop::Failed(
             "The sandbox image changed since the experiment started; start a new experiment".into(),
         ));
@@ -532,7 +527,7 @@ fn resume(id: &str, pinned: &Value) -> Result<Pinned, Stop> {
         dataset,
         skills,
     };
-    Ok((checked, tools, snapshots))
+    Ok((checked, runtime, snapshots))
 }
 
 /// One model call: a step on an item, for an arm (draft and custom steps) or as one of the

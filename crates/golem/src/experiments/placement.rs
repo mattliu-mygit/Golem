@@ -12,9 +12,10 @@
 //!
 //! A kind with no setting, or set to `local`, runs on the Mac as it always has. An experiment's
 //! start checks every kind its plan uses that names a provider: the image setting it needs, then
-//! the provider, started once however many kinds name it, which must offer snapshots and a
-//! network allowlist, and stdin for draft and judge calls, and pass its `check`. Any problem fails the start; Golem never falls back to
-//! running a call locally.
+//! the provider, started once however many kinds name it, which must offer a network allowlist,
+//! and stdin for draft and judge calls, and pass its `check`. Any problem fails the start; Golem
+//! never falls back to running a call locally. Each call creates its environment from the image;
+//! Golem uses no snapshots.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -161,7 +162,7 @@ pub fn places(kind: Kind) -> Result<bool, String> {
         .map_err(|error| format!("{setting} is unusable: {}", error.message))
 }
 
-/// Starts the provider `spec` names and checks it can run Golem's calls: snapshots and a network
+/// Starts the provider `spec` names and checks it can run Golem's calls: a network
 /// allowlist for every kind, and stdin when draft or judge calls run there (`stdin`).
 fn start(spec: &ProviderSpec, stdin: bool) -> Result<Provider, String> {
     let name = &spec.name;
@@ -169,7 +170,6 @@ fn start(spec: &ProviderSpec, stdin: bool) -> Result<Provider, String> {
         .map_err(|error| format!("Provider {name} didn't start: {error}"))?;
     let capabilities = provider.capabilities();
     let lacking: Vec<&str> = [
-        ("snapshots", capabilities.snapshots),
         ("network_allowlist", capabilities.network_allowlist),
         ("stdin", capabilities.stdin || !stdin),
     ]

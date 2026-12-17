@@ -310,7 +310,7 @@ fn an_experiment_whose_tool_calls_name_a_provider_without_an_image_fails_at_star
 }
 
 #[test]
-fn a_provider_lacking_snapshots_fails_the_start_with_its_name() {
+fn a_provider_lacking_a_network_allowlist_fails_the_start_with_its_name() {
     let world = World::new();
     let config = world.config(&format!(
         "[providers.fakeprov]\ncommand = {:?}\n\n[golem]\ndraft_calls = \"fakeprov\"\n\
@@ -321,13 +321,16 @@ fn a_provider_lacking_snapshots_fails_the_start_with_its_name() {
         &world.plan(),
         &[
             ("EXECUTION_PROVIDERS_CONFIG", config.to_str().unwrap()),
-            ("FAKE_PROVIDER_CAPABILITIES", r#"{"snapshots":false}"#),
+            (
+                "FAKE_PROVIDER_CAPABILITIES",
+                r#"{"network_allowlist":false}"#,
+            ),
         ],
     );
     assert_eq!(world.column("status"), "failed");
     let error = world.column("error");
     assert!(error.contains("fakeprov"), "{error}");
-    assert!(error.contains("snapshots"), "{error}");
+    assert!(error.contains("network_allowlist"), "{error}");
     assert_eq!(world.calls(), Vec::<String>::new());
 }
 

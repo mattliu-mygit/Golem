@@ -3,43 +3,38 @@
 //! provider (`vm::Sandbox::from_placement`).
 //!
 //! ```text
-//! a warm source:  create from tools_image, reaching only the call's allowed hosts, with the
-//!                 secret DEVIN_CREDS; snapshot it; delete it
-//! each branch:    create from that snapshot; put each shared folder read-only at its guest path
-//!                 (/skill); the call's files go in, and its answer and transcript come out, by
-//!                 put and get; delete the environment when the call ends
-//! the end:        delete the snapshot (when the experiment's Sandbox is dropped)
+//! a source:     pack each shared folder (/skill) as a read-only tar; nothing on the provider yet
+//! each call:    create an environment from tools_image, reaching only the call's allowed hosts,
+//!               with the secret DEVIN_CREDS; put each shared folder at its guest path; the call's
+//!               files go in, and its answer and transcript come out, by put and get; delete the
+//!               environment when the call ends
 //! ```
 //!
-//! A snapshot captures only the environment's workdir (/workspace), so the shared folders, which
-//! live outside it, are put into each branch rather than into the warm environment. They are
-//! read-only through the modes in the tar: files lose their write bits and folders are 0555,
-//! which a provider applies after their contents. A command running as root ignores modes.
+//! Each call's environment is made from the image itself: Golem keeps no warm environment or
+//! snapshot on a provider. The shared folders are read-only through the modes in the tar: files
+//! lose their write bits and folders are 0555, which a provider applies after their contents. A
+//! command running as root ignores modes.
 
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 
 use execution_provider::client::Provider as ExecutionProvider;
 use execution_provider::error::Error;
 use execution_provider::types::{
     CreateRequest, EnvironmentDefinition, EnvironmentId, ExecRequest, Network, Resources,
-    SnapshotId,
 };
 
 use super::placement::Placement;
-use super::remote_calls::{
-    CALL_GRACE_SECONDS, Ended, Environment, Failed, MESSAGE_LIMIT, WARM_LIFETIME_SECONDS,
-    run_command,
-};
+use super::remote_calls::{CALL_GRACE_SECONDS, Ended, Failed, MESSAGE_LIMIT, run_command};
 use super::vm::{Factory, Source};
 use crate::smol::Failure;
 use crate::smol::machine::{Cancelled, ExecError, ExecOptions, ExecResult, Machine, MachineSpec};
 
-/// The folder commands start in, and the one a snapshot captures.
+/// The folder commands start in.
 const WORKDIR: &str = "/workspace";
 /// What one tool-using call's environment may use; memory is the Sandbox's.
 const CPU: &str = "2";
@@ -58,7 +53,7 @@ struct Tools {
     call_lifetime: u64,
 }
 
-/// A factory making each warm source on `placement`'s provider, with environments labelled
+/// A factory making each source of calls on `placement`'s provider, with environments labelled
 /// `labels`, whose calls run for at most `timeout_seconds`.
 pub fn factory(
     placement: &Placement,
@@ -77,16 +72,9 @@ pub fn factory(
 }
 
 impl Tools {
-    /// A create request for an environment of `image` reaching only `spec`'s hosts, living
-    /// `lifetime` seconds at most; `key` makes a retried create find the first.
-    fn request(
-        &self,
-        key: &str,
-        image: &str,
-        spec: &MachineSpec,
-        lifetime: u64,
-        from_snapshot: Option<SnapshotId>,
-    ) -> CreateRequest {
+    /// A create request for a call's environment of `image` reaching only `spec`'s hosts; `key`
+    /// makes a retried create find the first.
+    fn request(&self, key: &str, image: &str, spec: &MachineSpec) -> CreateRequest {
         let most = self.provider.capabilities().max_lifetime_seconds;
         let memory = spec.memory_mib.unwrap_or(DEFAULT_MEMORY_MIB);
         CreateRequest {
@@ -98,7 +86,7 @@ impl Tools {
                     cpu: CPU.into(),
                     memory: format!("{memory}Mi"),
                 },
-                lifetime_seconds: lifetime.clamp(1, most.max(1)),
+                lifetime_seconds: self.call_lifetime.clamp(1, most.max(1)),
                 network: Network::Allow {
                     hosts: spec.allow_hosts.clone(),
                 },
@@ -107,7 +95,7 @@ impl Tools {
             },
             labels: self.labels.clone(),
             idempotency_key: key.to_string(),
-            from_snapshot,
+            from_snapshot: None,
         }
     }
 
@@ -120,52 +108,22 @@ impl Tools {
             self.name, error.kind
         )
     }
-
-    /// Creates the warm environment `name`, snapshots it, and deletes it. Where a warm snapshot
-    /// comes into being, for a record of it to start.
-    fn warm_snapshot(
-        &self,
-        name: &str,
-        image: &str,
-        spec: &MachineSpec,
-    ) -> Result<SnapshotId, String> {
-        let request = self.request(name, image, spec, WARM_LIFETIME_SECONDS, None);
-        let id = self
-            .provider
-            .create(&request)
-            .map_err(|e| self.error("create the warm environment", e))?;
-        let warm = Environment {
-            provider: &self.provider,
-            id,
-        };
-        self.provider
-            .snapshot(&warm.id)
-            .map_err(|e| self.error("snapshot the warm environment", e))
-    }
-
-    /// Deletes a warm snapshot. Where it ends, for its record to end too.
-    fn delete_snapshot(&self, snapshot: &SnapshotId) -> Result<(), String> {
-        self.provider
-            .delete_snapshot(snapshot)
-            .map_err(|e| self.error(&format!("delete snapshot {}", snapshot.0), e))
-    }
 }
 
-/// A warm environment's snapshot, which calls branch from, and the shared folders each branch
-/// gets.
+/// What one provider and skill folder's calls start from: the image, the hosts and memory, and
+/// the shared folders each call's environment gets. It holds nothing on the provider.
 pub struct ProviderSource {
     tools: Arc<Tools>,
     image: String,
     spec: MachineSpec,
     /// Each shared folder as a read-only tar to put at `/`.
     volumes: Vec<Vec<u8>>,
-    snapshot: Mutex<Option<SnapshotId>>,
 }
 
 impl ProviderSource {
     fn create(
         tools: Arc<Tools>,
-        name: &str,
+        _name: &str,
         image: &str,
         spec: &MachineSpec,
     ) -> Result<ProviderSource, String> {
@@ -174,33 +132,19 @@ impl ProviderSource {
             .iter()
             .map(|(host, guest)| read_only(host, guest))
             .collect::<Result<Vec<_>, _>>()?;
-        let snapshot = tools.warm_snapshot(name, image, spec)?;
         Ok(ProviderSource {
             tools,
             image: image.to_string(),
             spec: spec.clone(),
             volumes,
-            snapshot: Mutex::new(Some(snapshot)),
         })
     }
 }
 
 impl Source for ProviderSource {
     fn branch(&self, name: &str) -> Result<Box<dyn Machine>, String> {
-        let snapshot = self
-            .snapshot
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
-            .ok_or("the warm snapshot was deleted")?;
         let tools = &self.tools;
-        let request = tools.request(
-            name,
-            &self.image,
-            &self.spec,
-            tools.call_lifetime,
-            Some(snapshot),
-        );
+        let request = tools.request(name, &self.image, &self.spec);
         let id = tools
             .provider
             .create(&request)
@@ -220,24 +164,9 @@ impl Source for ProviderSource {
         Ok(Box::new(machine))
     }
 
+    /// Nothing to delete: each call's environment went when its call ended.
     fn delete(&self) -> Result<(), String> {
-        let snapshot = self
-            .snapshot
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take();
-        match snapshot {
-            Some(snapshot) => self.tools.delete_snapshot(&snapshot),
-            None => Ok(()),
-        }
-    }
-}
-
-impl Drop for ProviderSource {
-    fn drop(&mut self) {
-        if let Err(error) = Source::delete(self) {
-            eprintln!("golem: {error}");
-        }
+        Ok(())
     }
 }
 

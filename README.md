@@ -196,8 +196,8 @@ judge_calls = "coreweave"
 calls_image = "<registry>/golem-calls:<tag>"
 ```
 
-Each CLI gets one warm environment from `calls_image`, which may reach only that CLI's API hosts,
-and each call runs in a copy of it, deleted when the call ends. Logins come from the provider's
+Each call runs in an environment of its own made from `calls_image`, which may reach only its
+CLI's API hosts and is deleted when the call ends. The provider needs no snapshots. Logins come from the provider's
 secrets, never from the Mac: `CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_AUTH_JSON` (the text of Codex's
 `auth.json`), `DEVIN_CREDS` (the text of Devin's `credentials.toml`), and `CURSOR_API_KEY`.
 
@@ -220,13 +220,13 @@ tool_calls = "coreweave"
 tools_image = "<registry>/golem-tools:<tag>"
 ```
 
-They then need no Smol runtime. Each arm's skill folder gets a warm environment from
-`tools_image`, which may reach only Devin's hosts (and the servers the Mac's Devin login names),
-and each call runs in an environment made from its snapshot, with the skill read-only at `/skill`
-and only its item's files at `/in`, deleted when the call ends. Devin's login is the provider
-secret `DEVIN_CREDS`. A Smol runtime, when set, gives the calls' timeout, memory, and guest
-environment; otherwise the timeout is 30 minutes, the memory 4 GiB, and the environment the
-image's. `sandbox/tools.Dockerfile` builds the image:
+They then ignore the Smol runtime, set or not. Each call runs in an environment of its own made
+from `tools_image`, which may reach only Devin's hosts (and the servers the Mac's Devin login
+names), with the skill read-only at `/skill` and only its item's files at `/in`, and is deleted
+when the call ends. Each call may run 30 minutes with 4 GiB of memory, in the image's own
+environment. Devin's login is the provider secret `DEVIN_CREDS`; the call's transcript is
+redacted of it, and of the Mac's login, before Golem keeps it. `sandbox/tools.Dockerfile` builds
+the image:
 
 ```sh
 docker buildx build --platform linux/amd64 -f sandbox/tools.Dockerfile \

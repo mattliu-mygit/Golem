@@ -2,13 +2,11 @@
 //! environment of its own instead of on the Mac.
 //!
 //! ```text
-//! first call of the CLI: create the warm environment from calls_image, with only the CLI's hosts
-//!                        and its login as a secret; snapshot it; delete it
-//! each call:             create from that snapshot; put the call's folder at the same path;
-//!                        exec the same command line, which first writes the login from the
-//!                        secret; get each file the caller reads back (Devin's export); delete,
-//!                        whether the call succeeded, failed, timed out, or was cancelled
-//! the runner dropped:    delete the snapshot
+//! each call: create an environment from calls_image, reaching only the CLI's hosts, with its
+//!            login as a secret; put the call's folder at the same path; exec the same command
+//!            line, which first writes the login from the secret; get each file the caller reads
+//!            back (Devin's export); delete it, whether the call succeeded, failed, timed out, or
+//!            was cancelled
 //! ```
 //!
 //! The answer parsing and transcript conversion stay on the Mac (`golem_eval::judges::cli`).
@@ -16,22 +14,21 @@
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use execution_provider::client::Provider as ExecutionProvider;
 use execution_provider::error::{Error, ErrorKind};
 use execution_provider::types::{
-    CreateRequest, EnvironmentDefinition, EnvironmentId, ExecRequest, Network, Resources,
-    SnapshotId, Stream,
+    CreateRequest, EnvironmentDefinition, EnvironmentId, ExecRequest, Network, Resources, Stream,
 };
 use golem_eval::judges::cli::{AttemptSpec, CliError, Provider, Runner, timed_out_stderr};
 use serde_json::Map;
 
 use super::placement::{Kind, Placement};
 
-/// The folder commands start in, and the one a snapshot captures.
+/// The folder commands start in.
 const WORKDIR: &str = "/workspace";
 /// What one call's environment may use.
 const CPU: &str = "1";
@@ -39,10 +36,6 @@ const MEMORY: &str = "2Gi";
 /// How much longer than its call's timeout a call's environment may live, so a crashed daemon's
 /// environment ends soon after its call would have.
 pub(crate) const CALL_GRACE_SECONDS: u64 = 5 * 60;
-/// How long a warm environment may live: an experiment's time limit plus 30 minutes, capped at a
-/// day. Golem's experiments have no time limit, so the cap applies; a warm environment lives only
-/// until its snapshot, unless the daemon dies first.
-pub(crate) const WARM_LIFETIME_SECONDS: u64 = 24 * 60 * 60;
 /// How long past a command's timeout the provider may take to stop it before Golem cancels it
 /// itself: the contract's 20 seconds, with room to spare.
 const STOP_GRACE: Duration = Duration::from_secs(60);
@@ -100,7 +93,7 @@ fn secret(cli: Provider) -> &'static str {
     }
 }
 
-pub(crate) fn random_hex() -> String {
+fn random_hex() -> String {
     let mut bytes = [0u8; 8];
     crate::db::getrandom(&mut bytes);
     hex::encode(bytes)
@@ -114,15 +107,12 @@ pub struct ProviderRunner {
     image: String,
     cli: Provider,
     labels: BTreeMap<String, String>,
-    /// The warm environment's snapshot, once made. The lock is held while it is made, so calls
-    /// starting together make it once.
-    warm: Mutex<Option<SnapshotId>>,
 }
 
 /// An environment, deleted when dropped.
-pub(crate) struct Environment<'a> {
-    pub provider: &'a ExecutionProvider,
-    pub id: EnvironmentId,
+struct Environment<'a> {
+    provider: &'a ExecutionProvider,
+    id: EnvironmentId,
 }
 
 impl Drop for Environment<'_> {
@@ -145,12 +135,11 @@ impl ProviderRunner {
             image: placement.image.clone(),
             cli: provider,
             labels,
-            warm: Mutex::new(None),
         }
     }
 
     /// A create request for one of this CLI's environments, living `lifetime` seconds at most.
-    fn request(&self, lifetime: u64, from_snapshot: Option<SnapshotId>) -> CreateRequest {
+    fn request(&self, lifetime: u64) -> CreateRequest {
         let most = self.provider.capabilities().max_lifetime_seconds;
         CreateRequest {
             definition: EnvironmentDefinition {
@@ -170,31 +159,8 @@ impl ProviderRunner {
             },
             labels: self.labels.clone(),
             idempotency_key: format!("golem-{}", random_hex()),
-            from_snapshot,
+            from_snapshot: None,
         }
-    }
-
-    /// The warm environment's snapshot, made on first use.
-    fn warm(&self) -> Result<SnapshotId, CliError> {
-        let mut warm = self.warm.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(snapshot) = &*warm {
-            return Ok(snapshot.clone());
-        }
-        let id = self
-            .provider
-            .create(&self.request(WARM_LIFETIME_SECONDS, None))
-            .map_err(|e| self.failure("create its warm environment", e))?;
-        let environment = Environment {
-            provider: &self.provider,
-            id,
-        };
-        let snapshot = self
-            .provider
-            .snapshot(&environment.id)
-            .map_err(|e| self.failure("snapshot its warm environment", e))?;
-        drop(environment);
-        *warm = Some(snapshot.clone());
-        Ok(snapshot)
     }
 
     /// A provider's error as the call's. `no_response` and `quota` pass: they are
@@ -435,14 +401,10 @@ impl Runner for ProviderRunner {
         if cancel.load(Ordering::SeqCst) {
             return Err(CliError::Cancelled);
         }
-        let snapshot = self.warm()?;
-        if cancel.load(Ordering::SeqCst) {
-            return Err(CliError::Cancelled);
-        }
         let lifetime = (timeout.max(0.0).ceil() as u64).saturating_add(CALL_GRACE_SECONDS);
         let id = self
             .provider
-            .create(&self.request(lifetime, Some(snapshot)))
+            .create(&self.request(lifetime))
             .map_err(|e| self.failure("create the call's environment", e))?;
         let environment = Environment {
             provider: &self.provider,
@@ -461,16 +423,5 @@ impl Runner for ProviderRunner {
 
     fn logins_by_secret(&self) -> bool {
         true
-    }
-}
-
-impl Drop for ProviderRunner {
-    fn drop(&mut self) {
-        let warm = self.warm.get_mut().unwrap_or_else(|e| e.into_inner());
-        if let Some(snapshot) = warm.take()
-            && let Err(error) = self.provider.delete_snapshot(&snapshot)
-        {
-            eprintln!("golem: snapshot {} wasn't deleted: {error}", snapshot.0);
-        }
     }
 }

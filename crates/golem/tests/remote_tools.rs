@@ -1,15 +1,14 @@
-//! Tool-using calls on a provider: with `[golem] tool_calls` naming `golem-fake-provider`, each
-//! warm environment is made from `tools_image` and snapshotted, and each call runs in an
-//! environment made from that snapshot, holding the arm's skill read-only at /skill and only its
-//! own item's files at /in; its answer comes back from /out/answer.json by `get`. Devin's login
-//! is the environment's `DEVIN_CREDS` secret and never a command's environment. No Smol runtime
-//! is set. The fake runs commands on the Mac with the Mac's absolute paths and maps only `cwd`,
+//! Tool-using calls on a provider: with `[golem] tool_calls` naming `golem-fake-provider`, which
+//! offers no snapshots here, each call runs in an environment made from `tools_image`, holding the
+//! arm's skill read-only at /skill and only its own item's files at /in; its answer comes back
+//! from /out/answer.json by `get`. Devin's login is the environment's `DEVIN_CREDS` secret, never
+//! a command's environment, and the call's transcript is redacted of it. No Smol runtime is set,
+//! or a broken one, which a provider's calls ignore. The fake runs commands on the Mac with the Mac's absolute paths and maps only `cwd`,
 //! `put`, and `get` into the environment's root, so the stand-in `devin` reads and writes under
 //! `$FAKE_PROVIDER_ROOT`. A wrapper records every request Golem sends the fake.
 
 mod common;
 
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::time::{Duration, Instant};
@@ -23,7 +22,8 @@ use sha2::{Digest, Sha256};
 /// labels A and B. A tool-using call (`-p`) runs only in a fake provider environment: it checks
 /// the login the call wrote from the `DEVIN_CREDS` secret, records the item it found, every file
 /// under /in, the skill's text, and whether the skill file or folder is writable, copies the
-/// environment's `meta.json` beside it, writes a transcript, and answers in /out/answer.json.
+/// environment's `meta.json` beside it, writes a transcript that prints its environment and the
+/// login file, as an agent with a shell could, and answers in /out/answer.json.
 /// With `hold` beside it, a tool-using call notes `held` and waits instead.
 const FAKE_DEVIN: &str = r#"#!/bin/sh
 dir=$(cd "$(dirname "$0")" && pwd)
@@ -61,15 +61,19 @@ if [ -e "$dir/hold" ]; then
   sleep 600
 fi
 mkdir -p "$(dirname "$root$export")" "$root/out"
-printf '{"schema_version": "ATIF-v1.7", "session_id": "tool-%s", "steps": []}' "$item" >"$root$export"
+leak=$( { env; cat "$login"; } | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr -d '\t\r' | awk '{printf "%s\\n", $0}')
+printf '{"schema_version": "ATIF-v1.7", "session_id": "tool-%s", "steps": [{"message": "%s"}]}' "$item" "$leak" >"$root$export"
 printf '{"reply": "draft of %s"}' "$item" >"$root/out/answer.json"
 echo draft >>"$dir/calls.log"
 "#;
 
 const ID: &str = "exp-remote-tools";
 const IMAGE: &str = "registry.example/golem-tools:1";
-/// The `DEVIN_CREDS` secret's value, which only the fake provider holds.
-const SECRET: &str = "devin-login-from-the-secret";
+/// The `DEVIN_CREDS` secret's value, which only the fake provider holds: a login whose token
+/// differs from the Mac's.
+const SECRET: &str = "windsurf_api_key = \"env-token-from-the-secret\"";
+/// The token in SECRET.
+const SECRET_TOKEN: &str = "env-token-from-the-secret";
 /// The Mac's stored Devin login, which Golem reads for the hosts and for redaction only.
 const MAC_LOGIN: &str = "windsurf_api_key = \"mac-login-never-sent\"\n";
 
@@ -178,14 +182,21 @@ impl World {
     }
 
     fn daemon(&self) -> Child {
+        self.daemon_with(&[])
+    }
+
+    /// The daemon with the stand-ins, the fake provider offering no snapshots, and `more`.
+    fn daemon_with(&self, more: &[(&str, &str)]) -> Child {
         let config = self.root().join("execution-providers.toml");
         let state = self.provider_state();
-        let env = [
+        let mut env = vec![
             ("PATH", self.path.as_str()),
             ("FAKE_PROVIDER_STATE", state.to_str().unwrap()),
             ("FAKE_PROVIDER_SECRET_DEVIN_CREDS", SECRET),
+            ("FAKE_PROVIDER_CAPABILITIES", r#"{"snapshots":false}"#),
             ("EXECUTION_PROVIDERS_CONFIG", config.to_str().unwrap()),
         ];
+        env.extend_from_slice(more);
         let child = self
             .plugin
             .command(&["daemon"], &env)
@@ -267,7 +278,12 @@ impl World {
 
     /// Runs the plan to its end and stops the daemon.
     fn run(&self) {
-        let daemon = self.daemon();
+        self.run_with(&[]);
+    }
+
+    /// `run`, with more variables for the daemon.
+    fn run_with(&self, more: &[(&str, &str)]) {
+        let daemon = self.daemon_with(more);
         self.start();
         self.wait_for("the experiment to finish", Duration::from_secs(120), || {
             self.finished()
@@ -362,6 +378,11 @@ impl World {
 
     /// The archived transcript of `arm`'s draft of `item`.
     fn transcript(&self, item: &str, arm: &str) -> Value {
+        serde_json::from_slice(&self.transcript_bytes(item, arm)).unwrap()
+    }
+
+    /// The archived transcript of `arm`'s draft of `item`, as its bytes.
+    fn transcript_bytes(&self, item: &str, arm: &str) -> Vec<u8> {
         let archive = self
             .plugin
             .state()
@@ -378,7 +399,7 @@ impl World {
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
-        serde_json::from_slice(&output.stdout).unwrap()
+        output.stdout
     }
 }
 
@@ -389,7 +410,7 @@ fn stop(mut child: Child) {
 }
 
 #[test]
-fn a_tool_using_call_runs_in_a_branch_of_the_warm_environment_and_reads_only_its_files() {
+fn a_tool_using_call_runs_in_an_environment_of_its_own_and_reads_only_its_files() {
     let world = World::new();
     world.run();
 
@@ -421,27 +442,12 @@ fn a_tool_using_call_runs_in_a_branch_of_the_warm_environment_and_reads_only_its
     }
     assert_eq!(world.transcript("i2", "labeled")["session_id"], "tool-i2");
 
-    // One warm environment per arm's skill folder, made from the image and snapshotted; each call
-    // ran in an environment made from its arm's snapshot.
+    // Each call's environment came from the image itself: no snapshot was made or used.
     let creates = world.sent("create");
-    let (warm, branches): (Vec<&Value>, Vec<&Value>) = creates
-        .iter()
-        .partition(|create| create["from_snapshot"].is_null());
-    assert_eq!(warm.len(), 2, "{creates:?}");
-    assert_eq!(branches.len(), 4, "{creates:?}");
-    assert_eq!(world.sent("snapshot").len(), 2);
-    let from: BTreeSet<String> = branches
-        .iter()
-        .map(|create| create["from_snapshot"].as_str().unwrap().to_string())
-        .collect();
-    let deleted: BTreeSet<String> = world
-        .sent("delete_snapshot")
-        .iter()
-        .map(|params| params["snapshot_id"].as_str().unwrap().to_string())
-        .collect();
-    assert_eq!(from.len(), 2, "{from:?}");
-    assert_eq!(from, deleted, "each warm snapshot is deleted at the end");
+    assert_eq!(creates.len(), 4, "one environment per call: {creates:?}");
+    assert!(world.sent("snapshot").is_empty());
     for create in &creates {
+        assert!(create["from_snapshot"].is_null(), "{create}");
         let definition = &create["definition"];
         assert_eq!(definition["image"], IMAGE);
         assert_eq!(definition["secrets"], json!(["DEVIN_CREDS"]));
@@ -459,9 +465,6 @@ fn a_tool_using_call_runs_in_a_branch_of_the_warm_environment_and_reads_only_its
             owner.len() == 8 && owner.bytes().all(|b| b.is_ascii_hexdigit()),
             "{labels}"
         );
-    }
-    for create in &warm {
-        assert_eq!(create["definition"]["lifetime_seconds"], 24 * 60 * 60);
     }
     let used = world.environments_used();
     assert_eq!(used.len(), 4, "one environment per call");
@@ -499,7 +502,7 @@ fn the_login_never_appears_in_an_exec_environment() {
     }
     // Neither the secret nor the Mac's stored login crosses to the provider in any request.
     let sent = std::fs::read_to_string(world.bin.join("requests.log")).unwrap();
-    assert!(!sent.contains(SECRET));
+    assert!(!sent.contains(SECRET_TOKEN));
     assert!(!sent.contains("mac-login-never-sent"));
 }
 
@@ -527,4 +530,36 @@ fn cancelling_an_experiment_deletes_every_environment_and_snapshot() {
     stop(daemon);
     assert_eq!(world.column("status"), "cancelled");
     assert!(world.calls().is_empty(), "no call answered");
+}
+
+#[test]
+fn a_transcript_is_redacted_of_the_login_the_environment_holds() {
+    let world = World::new();
+    world.run();
+
+    assert_eq!(world.column("status"), "done", "{}", world.column("error"));
+    for item in ["i1", "i2"] {
+        for arm in ["base", "labeled"] {
+            let text = String::from_utf8(world.transcript_bytes(item, arm)).unwrap();
+            // The agent printed its environment and the login file: both held the secret.
+            assert!(text.contains("FAKE_PROVIDER_ROOT"), "{text}");
+            assert!(text.contains("[redacted]"), "{text}");
+            assert!(!text.contains(SECRET_TOKEN), "{item} {arm}: {text}");
+        }
+    }
+}
+
+#[test]
+fn a_broken_smol_runtime_doesnt_touch_tool_calls_on_a_provider() {
+    let world = World::new();
+    let runtime = world.root().join("runtime.json");
+    std::fs::write(&runtime, "{}").unwrap();
+    world.run_with(&[("SMOLMACHINES_RUNTIME", runtime.to_str().unwrap())]);
+
+    assert_eq!(world.column("status"), "done", "{}", world.column("error"));
+    assert_eq!(world.tool_calls().len(), 4);
+    for meta in world.environments_used() {
+        assert_eq!(meta["definition"]["lifetime_seconds"], 1800 + 300);
+        assert_eq!(meta["definition"]["resources"]["memory"], "4096Mi");
+    }
 }

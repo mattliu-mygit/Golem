@@ -1,9 +1,9 @@
 //! Draft and judge calls on a provider: with `[golem] draft_calls` and `judge_calls` naming
-//! `golem-fake-provider`, each call runs in an environment made from its CLI's warm snapshot,
-//! gets its folder by `put`, and sends Devin's export back by `get`; every environment and
-//! snapshot is deleted by the end. The fake runs commands on the Mac with the Mac's absolute paths
-//! and maps only `cwd`, `put`, and `get` into the environment's root, so the stand-in `devin`
-//! reads and writes under `$FAKE_PROVIDER_ROOT`.
+//! `golem-fake-provider`, which offers no snapshots here, each call runs in an environment made
+//! from `calls_image`, gets its folder by `put`, and sends Devin's export back by `get`; every
+//! environment is deleted by the end. The fake runs commands on the Mac with the Mac's absolute
+//! paths and maps only `cwd`, `put`, and `get` into the environment's root, so the stand-in
+//! `devin` reads and writes under `$FAKE_PROVIDER_ROOT`.
 
 mod common;
 
@@ -165,6 +165,11 @@ impl World {
                 self.provider_state().display().to_string(),
             ),
             ("FAKE_PROVIDER_SECRET_DEVIN_CREDS".into(), SECRET.into()),
+            // Golem uses no snapshots, so a provider without them runs every call.
+            (
+                "FAKE_PROVIDER_CAPABILITIES".into(),
+                r#"{"snapshots":false}"#.into(),
+            ),
             (
                 "EXECUTION_PROVIDERS_CONFIG".into(),
                 config.display().to_string(),

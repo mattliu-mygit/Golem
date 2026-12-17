@@ -47,17 +47,26 @@ pub struct Checked {
 
 /// Checks a saved plan and the folders it names; every problem found, or what it reads.
 pub fn check(value: &Value) -> Result<Checked, Vec<Problem>> {
+    check_placed(value, None)
+}
+
+/// `check`, given whether the plan's tool-using calls run on a provider (`tools_placed`), as a
+/// run's placements say; `None` reads the execution-providers config for it.
+pub fn check_placed(value: &Value, tools_placed: Option<bool>) -> Result<Checked, Vec<Problem>> {
     let plan = Plan::parse(value).map_err(|found| vec![found])?;
     let mut problems = plan.check();
-    if plan.steps.iter().any(|step| step.tools) {
-        match placement::places(placement::Kind::Tool) {
-            Ok(placed) => problems.extend(vm::check_runtime(
-                &plan,
-                vm::configured_runtime().as_ref(),
-                placed,
-            )),
-            Err(error) => problems.push(plan::problem("invalid_execution_providers_config", error)),
+    let placed = match tools_placed {
+        Some(placed) => Ok(placed),
+        None if plan.steps.iter().any(|step| step.tools) => {
+            placement::places(placement::Kind::Tool)
         }
+        None => Ok(false),
+    };
+    match placed {
+        // Tool-using calls on a provider don't use the Smol runtime.
+        Ok(true) => {}
+        Ok(false) => problems.extend(vm::check_runtime(&plan, vm::configured_runtime().as_ref())),
+        Err(error) => problems.push(plan::problem("invalid_execution_providers_config", error)),
     }
     let skills = plan.read_skills();
     let dataset = dataset::load(&plan);

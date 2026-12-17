@@ -30,8 +30,10 @@
 //!
 //! When the execution-providers config places tool-using calls on a provider
 //! (`Sandbox::from_placement`), the machines are its environments (`remote_machine`): the call's
-//! files go in and its answer and transcript come out by transfer rather than guest commands, and
-//! Devin's login is the environment's secret rather than a command's environment variable.
+//! files go in and its answer and transcript come out by transfer rather than guest commands,
+//! Devin's login is the environment's secret rather than a command's environment variable, and
+//! the transcript is redacted of that login, which the command writing it prints back, as well as
+//! of the Mac's. The Smol runtime plays no part there.
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
@@ -73,15 +75,23 @@ const LOGIN_ENV: &str = "DEVIN_CREDS";
 const LOGIN_SCRIPT: &str = "set -e; umask 077; mkdir -p \"$HOME/.local/share/devin\" /workspace; \
 printf %s \"$DEVIN_CREDS\" > \"$HOME/.local/share/devin/credentials.toml\"";
 /// LOGIN_SCRIPT for a provider's environment, whose `DEVIN_CREDS` is the environment's secret,
-/// never the command's environment, and whose workdir the provider makes.
+/// never the command's environment, and whose workdir the provider makes. It prints the login it
+/// wrote, which Golem never otherwise sees, so the call's transcript can be redacted of it; Golem
+/// holds it in memory only. It runs where the login file is, under the environment's own HOME,
+/// which `get` couldn't name.
 const SECRET_LOGIN_SCRIPT: &str = "set -e; umask 077; mkdir -p \"$HOME/.local/share/devin\"; \
-printf %s \"$DEVIN_CREDS\" > \"$HOME/.local/share/devin/credentials.toml\"";
+printf %s \"$DEVIN_CREDS\" > \"$HOME/.local/share/devin/credentials.toml\"; \
+cat \"$HOME/.local/share/devin/credentials.toml\"";
+/// Prints Devin's login as it is in a provider's environment after the agent ran, which may have
+/// refreshed it, so the transcript is redacted of it too.
+const READ_LOGIN_SCRIPT: &str =
+    "cat \"$HOME/.local/share/devin/credentials.toml\" 2>/dev/null; exit 0";
 /// Makes /out in a provider's environment, from `/`: a relative path, so a provider that runs
 /// commands outside the environment's own `/` (the fake) makes it in the environment too.
 const OUT_SCRIPT: &str = "mkdir -p out";
-/// A tool-using call's timeout on a provider when no Smol runtime names one.
+/// A tool-using call's timeout on a provider.
 const DEFAULT_PROVIDER_TIMEOUT_SECONDS: u64 = 1800;
-/// A tool-using call's memory on a provider when no Smol runtime names it.
+/// A tool-using call's memory on a provider.
 const DEFAULT_PROVIDER_MEMORY_MIB: u64 = 4096;
 /// The guest's PATH when the runtime sets none; Devin's installer puts it in `~/.local/bin`.
 const GUEST_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
@@ -128,27 +138,16 @@ pub fn configured_runtime() -> Option<Result<SandboxRuntime, String>> {
 }
 
 /// The problems a plan's tool-using steps have with the configured sandbox runtime: there must
-/// be one, it must load, and its image's `executables` must list each step's agent. When the
-/// execution-providers config places tool-using calls on a provider (`placed`), they run from
-/// `tools_image` and need no runtime; one that is set must still load, since its timeout and
-/// guest environment apply.
+/// be one, it must load, and its image's `executables` must list each step's agent. Tool-using
+/// steps the execution-providers config places on a provider don't use the runtime; callers
+/// don't check it for them.
 pub fn check_runtime(
     plan: &Plan,
     configured: Option<&Result<SandboxRuntime, String>>,
-    placed: bool,
 ) -> Vec<Problem> {
     let steps: Vec<_> = plan.steps.iter().filter(|step| step.tools).collect();
     if steps.is_empty() {
         return Vec::new();
-    }
-    if placed {
-        return match configured {
-            Some(Err(error)) => vec![problem(
-                "invalid_sandbox_runtime",
-                format!("the sandbox runtime tool-using steps run with is unusable: {error}"),
-            )],
-            _ => Vec::new(),
-        };
     }
     let names: Vec<&str> = steps.iter().map(|step| step.name.as_str()).collect();
     match configured {
@@ -287,27 +286,17 @@ impl Sandbox {
         }
     }
 
-    /// Environments on `placement`'s provider from its `tools_image`, labelled `labels`. A Smol
-    /// runtime, when set, gives the timeout, memory, and guest environment; without one the
-    /// timeout is 30 minutes, the memory 4 GiB, and the environment the image's own. The Mac's
-    /// stored login still gives the hosts and what transcripts redact, but the login itself is
-    /// the provider's secret.
-    pub fn from_placement(
-        placement: &Placement,
-        runtime: Option<&SandboxRuntime>,
-        labels: BTreeMap<String, String>,
-    ) -> Sandbox {
-        let timeout_seconds = runtime.map_or(DEFAULT_PROVIDER_TIMEOUT_SECONDS, |runtime| {
-            runtime.timeout_seconds.max(1) as u64
-        });
+    /// Environments on `placement`'s provider from its `tools_image`, labelled `labels`. The Smol
+    /// runtime plays no part: the timeout is 30 minutes, the memory 4 GiB, and the guest
+    /// environment the image's own. The Mac's stored login still gives the hosts and part of what
+    /// transcripts redact, but the login itself is the provider's secret.
+    pub fn from_placement(placement: &Placement, labels: BTreeMap<String, String>) -> Sandbox {
         Sandbox {
             image: placement.image.clone(),
-            memory_mib: runtime.map_or(DEFAULT_PROVIDER_MEMORY_MIB, |runtime| runtime.memory_mib),
-            timeout_seconds,
-            env: runtime
-                .map(|runtime| runtime.environment_overrides.clone())
-                .unwrap_or_default(),
-            factory: remote_machine::factory(placement, labels, timeout_seconds),
+            memory_mib: DEFAULT_PROVIDER_MEMORY_MIB,
+            timeout_seconds: DEFAULT_PROVIDER_TIMEOUT_SECONDS,
+            env: BTreeMap::new(),
+            factory: remote_machine::factory(placement, labels, DEFAULT_PROVIDER_TIMEOUT_SECONDS),
             login: Box::new(stored_login),
             login_by_secret: true,
             files_by_transfer: true,
@@ -351,7 +340,8 @@ impl Sandbox {
         let warm = warm.clone().map_err(|error| {
             VmError::Failed(format!("the warm Smol machine didn't start: {error}"))
         })?;
-        if created {
+        // A provider's source creates nothing: each call's environment comes from the image.
+        if created && !self.files_by_transfer {
             log(
                 "vm_warm_created",
                 format!("Warm machine {} created", warm.name),
@@ -528,7 +518,7 @@ fn branch_and_work(sandbox: &Sandbox, call: &Call) -> Result<Tried, VmError> {
         json!({"machine": name, "image": sandbox.image, "warm_machine": warm.name}),
     );
     let worked = match prepare(sandbox, call, &*machine, &inputs, &login) {
-        Ok(()) => agent(sandbox, call, &*machine, &name, &login),
+        Ok(written) => agent(sandbox, call, &*machine, &name, &login, written),
         Err(error) => (Err(error), None),
     };
     // The branch goes whatever happened, so a failure, timeout, or cancel leaves none behind.
@@ -629,7 +619,7 @@ fn prepare(
     machine: &dyn Machine,
     inputs: &[u8],
     login: &str,
-) -> Result<(), VmError> {
+) -> Result<Vec<String>, VmError> {
     let setup = |command: Vec<String>, env: BTreeMap<String, String>, what: &str| {
         setup(machine, call, command, env, what)
     };
@@ -694,18 +684,33 @@ fn prepare(
         setup(shell(LOGIN_SCRIPT, &[]), env, "writing Devin's login")?
     };
     if signed_in.exit_code != 0 {
+        // Its error output only: what it printed may be the login.
+        let stderr = ExecResult {
+            stdout: String::new(),
+            ..signed_in
+        };
         return Err(VmError::Failed(format!(
             "Devin's login could not be written in the machine (exit {}): {}",
-            signed_in.exit_code,
-            tail(&signed_in)
+            stderr.exit_code,
+            tail(&stderr)
         )));
     }
-    Ok(())
+    Ok(match sandbox.login_by_secret {
+        true => vec![signed_in.stdout],
+        false => Vec::new(),
+    })
 }
 
 /// In the machine `name`: runs the agent, reads its transcript after any exit but a cancel,
-/// then reads its answer.
-fn agent(sandbox: &Sandbox, call: &Call, machine: &dyn Machine, name: &str, login: &str) -> Tried {
+/// redacted of the Mac's `login` and each login `written` in the machine, then reads its answer.
+fn agent(
+    sandbox: &Sandbox,
+    call: &Call,
+    machine: &dyn Machine,
+    name: &str,
+    login: &str,
+    mut written: Vec<String>,
+) -> Tried {
     let command: Vec<String> = [
         DEVIN,
         "-p",
@@ -735,7 +740,22 @@ fn agent(sandbox: &Sandbox, call: &Call, machine: &dyn Machine, name: &str, logi
     );
     let transcript = match ran {
         Err(ExecError::Cancelled) => None,
-        _ => read_transcript(sandbox, call, machine, login),
+        _ => {
+            if sandbox.login_by_secret
+                && let Ok(now) = setup(
+                    machine,
+                    call,
+                    shell(READ_LOGIN_SCRIPT, &[]),
+                    sandbox.env.clone(),
+                    "reading Devin's login",
+                )
+            {
+                written.push(now.stdout);
+            }
+            let mut logins = vec![login];
+            logins.extend(written.iter().map(String::as_str));
+            read_transcript(sandbox, call, machine, &logins)
+        }
     };
     let done = match ran {
         Ok(done) => done,
@@ -777,7 +797,7 @@ fn read_transcript(
     sandbox: &Sandbox,
     call: &Call,
     machine: &dyn Machine,
-    login: &str,
+    logins: &[&str],
 ) -> Option<Value> {
     if !sandbox.files_by_transfer {
         let what = "checking the transcript";
@@ -799,7 +819,12 @@ fn read_transcript(
         return None;
     }
     let mut transcript = serde_json::from_slice(&bytes).ok()?;
-    redact(&mut transcript, &login_secrets(login));
+    let mut secrets: Vec<&str> = logins
+        .iter()
+        .flat_map(|login| login_secrets(login))
+        .collect();
+    secrets.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
+    redact(&mut transcript, &secrets);
     Some(transcript)
 }
 
@@ -924,6 +949,8 @@ mod tests {
                          devin_webapp_host = \"app.example.com\"\n\
                          devin_api_url = \"https://api.example.com/v1\"\n";
     const GUEST_LOGIN: &str = "/root/.local/share/devin/credentials.toml";
+    /// The login a provider's environment holds as its secret, which differs from the Mac's.
+    const ENV_LOGIN: &str = "windsurf_api_key = \"env-only-token\"\n";
 
     #[test]
     fn only_the_logins_known_server_keys_add_hosts() {
@@ -1039,8 +1066,11 @@ mod tests {
                 Ok(exited(0, ""))
             } else if script == SECRET_LOGIN_SCRIPT {
                 // A provider's environment holds the login as its own secret.
-                guest.write(GUEST_LOGIN, "the environment's secret");
-                Ok(exited(0, ""))
+                guest.write(GUEST_LOGIN, ENV_LOGIN);
+                Ok(exited(0, ENV_LOGIN))
+            } else if script == READ_LOGIN_SCRIPT {
+                let login = guest.text(GUEST_LOGIN).unwrap_or_default();
+                Ok(exited(0, &login))
             } else if script == OUT_SCRIPT {
                 Ok(exited(0, ""))
             } else if script == FILE_CHECK {
@@ -1224,7 +1254,7 @@ mod tests {
     fn on_a_provider_no_command_gets_the_login_and_files_move_by_transfer_alone() {
         let fixture = fixture();
         let mut world = world(&[], |guest: &mut Guest, _: &str| {
-            assert_eq!(guest.text(GUEST_LOGIN).unwrap(), "the environment's secret");
+            assert_eq!(guest.text(GUEST_LOGIN).unwrap(), ENV_LOGIN);
             assert!(
                 guest
                     .text("/in/items/i1.json")
@@ -1235,7 +1265,9 @@ mod tests {
                 guest.text("/in/context/thread.txt").unwrap(),
                 "Earlier messages"
             );
-            guest.write(TRANSCRIPT, r#"{"steps": ["s3cret-login"]}"#);
+            // The agent printed both logins' tokens, and the environment's whole login file.
+            let printed = json!({"steps": ["s3cret-login", "env-only-token", ENV_LOGIN]});
+            guest.write(TRANSCRIPT, &printed.to_string());
             guest.write(ANSWER, r#"{"reply": "Ship it."}"#);
             Ok(exited(0, ""))
         });
@@ -1244,8 +1276,11 @@ mod tests {
         let never = || false;
         let (answer, transcript) = run(&world.sandbox, &call(&fixture, &never));
         assert_eq!(answer.unwrap()["reply"], "Ship it.");
-        // The Mac's login still redacts the transcript.
-        assert_eq!(transcript.unwrap(), json!({"steps": ["[redacted]"]}));
+        // The transcript is redacted of the Mac's login and of the environment's.
+        assert_eq!(
+            transcript.unwrap(),
+            json!({"steps": ["[redacted]", "[redacted]", "[redacted]\n"]})
+        );
         let execs = world.execs.lock().unwrap();
         for (command, env) in execs.iter() {
             assert!(!env.contains_key(LOGIN_ENV), "{command:?}");
@@ -1263,6 +1298,7 @@ mod tests {
             .collect();
         assert!(scripts.contains(&SECRET_LOGIN_SCRIPT), "{scripts:?}");
         assert!(scripts.contains(&OUT_SCRIPT), "{scripts:?}");
+        assert!(scripts.contains(&READ_LOGIN_SCRIPT), "{scripts:?}");
     }
 
     #[test]
@@ -1741,7 +1777,7 @@ mod tests {
     #[test]
     fn tool_using_steps_need_a_runtime_whose_image_has_their_agent() {
         let codes = |plan: &Plan, configured: Option<&Result<SandboxRuntime, String>>| {
-            check_runtime(plan, configured, false)
+            check_runtime(plan, configured)
                 .into_iter()
                 .map(|found| found.code)
                 .collect::<Vec<_>>()
@@ -1758,22 +1794,6 @@ mod tests {
         );
         assert!(codes(&tools, Some(&Ok(runtime(&["codex", "devin"])))).is_empty());
         assert!(codes(&plan(false), None).is_empty());
-    }
-
-    #[test]
-    fn tool_using_steps_on_a_provider_need_no_runtime_but_a_set_one_must_load() {
-        let codes = |configured: Option<&Result<SandboxRuntime, String>>| {
-            check_runtime(&plan(true), configured, true)
-                .into_iter()
-                .map(|found| found.code)
-                .collect::<Vec<_>>()
-        };
-        assert!(codes(None).is_empty());
-        assert!(codes(Some(&Ok(runtime(&["codex"])))).is_empty());
-        assert_eq!(
-            codes(Some(&Err("no such file".into()))),
-            ["invalid_sandbox_runtime"]
-        );
     }
 
     #[test]
