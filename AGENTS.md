@@ -209,7 +209,9 @@ Commands exit 2 on a configuration error and 1 on any other error.
   `/skill`; its files move by `put` and `get` only, Devin's login is the environment's secret,
   never a command's environment. Golem never sees a secret's value: before anything comes back
   from an environment, a command there (`remote_calls::REDACT_SCRIPT`, perl) rewrites the files
-  Golem fetches (a Devin export, a tool call's transcript and answer) without the login. Golem
+  Golem fetches (a Devin export, a tool call's transcript, answer, and output, which goes to
+  files there rather than streaming) without the login, and fails the call when one of them
+  isn't a plain file. Golem
   makes no snapshot on a provider.
   Cursor's `agent`, for experiment steps only, runs `agent -p` in read-only ask
   mode with auto-update off and a `HOME` and empty workspace of the call's own: the home links only

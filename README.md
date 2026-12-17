@@ -225,8 +225,8 @@ from `tools_image`, which may reach only Devin's hosts (and the servers the Mac'
 names), with the skill read-only at `/skill` and only its item's files at `/in`, and is deleted
 when the call ends. Each call may run 30 minutes with 4 GiB of memory, in the image's own
 environment. Devin's login is the provider secret `DEVIN_CREDS`. Before Golem fetches a call's
-transcript and answer, or a draft's Devin export, perl in the environment rewrites them without
-that login, so it never leaves the environment; both images have perl. `sandbox/tools.Dockerfile` builds
+transcript, answer, and agent output, or a draft's Devin export, perl in the environment
+rewrites them without that login, so it never leaves the environment; both images have perl. `sandbox/tools.Dockerfile` builds
 the image:
 
 ```sh

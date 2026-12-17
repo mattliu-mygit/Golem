@@ -79,9 +79,16 @@ printf %s \"$DEVIN_CREDS\" > \"$HOME/.local/share/devin/credentials.toml\"";
 /// never the command's environment, and whose workdir the provider makes.
 const SECRET_LOGIN_SCRIPT: &str = "set -e; umask 077; mkdir -p \"$HOME/.local/share/devin\"; \
 printf %s \"$DEVIN_CREDS\" > \"$HOME/.local/share/devin/credentials.toml\"";
-/// Makes /out in a provider's environment, from `/`: a relative path, so a provider that runs
-/// commands outside the environment's own `/` (the fake) makes it in the environment too.
-const OUT_SCRIPT: &str = "mkdir -p out";
+/// Makes /out, and /tmp for the agent's output, in a provider's environment, from `/`: relative
+/// paths, so a provider that runs commands outside the environment's own `/` (the fake) makes
+/// them in the environment too.
+const OUT_SCRIPT: &str = "mkdir -p out tmp";
+/// Where the agent's output goes in a provider's environment, so it reaches Golem only by `get`,
+/// after the environment's login is redacted from it, rather than streaming as it is printed.
+const AGENT_STDOUT: &str = "/tmp/golem-agent.stdout";
+const AGENT_STDERR: &str = "/tmp/golem-agent.stderr";
+/// Runs the agent (`$3` on) with its output in the files `$1` and `$2`.
+const AGENT_SCRIPT: &str = "out=\"$1\"; err=\"$2\"; shift 2; exec \"$@\" >\"$out\" 2>\"$err\"";
 /// A tool-using call's timeout on a provider.
 const DEFAULT_PROVIDER_TIMEOUT_SECONDS: u64 = 1800;
 /// A tool-using call's memory on a provider.
@@ -686,12 +693,16 @@ fn prepare(
     Ok(())
 }
 
-/// In a provider's environment, after the agent ran: rewrites the transcript and the answer so
-/// neither holds the login the environment was given, before Golem reads either. Golem never
+/// In a provider's environment, after the agent ran: rewrites the transcript, the answer, and the
+/// agent's output so none holds the login the environment was given, before Golem reads any. Golem never
 /// sees the login; the command reads it from the secret and the login file
 /// (`remote_calls::REDACT_SCRIPT`) and prints nothing.
 fn redact_in_machine(sandbox: &Sandbox, call: &Call, machine: &dyn Machine) -> Result<(), VmError> {
-    let command = remote_calls::redact_command(LOGIN_ENV, DEVIN_LOGIN, &[TRANSCRIPT, ANSWER]);
+    let command = remote_calls::redact_command(
+        LOGIN_ENV,
+        DEVIN_LOGIN,
+        &[TRANSCRIPT, ANSWER, AGENT_STDOUT, AGENT_STDERR],
+    );
     let redacted = setup(
         machine,
         call,
@@ -729,6 +740,17 @@ fn agent(sandbox: &Sandbox, call: &Call, machine: &dyn Machine, name: &str, logi
     .into_iter()
     .map(String::from)
     .collect();
+    // In a provider's environment the agent's output goes to files, relative to WORKDIR, a
+    // folder below `/`, which are redacted before Golem reads them.
+    let command = match sandbox.login_by_secret {
+        true => {
+            let (out, err) = (format!("..{AGENT_STDOUT}"), format!("..{AGENT_STDERR}"));
+            let mut args = vec![out.as_str(), err.as_str()];
+            args.extend(command.iter().map(String::as_str));
+            shell(AGENT_SCRIPT, &args)
+        }
+        false => command,
+    };
     let timeout = sandbox.timeout_seconds;
     let ran = machine.exec(
         &command,
@@ -739,11 +761,28 @@ fn agent(sandbox: &Sandbox, call: &Call, machine: &dyn Machine, name: &str, logi
             call.cancelled,
         )),
     );
-    // Nothing leaves a provider's environment unredacted: a failed redaction reads neither file.
+    // Nothing leaves a provider's environment unredacted: a failed redaction reads no file.
     let redacted = match ran {
         Err(ExecError::Cancelled) => Ok(()),
         _ if sandbox.login_by_secret => redact_in_machine(sandbox, call, machine),
         _ => Ok(()),
+    };
+    // The agent's output, as Golem uses it: from the redacted files in a provider's environment.
+    let ran = match (ran, &redacted) {
+        (Ok(done), Ok(())) if sandbox.login_by_secret => {
+            let read = |path| {
+                machine
+                    .read_file(path, call.cancelled)
+                    .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+                    .unwrap_or_default()
+            };
+            Ok(ExecResult {
+                stdout: read(AGENT_STDOUT),
+                stderr: read(AGENT_STDERR),
+                ..done
+            })
+        }
+        (ran, _) => ran,
     };
     let transcript = match (&ran, &redacted) {
         (Err(ExecError::Cancelled), _) | (_, Err(_)) => None,
@@ -1035,6 +1074,13 @@ mod tests {
                 return (self.shared.behavior)(&mut guest, command.last().unwrap());
             }
             let script = command[2].as_str();
+            if script == AGENT_SCRIPT {
+                // The agent, with its output in files; `..` is from WORKDIR, a folder below `/`.
+                let done = (self.shared.behavior)(&mut guest, command.last().unwrap())?;
+                guest.write(&command[4][2..], &done.stdout);
+                guest.write(&command[5][2..], &done.stderr);
+                return Ok(exited(done.exit_code, ""));
+            }
             if script == UNPACK_SCRIPT {
                 let archive = guest.files.remove(INPUT_ARCHIVE).unwrap();
                 let limits = tar::Limits {
@@ -1064,7 +1110,7 @@ mod tests {
                 if guest.files.contains_key("/fail-redaction") {
                     return Ok(exited(1, ""));
                 }
-                for path in [TRANSCRIPT, ANSWER] {
+                for path in [TRANSCRIPT, ANSWER, AGENT_STDOUT, AGENT_STDERR] {
                     if let Some(text) = guest.text(path) {
                         guest.write(path, &text.replace("env-only-token", "[redacted]"));
                     }
@@ -1313,7 +1359,42 @@ mod tests {
                 "DEVIN_CREDS",
                 ".local/share/devin/credentials.toml",
                 "tmp/golem-transcript.json",
-                "out/answer.json"
+                "out/answer.json",
+                "tmp/golem-agent.stdout",
+                "tmp/golem-agent.stderr"
+            ]
+        );
+    }
+
+    #[test]
+    fn on_a_provider_the_agents_output_comes_from_its_redacted_files() {
+        let fixture = fixture();
+        let mut world = world(&[], failing(3, "the login is env-only-token"));
+        world.sandbox.login_by_secret = true;
+        world.sandbox.files_by_transfer = true;
+        let never = || false;
+        let (answer, _) = run(&world.sandbox, &call(&fixture, &never));
+        assert_eq!(
+            answer,
+            Err(VmError::Failed(
+                "devin exited 3: the login is [redacted]".into()
+            ))
+        );
+        let execs = world.execs.lock().unwrap();
+        let agent = execs
+            .iter()
+            .find(|(command, _)| command.get(2).is_some_and(|script| script == AGENT_SCRIPT))
+            .unwrap();
+        assert_eq!(agent.0[6], DEVIN);
+        assert_eq!(
+            agent.0[..6],
+            [
+                "/bin/sh",
+                "-c",
+                AGENT_SCRIPT,
+                "sh",
+                "../tmp/golem-agent.stdout",
+                "../tmp/golem-agent.stderr"
             ]
         );
     }

@@ -328,9 +328,11 @@ impl ProviderRunner {
 /// for none), read now in case the CLI refreshed it, and each file is a path relative to `/`.
 /// What it replaces: each login's whole text, and the value of each of its lines whose key names
 /// a key, token, secret, or password, at least 8 characters, as written and as a JSON string
-/// escapes it, longest first, with `[redacted]`, as Golem's own redaction does. A symlink or a
-/// missing file is left alone. The values reach it only through its environment and the file;
-/// it prints nothing, and exits 0 unless a file it changed can't be written.
+/// escapes it, longest first, with `[redacted]`, as Golem's own redaction does. A missing file
+/// is left alone; anything else at a path that isn't a plain file it can read, such as a folder
+/// or a link (whose `get` would pack what it holds), and a file it can't write back, make it exit
+/// 1, so nothing is fetched. The values reach it only through its environment and the file; it
+/// prints nothing.
 pub(crate) const REDACT_SCRIPT: &str = r#"use strict;
 my ($name, $login, @files) = @ARGV;
 my @texts = grep { defined && length } ($ENV{$name});
@@ -357,8 +359,9 @@ for my $secret (keys %found) {
 }
 @secrets = sort { length($b) <=> length($a) } @secrets;
 for my $file (@files) {
-  next if -l $file || !-f $file;
-  open(my $in, "<", $file) or next;
+  next unless -e $file || -l $file;
+  exit 1 if -l $file || !-f $file;
+  open(my $in, "<", $file) or exit 1;
   my $content = do { local $/; <$in> };
   close $in;
   my $count = 0;

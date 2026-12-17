@@ -24,7 +24,9 @@ use sha2::{Digest, Sha256};
 /// under /in, the skill's text, and whether the skill file or folder is writable, copies the
 /// environment's `meta.json` beside it, writes a transcript that prints its environment and the
 /// login file, as an agent with a shell could, and answers in /out/answer.json, with the login's
-/// token when `leak-answer` is beside it.
+/// token when `leak-answer` is beside it. With `fail-loud` beside it, it prints the login and its
+/// token on stdout and stderr and exits 7 instead; with `answer-folder` or `answer-link`, its
+/// /out/answer.json is a folder holding the login file, or a link to it.
 /// With `hold` beside it, a tool-using call notes `held` and waits instead.
 const FAKE_DEVIN: &str = r#"#!/bin/sh
 dir=$(cd "$(dirname "$0")" && pwd)
@@ -49,6 +51,12 @@ fi
 root="${FAKE_PROVIDER_ROOT:?runs only in a fake provider environment}"
 login="$HOME/.local/share/devin/credentials.toml"
 if [ "$(cat "$login")" != "$DEVIN_CREDS" ]; then echo "no login at $login" >&2; exit 3; fi
+token=$(sed -n 's/.*"\(.*\)".*/\1/p' "$login")
+if [ -e "$dir/fail-loud" ]; then
+  echo "out: $DEVIN_CREDS $token"
+  echo "err: $DEVIN_CREDS $token" >&2
+  exit 7
+fi
 item=$(cd "$root/in/items" && ls | sed 's/\.json$//')
 seen=$(cd "$root/in" && find . -type f | sort | tr '\n' ' ')
 skill=$(cat "$root/skill/SKILL.md")
@@ -66,9 +74,16 @@ leak=$( { env; cat "$login"; } | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr -d '\t
 printf '{"schema_version": "ATIF-v1.7", "session_id": "tool-%s", "steps": [{"message": "%s"}]}' "$item" "$leak" >"$root$export"
 reply="draft of $item"
 if [ -e "$dir/leak-answer" ]; then
-  reply="$reply with $(sed -n 's/.*"\(.*\)".*/\1/p' "$login")"
+  reply="$reply with $token"
 fi
-printf '{"reply": "%s"}' "$reply" >"$root/out/answer.json"
+if [ -e "$dir/answer-folder" ]; then
+  mkdir -p "$root/out/answer.json"
+  cp "$login" "$root/out/answer.json/"
+elif [ -e "$dir/answer-link" ]; then
+  ln -s "$login" "$root/out/answer.json"
+else
+  printf '{"reply": "%s"}' "$reply" >"$root/out/answer.json"
+fi
 echo draft >>"$dir/calls.log"
 "#;
 
@@ -317,6 +332,30 @@ impl World {
             .collect();
         found.sort();
         found
+    }
+
+    /// Each failed draft call's ID and recorded error.
+    fn errors(&self) -> Vec<(String, String)> {
+        let db = self.db();
+        let mut statement = db
+            .prepare(
+                "SELECT call_id, result_json FROM experiment_calls \
+                 WHERE experiment_id = ? AND status = 'failed' AND call_id LIKE 'draft/%' \
+                 ORDER BY call_id",
+            )
+            .unwrap();
+        statement
+            .query_map([ID], |row| {
+                let result: String = row.get(1)?;
+                let result: Value = serde_json::from_str(&result).unwrap_or_default();
+                Ok((
+                    row.get(0)?,
+                    result["error"].as_str().unwrap_or_default().to_string(),
+                ))
+            })
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
     }
 
     /// Each succeeded call's answer, by call ID.
@@ -621,5 +660,50 @@ fn a_broken_smol_runtime_doesnt_touch_tool_calls_on_a_provider() {
     for meta in world.environments_used() {
         assert_eq!(meta["definition"]["lifetime_seconds"], 1800 + 300);
         assert_eq!(meta["definition"]["resources"]["memory"], "4096Mi");
+    }
+}
+
+#[test]
+fn a_failing_agents_output_reaches_golem_only_redacted() {
+    let world = World::new();
+    std::fs::write(world.bin.join("fail-loud"), "").unwrap();
+    world.run();
+
+    assert_eq!(world.column("status"), "failed");
+    let errors = world.errors();
+    assert!(!errors.is_empty());
+    for (call, error) in &errors {
+        assert!(error.contains("devin exited 7"), "{call}: {error}");
+        assert!(error.contains("[redacted]"), "{call}: {error}");
+        assert!(!error.contains(SECRET_TOKEN), "{call}: {error}");
+    }
+    assert!(!world.column("error").contains(SECRET_TOKEN));
+    assert!(!world.provider_messages().contains(SECRET_TOKEN));
+    assert_eq!(world.leftovers(), Vec::<String>::new());
+}
+
+#[test]
+fn an_answer_that_is_a_link_or_a_folder_fails_the_call_and_nothing_is_fetched() {
+    for marker in ["answer-link", "answer-folder"] {
+        let world = World::new();
+        std::fs::write(world.bin.join(marker), "").unwrap();
+        world.run();
+
+        assert_eq!(world.column("status"), "failed", "{marker}");
+        let errors = world.errors();
+        assert!(!errors.is_empty(), "{marker}");
+        for (call, error) in &errors {
+            assert!(
+                error.contains("Devin's login could not be redacted from the call's files"),
+                "{marker} {call}: {error}"
+            );
+        }
+        let messages = world.provider_messages();
+        assert!(!messages.contains(SECRET_TOKEN), "{marker}");
+        assert!(
+            !messages.contains("\"method\":\"get\""),
+            "{marker}: nothing was fetched"
+        );
+        assert_eq!(world.leftovers(), Vec::<String>::new(), "{marker}");
     }
 }
