@@ -29,6 +29,9 @@ RUN arch="$(uname -m)"; case "$arch" in x86_64) arch=x64 ;; aarch64) arch=arm64 
  && ln -s "$dir/cursor-agent" /usr/local/bin/agent \
  && ln -s "$dir/cursor-agent" /usr/local/bin/cursor-agent
 
-RUN claude --version && codex --version && devin --version && agent --version && python3 --version
+# perl (Debian's perl-base, which every Debian image has) redacts the login from what Golem
+# fetches before it leaves the environment.
+RUN claude --version && codex --version && devin --version && agent --version && python3 --version \
+ && perl -e 1
 
 WORKDIR /workspace

@@ -4,9 +4,9 @@
 //! ```text
 //! each call: create an environment from calls_image, reaching only the CLI's hosts, with its
 //!            login as a secret; put the call's folder at the same path; exec the same command
-//!            line, which first writes the login from the secret; get each file the caller reads
-//!            back (Devin's export); delete it, whether the call succeeded, failed, timed out, or
-//!            was cancelled
+//!            line, which first writes the login from the secret; redact the login there from
+//!            each file the caller reads back (Devin's export), then get it; delete it, whether
+//!            the call succeeded, failed, timed out, or was cancelled
 //! ```
 //!
 //! The answer parsing and transcript conversion stay on the Mac (`golem_eval::judges::cli`).
@@ -44,6 +44,8 @@ const STOP_GRACE: Duration = Duration::from_secs(60);
 const CANCEL_GRACE: Duration = Duration::from_secs(30);
 /// How often a running command checks for a cancel.
 const POLL: Duration = Duration::from_millis(50);
+/// How long the redaction of a call's output may run.
+const REDACT_TIMEOUT_SECONDS: u64 = 60;
 /// How much of a provider's error message a call's error keeps.
 pub(crate) const MESSAGE_LIMIT: usize = 300;
 
@@ -245,6 +247,58 @@ impl ProviderRunner {
         }
     }
 
+    /// Rewrites the files the call brings back (Devin's export) in environment `id` so none holds
+    /// the CLI's login, before any is fetched (REDACT_SCRIPT); the login never leaves the
+    /// environment. A failure fails the call, and nothing is fetched.
+    fn redact(
+        &self,
+        id: &EnvironmentId,
+        spec: &AttemptSpec,
+        cancel: &AtomicBool,
+    ) -> Result<(), CliError> {
+        let outputs: Vec<String> = spec
+            .outputs
+            .iter()
+            .map(|output| output.display().to_string())
+            .collect();
+        let outputs: Vec<&str> = outputs.iter().map(String::as_str).collect();
+        let login_file = match self.cli {
+            Provider::Devin => super::vm::DEVIN_LOGIN,
+            _ => "",
+        };
+        let request = ExecRequest {
+            argv: redact_command(secret(self.cli), login_file, &outputs),
+            cwd: Some("/".into()),
+            env: spec.env.clone(),
+            timeout_seconds: REDACT_TIMEOUT_SECONDS,
+            stdin: false,
+        };
+        let cancelled = || cancel.load(Ordering::SeqCst);
+        let unredacted = |message: String| {
+            self.failure(
+                "redact its login from the CLI's output",
+                Error {
+                    kind: ErrorKind::Provider,
+                    message,
+                    retry_after_seconds: None,
+                },
+            )
+        };
+        match run_command(&self.provider, id, &request, &[], &cancelled) {
+            Ok(Ended::Exited { code: 0, .. }) => Ok(()),
+            Ok(Ended::Exited { code, .. }) => {
+                Err(unredacted(format!("the redaction exited {code}")))
+            }
+            Ok(Ended::TimedOut { .. }) => Err(unredacted(format!(
+                "the redaction ran past {REDACT_TIMEOUT_SECONDS} seconds"
+            ))),
+            Ok(Ended::Cancelled) => Err(CliError::Cancelled),
+            Err(Failed { doing, error }) => {
+                Err(self.failure(&format!("{doing} the redaction of its login"), error))
+            }
+        }
+    }
+
     /// Brings `output` back from environment `id` to the same path on the Mac; nothing there
     /// leaves it missing, as a CLI that never wrote it would locally.
     fn fetch(&self, id: &EnvironmentId, output: &Path) -> Result<(), CliError> {
@@ -265,6 +319,70 @@ impl ProviderRunner {
         }
         Ok(())
     }
+}
+
+/// Rewrites files in an environment so none holds the login the environment was given, before
+/// Golem `get`s them. Run from `/` as `perl -e REDACT_SCRIPT -- <secret> <login file> <files>`:
+/// `<secret>` names the environment variable holding the login (the provider's secret, which
+/// reaches every command), `<login file>` is where the login was written under `$HOME` (empty
+/// for none), read now in case the CLI refreshed it, and each file is a path relative to `/`.
+/// What it replaces: each login's whole text, and the value of each of its lines whose key names
+/// a key, token, secret, or password, at least 8 characters, as written and as a JSON string
+/// escapes it, longest first, with `[redacted]`, as Golem's own redaction does. A symlink or a
+/// missing file is left alone. The values reach it only through its environment and the file;
+/// it prints nothing, and exits 0 unless a file it changed can't be written.
+pub(crate) const REDACT_SCRIPT: &str = r#"use strict;
+my ($name, $login, @files) = @ARGV;
+my @texts = grep { defined && length } ($ENV{$name});
+if (length $login && open(my $fh, "<", "$ENV{HOME}/$login")) { local $/; push @texts, scalar <$fh>; }
+my %found;
+for my $text (@texts) {
+  (my $whole = $text) =~ s/^\s+|\s+$//g;
+  $found{$whole} = 1 if length($whole) >= 8;
+  for my $line (split /\n/, $text) {
+    my ($key, $value) = split /=/, $line, 2;
+    next unless defined $value && lc($key) =~ /key|token|secret|password/;
+    $value =~ s/^\s+|\s+$//g;
+    $value =~ s/^["']+|["']+$//g;
+    $found{$value} = 1 if length($value) >= 8;
+  }
+}
+my @secrets;
+for my $secret (keys %found) {
+  push @secrets, $secret;
+  (my $json = $secret) =~ s/(["\\])/\\$1/g;
+  $json =~ s/\n/\\n/g; $json =~ s/\r/\\r/g; $json =~ s/\t/\\t/g;
+  $json =~ s/([\x00-\x1f])/sprintf("\\u%04x", ord($1))/ge;
+  push @secrets, $json;
+}
+@secrets = sort { length($b) <=> length($a) } @secrets;
+for my $file (@files) {
+  next if -l $file || !-f $file;
+  open(my $in, "<", $file) or next;
+  my $content = do { local $/; <$in> };
+  close $in;
+  my $count = 0;
+  for my $secret (@secrets) { $count += ($content =~ s/\Q$secret\E/[redacted]/g) || 0; }
+  next unless $count;
+  open(my $out, ">", $file) or exit 1;
+  print $out $content;
+  close $out or exit 1;
+}
+"#;
+
+/// The command line that runs REDACT_SCRIPT from `/` on `files` (absolute paths in the
+/// environment), for the login in the secret `secret`, also written at `$HOME/<login_file>`.
+pub(crate) fn redact_command(secret: &str, login_file: &str, files: &[&str]) -> Vec<String> {
+    let mut command: Vec<String> = ["perl", "-e", REDACT_SCRIPT, "--", secret, login_file]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    command.extend(
+        files
+            .iter()
+            .map(|file| file.trim_start_matches('/').to_string()),
+    );
+    command
 }
 
 /// How a command on a provider ended.
@@ -415,6 +533,9 @@ impl Runner for ProviderRunner {
             .put(&environment.id, &spec.root.display().to_string(), &tar)
             .map_err(|e| self.failure("send the call's files", e))?;
         let ran = self.exec(&environment.id, spec, timeout, cancel)?;
+        if !spec.outputs.is_empty() {
+            self.redact(&environment.id, spec, cancel)?;
+        }
         for output in &spec.outputs {
             self.fetch(&environment.id, output)?;
         }

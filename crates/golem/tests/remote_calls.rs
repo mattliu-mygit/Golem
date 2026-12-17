@@ -21,7 +21,8 @@ use sha2::{Digest, Sha256};
 /// call `put` into the environment, copies the environment's `meta.json` beside it, and answers:
 /// a judge prompt ("Real answer:") gets scores for labels A and B, a draft writes its export
 /// (`export-bytes` beside it, when present, pads it to that many bytes of message) and gets a
-/// reply. A draft finding `kill-once` beside it removes it and kills the provider instead.
+/// reply. A draft finding `kill-once` beside it removes it and kills the provider instead; one
+/// finding `leak` writes the login into its export, as an agent printing its environment could.
 const FAKE_DEVIN: &str = r#"#!/bin/sh
 dir=$(cd "$(dirname "$0")" && pwd)
 case "$1" in
@@ -54,6 +55,8 @@ if [ -e "$dir/export-bytes" ]; then
   printf '{"session_id":"s","steps":[{"message":"' >"$export"
   head -c "$(cat "$dir/export-bytes")" /dev/zero | tr '\0' x >>"$export"
   printf '"}]}' >>"$export"
+elif [ -e "$dir/leak" ]; then
+  printf '{"session_id":"s","steps":[{"message":"login %s"}]}' "$DEVIN_CREDS" >"$export"
 else
   printf '{"session_id":"s","steps":[]}' >"$export"
 fi
@@ -112,15 +115,7 @@ impl World {
         split["fixed_at"] = json!("2026-12-01T00:00:00Z");
         write(root.join("data/split.json"), &split);
         let path = common::fake_bin(&root, &[("devin", FAKE_DEVIN)]);
-        std::fs::write(
-            root.join("execution-providers.toml"),
-            format!(
-                "[providers.fake]\ncommand = {:?}\n\n[golem]\ndraft_calls = \"fake\"\n\
-                 judge_calls = \"fake\"\ncalls_image = {IMAGE:?}\n",
-                env!("CARGO_BIN_EXE_golem-fake-provider")
-            ),
-        )
-        .unwrap();
+        World::place_on(&root, env!("CARGO_BIN_EXE_golem-fake-provider"));
         World {
             plugin,
             path,
@@ -131,6 +126,32 @@ impl World {
 
     fn root(&self) -> &Path {
         self.plugin.folder.path()
+    }
+
+    /// Writes the config placing draft and judge calls on the provider `command` starts.
+    fn place_on(root: &Path, command: &str) {
+        std::fs::write(
+            root.join("execution-providers.toml"),
+            format!(
+                "[providers.fake]\ncommand = {command:?}\n\n[golem]\ndraft_calls = \"fake\"\n\
+                 judge_calls = \"fake\"\ncalls_image = {IMAGE:?}\n"
+            ),
+        )
+        .unwrap();
+    }
+
+    /// Puts the fake behind a wrapper that records every message either way in requests.log
+    /// and responses.log beside it. A provider killed mid-call leaves the wrapper waiting, so the
+    /// dying test doesn't use it.
+    fn record_messages(&self) {
+        let wrapper = format!(
+            "#!/bin/sh\ndir=$(cd \"$(dirname \"$0\")\" && pwd)\n\
+             tee -a \"$dir/requests.log\" | {:?} \"$@\" | tee -a \"$dir/responses.log\"\n",
+            env!("CARGO_BIN_EXE_golem-fake-provider")
+        );
+        let provider = self.bin.join("provider");
+        common::write_executable(&provider, &wrapper);
+        World::place_on(self.root(), provider.to_str().unwrap());
     }
 
     /// A Devin draft step and a Devin judge step.
@@ -458,4 +479,47 @@ fn a_large_devin_export_comes_back_whole() {
         assert_eq!(world.transcript(arm).len(), expected, "{arm}");
     }
     assert_eq!(world.leftovers(), Vec::<String>::new());
+}
+
+#[test]
+fn a_devin_export_is_redacted_of_the_login_before_it_leaves_the_environment() {
+    use base64::Engine;
+    let world = World::new();
+    world.record_messages();
+    std::fs::write(world.bin.join("leak"), "").unwrap();
+    let daemon = world.daemon();
+    world.start();
+    world.wait_for("the experiment to finish", || world.finished());
+    stop(daemon);
+
+    assert_eq!(world.column("status"), "done", "{}", world.column("error"));
+    for arm in ["base", "labeled"] {
+        let transcript: Value = serde_json::from_slice(&world.transcript(arm)).unwrap();
+        assert_eq!(
+            transcript["steps"][0]["message"], "login [redacted]",
+            "{arm}"
+        );
+    }
+    // No message between Golem and the provider held the login, a tar's contents included.
+    for log in ["requests.log", "responses.log"] {
+        let text = std::fs::read_to_string(world.bin.join(log)).unwrap();
+        assert!(!text.contains(SECRET), "{log}");
+        for line in text.lines() {
+            let message: Value = serde_json::from_str(line).unwrap();
+            for field in ["tar_base64", "data_base64"] {
+                let encoded = message["params"][field]
+                    .as_str()
+                    .or(message["result"][field].as_str());
+                if let Some(encoded) = encoded {
+                    let bytes = base64::engine::general_purpose::STANDARD
+                        .decode(encoded)
+                        .unwrap();
+                    assert!(
+                        !String::from_utf8_lossy(&bytes).contains(SECRET),
+                        "{log}: {field}"
+                    );
+                }
+            }
+        }
+    }
 }

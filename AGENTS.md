@@ -207,8 +207,10 @@ Commands exit 2 on a configuration error and 1 on any other error.
   (`cli::login_preamble`). A tool-using call placed there (`experiments/remote_machine.rs`)
   runs in an environment of its own made from `tools_image`, with the skill put read-only at
   `/skill`; its files move by `put` and `get` only, Devin's login is the environment's secret,
-  never a command's environment, and its transcript is redacted of that login as the call's
-  first command printed it. Golem makes no snapshot on a provider.
+  never a command's environment. Golem never sees a secret's value: before anything comes back
+  from an environment, a command there (`remote_calls::REDACT_SCRIPT`, perl) rewrites the files
+  Golem fetches (a Devin export, a tool call's transcript and answer) without the login. Golem
+  makes no snapshot on a provider.
   Cursor's `agent`, for experiment steps only, runs `agent -p` in read-only ask
   mode with auto-update off and a `HOME` and empty workspace of the call's own: the home links only
   Cursor's stored login and holds the user's `cli-config.json` with permissions

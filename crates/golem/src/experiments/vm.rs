@@ -32,8 +32,9 @@
 //! (`Sandbox::from_placement`), the machines are its environments (`remote_machine`): the call's
 //! files go in and its answer and transcript come out by transfer rather than guest commands,
 //! Devin's login is the environment's secret rather than a command's environment variable, and
-//! the transcript is redacted of that login, which the command writing it prints back, as well as
-//! of the Mac's. The Smol runtime plays no part there.
+//! a command there rewrites the transcript and answer without that login before Golem reads them
+//! (`remote_calls::REDACT_SCRIPT`), so its value never leaves the environment. The Smol runtime
+//! plays no part there.
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
@@ -45,7 +46,7 @@ use serde_json::{Map, Value, json};
 use super::dataset::Item;
 use super::placement::Placement;
 use super::plan::{Plan, Problem, problem};
-use super::remote_machine;
+use super::{remote_calls, remote_machine};
 use crate::smol::machine::{
     Cancelled, CliMachine, ExecError, ExecOptions, ExecResult, MIN_TOOLS_SMOL_VERSION, Machine,
     MachineSpec, machine_name, smol_executable_at_least,
@@ -75,17 +76,9 @@ const LOGIN_ENV: &str = "DEVIN_CREDS";
 const LOGIN_SCRIPT: &str = "set -e; umask 077; mkdir -p \"$HOME/.local/share/devin\" /workspace; \
 printf %s \"$DEVIN_CREDS\" > \"$HOME/.local/share/devin/credentials.toml\"";
 /// LOGIN_SCRIPT for a provider's environment, whose `DEVIN_CREDS` is the environment's secret,
-/// never the command's environment, and whose workdir the provider makes. It prints the login it
-/// wrote, which Golem never otherwise sees, so the call's transcript can be redacted of it; Golem
-/// holds it in memory only. It runs where the login file is, under the environment's own HOME,
-/// which `get` couldn't name.
+/// never the command's environment, and whose workdir the provider makes.
 const SECRET_LOGIN_SCRIPT: &str = "set -e; umask 077; mkdir -p \"$HOME/.local/share/devin\"; \
-printf %s \"$DEVIN_CREDS\" > \"$HOME/.local/share/devin/credentials.toml\"; \
-cat \"$HOME/.local/share/devin/credentials.toml\"";
-/// Prints Devin's login as it is in a provider's environment after the agent ran, which may have
-/// refreshed it, so the transcript is redacted of it too.
-const READ_LOGIN_SCRIPT: &str =
-    "cat \"$HOME/.local/share/devin/credentials.toml\" 2>/dev/null; exit 0";
+printf %s \"$DEVIN_CREDS\" > \"$HOME/.local/share/devin/credentials.toml\"";
 /// Makes /out in a provider's environment, from `/`: a relative path, so a provider that runs
 /// commands outside the environment's own `/` (the fake) makes it in the environment too.
 const OUT_SCRIPT: &str = "mkdir -p out";
@@ -518,7 +511,7 @@ fn branch_and_work(sandbox: &Sandbox, call: &Call) -> Result<Tried, VmError> {
         json!({"machine": name, "image": sandbox.image, "warm_machine": warm.name}),
     );
     let worked = match prepare(sandbox, call, &*machine, &inputs, &login) {
-        Ok(written) => agent(sandbox, call, &*machine, &name, &login, written),
+        Ok(()) => agent(sandbox, call, &*machine, &name, &login),
         Err(error) => (Err(error), None),
     };
     // The branch goes whatever happened, so a failure, timeout, or cancel leaves none behind.
@@ -619,7 +612,7 @@ fn prepare(
     machine: &dyn Machine,
     inputs: &[u8],
     login: &str,
-) -> Result<Vec<String>, VmError> {
+) -> Result<(), VmError> {
     let setup = |command: Vec<String>, env: BTreeMap<String, String>, what: &str| {
         setup(machine, call, command, env, what)
     };
@@ -684,33 +677,41 @@ fn prepare(
         setup(shell(LOGIN_SCRIPT, &[]), env, "writing Devin's login")?
     };
     if signed_in.exit_code != 0 {
-        // Its error output only: what it printed may be the login.
-        let stderr = ExecResult {
-            stdout: String::new(),
-            ..signed_in
-        };
         return Err(VmError::Failed(format!(
             "Devin's login could not be written in the machine (exit {}): {}",
-            stderr.exit_code,
-            tail(&stderr)
+            signed_in.exit_code,
+            tail(&signed_in)
         )));
     }
-    Ok(match sandbox.login_by_secret {
-        true => vec![signed_in.stdout],
-        false => Vec::new(),
-    })
+    Ok(())
+}
+
+/// In a provider's environment, after the agent ran: rewrites the transcript and the answer so
+/// neither holds the login the environment was given, before Golem reads either. Golem never
+/// sees the login; the command reads it from the secret and the login file
+/// (`remote_calls::REDACT_SCRIPT`) and prints nothing.
+fn redact_in_machine(sandbox: &Sandbox, call: &Call, machine: &dyn Machine) -> Result<(), VmError> {
+    let command = remote_calls::redact_command(LOGIN_ENV, DEVIN_LOGIN, &[TRANSCRIPT, ANSWER]);
+    let redacted = setup(
+        machine,
+        call,
+        command,
+        sandbox.env.clone(),
+        "redacting Devin's login from the call's files",
+    )?;
+    if redacted.exit_code != 0 {
+        return Err(VmError::Failed(format!(
+            "Devin's login could not be redacted from the call's files (exit {})",
+            redacted.exit_code
+        )));
+    }
+    Ok(())
 }
 
 /// In the machine `name`: runs the agent, reads its transcript after any exit but a cancel,
-/// redacted of the Mac's `login` and each login `written` in the machine, then reads its answer.
-fn agent(
-    sandbox: &Sandbox,
-    call: &Call,
-    machine: &dyn Machine,
-    name: &str,
-    login: &str,
-    mut written: Vec<String>,
-) -> Tried {
+/// then reads its answer. In a provider's environment both are first redacted there of the
+/// environment's login; on the Mac the transcript is redacted of the Mac's `login`.
+fn agent(sandbox: &Sandbox, call: &Call, machine: &dyn Machine, name: &str, login: &str) -> Tried {
     let command: Vec<String> = [
         DEVIN,
         "-p",
@@ -738,24 +739,15 @@ fn agent(
             call.cancelled,
         )),
     );
-    let transcript = match ran {
-        Err(ExecError::Cancelled) => None,
-        _ => {
-            if sandbox.login_by_secret
-                && let Ok(now) = setup(
-                    machine,
-                    call,
-                    shell(READ_LOGIN_SCRIPT, &[]),
-                    sandbox.env.clone(),
-                    "reading Devin's login",
-                )
-            {
-                written.push(now.stdout);
-            }
-            let mut logins = vec![login];
-            logins.extend(written.iter().map(String::as_str));
-            read_transcript(sandbox, call, machine, &logins)
-        }
+    // Nothing leaves a provider's environment unredacted: a failed redaction reads neither file.
+    let redacted = match ran {
+        Err(ExecError::Cancelled) => Ok(()),
+        _ if sandbox.login_by_secret => redact_in_machine(sandbox, call, machine),
+        _ => Ok(()),
+    };
+    let transcript = match (&ran, &redacted) {
+        (Err(ExecError::Cancelled), _) | (_, Err(_)) => None,
+        _ => read_transcript(sandbox, call, machine, login),
     };
     let done = match ran {
         Ok(done) => done,
@@ -773,6 +765,9 @@ fn agent(
             tail(&done)
         ));
         return (Err(failed), transcript);
+    }
+    if let Err(error) = redacted {
+        return (Err(error), transcript);
     }
     let answer = if sandbox.files_by_transfer {
         read_answer_by_transfer(machine, call.cancelled)
@@ -797,7 +792,7 @@ fn read_transcript(
     sandbox: &Sandbox,
     call: &Call,
     machine: &dyn Machine,
-    logins: &[&str],
+    login: &str,
 ) -> Option<Value> {
     if !sandbox.files_by_transfer {
         let what = "checking the transcript";
@@ -819,12 +814,7 @@ fn read_transcript(
         return None;
     }
     let mut transcript = serde_json::from_slice(&bytes).ok()?;
-    let mut secrets: Vec<&str> = logins
-        .iter()
-        .flat_map(|login| login_secrets(login))
-        .collect();
-    secrets.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
-    redact(&mut transcript, &secrets);
+    redact(&mut transcript, &login_secrets(login));
     Some(transcript)
 }
 
@@ -1067,10 +1057,19 @@ mod tests {
             } else if script == SECRET_LOGIN_SCRIPT {
                 // A provider's environment holds the login as its own secret.
                 guest.write(GUEST_LOGIN, ENV_LOGIN);
-                Ok(exited(0, ENV_LOGIN))
-            } else if script == READ_LOGIN_SCRIPT {
-                let login = guest.text(GUEST_LOGIN).unwrap_or_default();
-                Ok(exited(0, &login))
+                Ok(exited(0, ""))
+            } else if script == remote_calls::REDACT_SCRIPT {
+                // Stands in for the redaction in a provider's environment: the login it was given
+                // reaches the command only through its environment, never its argv.
+                if guest.files.contains_key("/fail-redaction") {
+                    return Ok(exited(1, ""));
+                }
+                for path in [TRANSCRIPT, ANSWER] {
+                    if let Some(text) = guest.text(path) {
+                        guest.write(path, &text.replace("env-only-token", "[redacted]"));
+                    }
+                }
+                Ok(exited(0, ""))
             } else if script == OUT_SCRIPT {
                 Ok(exited(0, ""))
             } else if script == FILE_CHECK {
@@ -1268,18 +1267,23 @@ mod tests {
             // The agent printed both logins' tokens, and the environment's whole login file.
             let printed = json!({"steps": ["s3cret-login", "env-only-token", ENV_LOGIN]});
             guest.write(TRANSCRIPT, &printed.to_string());
-            guest.write(ANSWER, r#"{"reply": "Ship it."}"#);
+            guest.write(ANSWER, r#"{"reply": "Ship it, env-only-token."}"#);
             Ok(exited(0, ""))
         });
         world.sandbox.login_by_secret = true;
         world.sandbox.files_by_transfer = true;
         let never = || false;
         let (answer, transcript) = run(&world.sandbox, &call(&fixture, &never));
-        assert_eq!(answer.unwrap()["reply"], "Ship it.");
-        // The transcript is redacted of the Mac's login and of the environment's.
+        // The answer and transcript were redacted in the machine of the environment's login, and
+        // the transcript on the Mac of the Mac's.
+        assert_eq!(answer.unwrap()["reply"], "Ship it, [redacted].");
         assert_eq!(
             transcript.unwrap(),
-            json!({"steps": ["[redacted]", "[redacted]", "[redacted]\n"]})
+            json!({"steps": [
+                "[redacted]",
+                "[redacted]",
+                "windsurf_api_key = \"[redacted]\"\n"
+            ]})
         );
         let execs = world.execs.lock().unwrap();
         for (command, env) in execs.iter() {
@@ -1298,7 +1302,42 @@ mod tests {
             .collect();
         assert!(scripts.contains(&SECRET_LOGIN_SCRIPT), "{scripts:?}");
         assert!(scripts.contains(&OUT_SCRIPT), "{scripts:?}");
-        assert!(scripts.contains(&READ_LOGIN_SCRIPT), "{scripts:?}");
+        let redaction = execs
+            .iter()
+            .find(|(command, _)| command[0] == "perl")
+            .expect("the redaction ran");
+        assert_eq!(
+            redaction.0[3..],
+            [
+                "--",
+                "DEVIN_CREDS",
+                ".local/share/devin/credentials.toml",
+                "tmp/golem-transcript.json",
+                "out/answer.json"
+            ]
+        );
+    }
+
+    #[test]
+    fn on_a_provider_a_failed_redaction_reads_neither_the_transcript_nor_the_answer() {
+        let fixture = fixture();
+        let mut world = world(&[], |guest: &mut Guest, _: &str| {
+            guest.write("/fail-redaction", "");
+            guest.write(TRANSCRIPT, r#"{"steps": []}"#);
+            guest.write(ANSWER, r#"{"reply": "Ship it."}"#);
+            Ok(exited(0, ""))
+        });
+        world.sandbox.login_by_secret = true;
+        world.sandbox.files_by_transfer = true;
+        let never = || false;
+        let (answer, transcript) = run(&world.sandbox, &call(&fixture, &never));
+        assert_eq!(
+            answer,
+            Err(VmError::Failed(
+                "Devin's login could not be redacted from the call's files (exit 1)".into()
+            ))
+        );
+        assert_eq!(transcript, None);
     }
 
     #[test]

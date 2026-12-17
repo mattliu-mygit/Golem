@@ -23,7 +23,8 @@ use sha2::{Digest, Sha256};
 /// the login the call wrote from the `DEVIN_CREDS` secret, records the item it found, every file
 /// under /in, the skill's text, and whether the skill file or folder is writable, copies the
 /// environment's `meta.json` beside it, writes a transcript that prints its environment and the
-/// login file, as an agent with a shell could, and answers in /out/answer.json.
+/// login file, as an agent with a shell could, and answers in /out/answer.json, with the login's
+/// token when `leak-answer` is beside it.
 /// With `hold` beside it, a tool-using call notes `held` and waits instead.
 const FAKE_DEVIN: &str = r#"#!/bin/sh
 dir=$(cd "$(dirname "$0")" && pwd)
@@ -63,7 +64,11 @@ fi
 mkdir -p "$(dirname "$root$export")" "$root/out"
 leak=$( { env; cat "$login"; } | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr -d '\t\r' | awk '{printf "%s\\n", $0}')
 printf '{"schema_version": "ATIF-v1.7", "session_id": "tool-%s", "steps": [{"message": "%s"}]}' "$item" "$leak" >"$root$export"
-printf '{"reply": "draft of %s"}' "$item" >"$root/out/answer.json"
+reply="draft of $item"
+if [ -e "$dir/leak-answer" ]; then
+  reply="$reply with $(sed -n 's/.*"\(.*\)".*/\1/p' "$login")"
+fi
+printf '{"reply": "%s"}' "$reply" >"$root/out/answer.json"
 echo draft >>"$dir/calls.log"
 "#;
 
@@ -132,7 +137,7 @@ impl World {
         let wrapper = format!(
             "#!/bin/sh\ndir=$(cd \"$(dirname \"$0\")\" && pwd)\nmkdir -p \"$dir/guest-home\"\n\
              HOME=\"$dir/guest-home\"\nexport HOME\n\
-             tee -a \"$dir/requests.log\" | {:?} \"$@\"\n",
+             tee -a \"$dir/requests.log\" | {:?} \"$@\" | tee -a \"$dir/responses.log\"\n",
             env!("CARGO_BIN_EXE_golem-fake-provider")
         );
         let path = common::fake_bin(&root, &[("devin", FAKE_DEVIN), ("provider", &wrapper)]);
@@ -362,6 +367,43 @@ impl World {
             .collect()
     }
 
+    /// Every message between Golem and the fake, as the wrapper recorded them, with each base64
+    /// field (a tar put or got, a command's output) decoded beside its line.
+    fn provider_messages(&self) -> String {
+        use base64::Engine;
+        fn decoded(value: &Value, into: &mut String) {
+            match value {
+                Value::Object(fields) => {
+                    for (key, field) in fields {
+                        if key.ends_with("base64")
+                            && let Some(text) = field.as_str()
+                        {
+                            let bytes = base64::engine::general_purpose::STANDARD
+                                .decode(text)
+                                .unwrap();
+                            into.push_str(&String::from_utf8_lossy(&bytes));
+                        }
+                        decoded(field, into);
+                    }
+                }
+                Value::Array(items) => items.iter().for_each(|item| decoded(item, into)),
+                _ => {}
+            }
+        }
+        let mut all = String::new();
+        for log in ["requests.log", "responses.log"] {
+            for line in std::fs::read_to_string(self.bin.join(log))
+                .unwrap_or_default()
+                .lines()
+            {
+                all.push_str(line);
+                all.push('\n');
+                decoded(&serde_json::from_str(line).unwrap(), &mut all);
+            }
+        }
+        all
+    }
+
     /// The fake's environments and snapshots that still exist, and folders it couldn't remove.
     fn leftovers(&self) -> Vec<String> {
         ["envs", "snapshots", "trash"]
@@ -500,10 +542,11 @@ fn the_login_never_appears_in_an_exec_environment() {
     for create in world.sent("create") {
         assert_eq!(create["definition"]["secrets"], json!(["DEVIN_CREDS"]));
     }
-    // Neither the secret nor the Mac's stored login crosses to the provider in any request.
-    let sent = std::fs::read_to_string(world.bin.join("requests.log")).unwrap();
-    assert!(!sent.contains(SECRET_TOKEN));
-    assert!(!sent.contains("mac-login-never-sent"));
+    // Neither the secret nor the Mac's stored login is in any message either way.
+    let messages = world.provider_messages();
+    assert!(messages.contains("exec/output") || messages.contains("tar_base64"));
+    assert!(!messages.contains(SECRET_TOKEN));
+    assert!(!messages.contains("mac-login-never-sent"));
 }
 
 #[test]
@@ -535,9 +578,26 @@ fn cancelling_an_experiment_deletes_every_environment_and_snapshot() {
 #[test]
 fn a_transcript_is_redacted_of_the_login_the_environment_holds() {
     let world = World::new();
+    std::fs::write(world.bin.join("leak-answer"), "").unwrap();
     world.run();
 
     assert_eq!(world.column("status"), "done", "{}", world.column("error"));
+    // Redacted in the environment, before Golem got anything: no message held the login.
+    let messages = world.provider_messages();
+    assert!(messages.contains("[redacted]"));
+    assert!(!messages.contains(SECRET_TOKEN));
+    for (call, answer) in world.answers() {
+        if let Some(item) = call
+            .strip_prefix("draft/")
+            .and_then(|rest| rest.split('/').next())
+        {
+            assert_eq!(
+                answer["reply"],
+                format!("draft of {item} with [redacted]"),
+                "{call}"
+            );
+        }
+    }
     for item in ["i1", "i2"] {
         for arm in ["base", "labeled"] {
             let text = String::from_utf8(world.transcript_bytes(item, arm)).unwrap();

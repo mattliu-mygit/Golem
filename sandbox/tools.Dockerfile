@@ -4,7 +4,8 @@
 # as root with HOME /root. No login is baked in: each environment gets Devin's login as the
 # provider secret DEVIN_CREDS, which the call writes to ~/.local/share/devin/credentials.toml.
 # /in and /out are made here; Golem puts the call's files in /in, the arm's skill read-only at
-# /skill, and reads the answer from /out/answer.json. README.md ("Run calls on an
+# /skill, and reads the answer from /out/answer.json, after perl (Debian's perl-base, in every
+# Debian image) has redacted the login from it and the transcript. README.md ("Run calls on an
 # execution provider") says how to build and push it.
 FROM node:22-bookworm-slim
 
@@ -22,6 +23,7 @@ ENV PATH=/root/.local/bin:$PATH
 RUN npm install -g --prefix /root/.local --no-audit --no-fund "devin@${DEVIN_VERSION}" \
  && npm cache clean --force \
  && devin --version \
+ && perl -e 1 \
  && mkdir -p /in /out /workspace
 
 WORKDIR /workspace
