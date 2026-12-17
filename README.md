@@ -117,6 +117,11 @@ cancelled then, is packed when a daemon starts.
 Only one daemon may use a run database, so stop a `libexec/golem daemon` you started yourself
 before Prompting Time starts Golem on the same database.
 
+Golem used to keep the CLIs' homes for its calls and checks in your home, as `~/.codex-judge`,
+`~/.devin-judge`, and `~/.cursor-judge`. Each call and check now gets a temporary home of its own
+that is removed when it ends, so an existing install may still have those folders: Golem no
+longer uses them, and they are safe to delete by hand.
+
 ## Hill-climb a skill
 
 An agent drives experiments with the [`hill-climb`](skills/hill-climb/SKILL.md) skill and the
@@ -197,7 +202,8 @@ calls_image = "<registry>/golem-calls:<tag>"
 ```
 
 Each call runs in an environment of its own made from `calls_image`, which may reach only its
-CLI's API hosts and is deleted when the call ends. The provider needs no snapshots. Logins come from the provider's
+CLI's API hosts and is deleted when the call ends; the call's timeout covers creating the
+environment, signing in, and sending its files as well as the CLI's run. The provider needs no snapshots. Logins come from the provider's
 secrets, never from the Mac: `CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_AUTH_JSON` (the text of Codex's
 `auth.json`), `DEVIN_CREDS` (the text of Devin's `credentials.toml`), and `CURSOR_API_KEY`.
 

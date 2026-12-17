@@ -190,6 +190,9 @@ Commands exit 2 on a configuration error and 1 on any other error.
   from the CLI's output as it printed it. A draft call asks for transcripts: Devin's
   `--export` is kept as is, and the others' events become ATIF through eevee
   (`crates/eval/src/judges/atif.rs` re-exports `eevee::atif`).
+- Provider checks (`providers.rs`) run each CLI's status command in the home its calls get:
+  eevee's isolated home with level `none`'s files (`eevee::once::write_none_home`), so Devin's
+  first-run banner stays off stdout and Cursor sees the user's `cli-config.json`.
 - Experiment steps' CLIs receive only platform essentials and stored
   credential locations, never arbitrary parent secrets or token/proxy variables.
   Claude is tool-disabled. Codex uses a deny-by-default filesystem profile with
@@ -201,16 +204,19 @@ Commands exit 2 on a configuration error and 1 on any other error.
   the user's rules, config, and plugins don't load, and with an explicit
   `--config` in that home that denies every tool (read, edit, grep, glob, exec,
   fetch, MCP), and its prompt opens by saying it has no tools, because a denied
-  tool request ends the turn with no answer. It starts from an empty workspace folder of its own with the prompt in a file
-  outside it, and each call's session is deleted when the call ends, a call a timeout or cancel kills included. Devin still
-  loads plugins its account's team manages and offers tools the deny rules can't name, such as
-  `skill` and `ask_user_question`, so the config also turns subagents and personal plugins off
-  and a `PreToolUse` hook rejects every tool call.
+  tool request ends the turn with no answer. It starts from an empty workspace folder of its
+  own with the prompt in a file outside it, and each call's session is deleted when the call
+  ends, a call a timeout or cancel kills included. Devin still loads plugins its account's team
+  manages and offers tools the deny rules can't name, such as `skill` and
+  `ask_user_question`, so the config also turns subagents and personal plugins off and a
+  `PreToolUse` hook rejects every tool call.
   A draft or judge call placed on an execution provider runs through eevee
   (`experiments/placement.rs`, `Placement::for_calls`): the same command line in an environment
   of its own that reaches only its CLI's hosts, with no stored login from the Mac, signed in from
-  a provider secret, its output read back only through eevee's redaction. A tool-using call placed there (`experiments/remote_machine.rs`)
-  runs in an environment of its own made from `tools_image`, with the skill put read-only at
+  a provider secret, its output read back only through eevee's redaction; the call's timeout
+  covers creating the environment, the login, and the `put` as well as the CLI. A tool-using
+  call placed there (`experiments/remote_machine.rs`) runs in an environment of its own made
+  from `tools_image`, with the skill put read-only at
   `/skill`; its files go in by `put`, and Devin's login is the environment's secret, never a
   command's environment. Golem never sees a secret's value: what it reads back from an
   environment (a Devin export, a tool call's transcript, answer, and output, which goes to

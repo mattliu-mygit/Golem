@@ -12,10 +12,10 @@ use serde_json::{Value, json};
 // Each stand-in notes the home it ran in, beside it, in `<name>.home`.
 const CLAUDE_IN: &str = "#!/bin/sh\necho \"$HOME\" >\"$0.home\"\necho '{\"loggedIn\": true, \"authMethod\": \"claude.ai\"}'\nexit 1\n";
 const CODEX_IN: &str = "#!/bin/sh\necho \"$HOME\" >\"$0.home\"\necho 'Logged in using ChatGPT'\n";
-const DEVIN_OUT: &str = "#!/bin/sh\necho \"$HOME\" >\"$0.home\"\necho 'Error: Not logged in. Run devin auth login' >&2\nexit 1\n";
+/// Devin and Cursor also copy the settings in their home to `<name>.config`.
+const DEVIN_OUT: &str = "#!/bin/sh\necho \"$HOME\" >\"$0.home\"\ncp \"$HOME/.config/devin/config.json\" \"$0.config\" 2>/dev/null\necho 'Error: Not logged in. Run devin auth login' >&2\nexit 1\n";
 /// `agent status` signed out, exiting 0 as Cursor's CLI may.
-const CURSOR_OUT: &str =
-    "#!/bin/sh\necho \"$HOME\" >\"$0.home\"\n[ \"$1\" = status ] || exit 2\necho 'Not logged in'\n";
+const CURSOR_OUT: &str = "#!/bin/sh\necho \"$HOME\" >\"$0.home\"\ncp \"$HOME/.cursor/cli-config.json\" \"$0.config\" 2>/dev/null\n[ \"$1\" = status ] || exit 2\necho 'Not logged in'\n";
 
 fn by_id(result: &Value) -> serde_json::Map<String, Value> {
     result["providers"]
@@ -51,6 +51,14 @@ fn each_provider_is_checked_the_way_its_research_found_reliable() {
             ("agent", CURSOR_OUT),
         ],
     );
+    // The user's own Cursor settings, which may hold its sign-in details.
+    let cursor_settings = plugin.folder.path().join("home/.cursor");
+    std::fs::create_dir_all(&cursor_settings).unwrap();
+    std::fs::write(
+        cursor_settings.join("cli-config.json"),
+        r#"{"version": 1, "authInfo": {"email": "user@example.com"}}"#,
+    )
+    .unwrap();
     let env = vec![("PATH", path)];
     let result = plugin
         .run_with(&["check-providers"], &env_refs(&env))
@@ -96,6 +104,20 @@ fn each_provider_is_checked_the_way_its_research_found_reliable() {
         );
         assert!(!home.exists(), "{name}: {} was left", home.display());
     }
+    // Devin's and Cursor's homes held the files their calls' homes hold: Devin's config, which
+    // keeps its first-run banner off stdout, and Cursor's settings, the user's with every tool
+    // denied.
+    let config = |name: &str| -> Value {
+        let text = std::fs::read_to_string(plugin.folder.path().join(format!("bin/{name}.config")));
+        serde_json::from_str(&text.unwrap()).unwrap()
+    };
+    assert_eq!(config("devin")["shell"]["setup_complete"], true);
+    let cursor = config("agent");
+    assert_eq!(cursor["authInfo"]["email"], "user@example.com");
+    assert_eq!(
+        cursor["permissions"]["deny"],
+        json!(["Shell(*)", "Read(**)", "Write(**)"])
+    );
 }
 
 #[test]

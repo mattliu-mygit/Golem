@@ -17,7 +17,8 @@
 //! never falls back to running a call locally. Each call creates its environment from the image;
 //! Golem uses no snapshots. A draft or judge call runs there through eevee
 //! ([`Placement::for_calls`]), which signs its CLI in from the provider's secret and deletes the
-//! environment when the call ends.
+//! environment when the call ends; the call's timeout covers creating the environment, the login,
+//! and putting its files as well as the CLI's run.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;

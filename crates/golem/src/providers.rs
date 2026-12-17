@@ -3,8 +3,9 @@
 //! `providers` prints them and `status` turns into blockers.
 //!
 //! Each local CLI runs its own status command in the environment a judge call's CLI gets from
-//! eevee (the user's home for Claude, else an isolated home linking only the stored login, removed
-//! after the check), so the check sees the same stored login a judge call would. `claude auth status` and `devin models` ask the
+//! eevee (the user's home for Claude, else an isolated home linking only the stored login and
+//! holding level `none`'s files, removed after the check), so the check sees the same stored
+//! login and settings a judge call would. `claude auth status` and `devin models` ask the
 //! provider; `codex login status` only reads Codex's saved file, so an expired Codex login still
 //! reads as signed in. Cursor's `agent status` is assumed to ask Cursor; it was not checked live.
 //! The result goes to `<state folder>/providers.json`.
@@ -16,6 +17,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use eevee::home::RunHome;
+use eevee::once::write_none_home;
 use eevee::spec::Additions;
 use golem_eval::canonical_json::{INDENTED_ASCII, dumps};
 use golem_eval::judges::cli::{ADDED_ENV, Provider};
@@ -94,8 +96,14 @@ fn check_env(
         .map_err(|error| error.to_string())?;
     let home = match provider {
         Provider::Claude => RunHome::user_at(&user_home),
-        _ => RunHome::isolated_from(&user_home, provider.cli(), folder.path())
-            .map_err(|error| error.message)?,
+        _ => {
+            let home = RunHome::isolated_from(&user_home, provider.cli(), folder.path())
+                .map_err(|error| error.message)?;
+            // The files a call's level none run puts there: Devin's config, which keeps its
+            // first-run banner off stdout, and Cursor's settings, which may hold its sign-in.
+            write_none_home(provider.cli(), &home, &user_home).map_err(|error| error.message)?;
+            home
+        }
     };
     let additions = Additions {
         env: ADDED_ENV

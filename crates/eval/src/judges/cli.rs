@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 use crate::canonical_json::{Style, dumps};
 use eevee::error::Kind;
 use eevee::events::Event;
-use eevee::once::{Transcript, run_once};
+use eevee::once::{NO_TOOLS, Transcript, run_once};
 use eevee::spec::{
     Additions, Agent, ClaudeOptions, CodexOptions, CursorOptions, DevinOptions, Level, Login,
     Placement, Profile, ProviderPlacement, RunSpec, Settings,
@@ -136,12 +136,6 @@ struct Call {
     user: String,
     schema: Option<JsonSchemaSpec>,
 }
-
-/// Devin's and Cursor's first line, which eevee adds at level `none`: their configs deny every
-/// tool, and a denied tool request ends the turn at once with no answer. Golem counts it in the
-/// prompt it reports and drops from failure diagnostics.
-const NO_TOOLS: &str = "You have no tools in this call. Any tool request is denied and \
-ends the call with no answer. Answer from the text below alone.";
 
 impl Call {
     fn prompt(&self) -> String {
@@ -785,6 +779,15 @@ impl CliJudge {
         let result = run_once(&spec, &call.user, &self.cancel, Some(&sender));
         drop(sender);
         let events: Vec<Event> = receiver.try_iter().collect();
+        // An environment the provider didn't delete lives to its lifetime; the daemon's log
+        // keeps it, as Golem's own runner did.
+        for event in &events {
+            if let Event::Status { text } = event
+                && text.starts_with("couldn't delete environment")
+            {
+                eprintln!("golem: {text}");
+            }
+        }
         let transcript = match &result {
             Ok(outcome) => Some(&outcome.transcript),
             Err(error) => error.transcript.as_deref(),
@@ -813,12 +816,11 @@ impl CliJudge {
                 // eevee found the answer doesn't fit the schema; Golem reads it as it always has,
                 // and its callers check it.
                 Kind::AnswerInvalid => exited(error.exit_code.unwrap_or(0)),
-                // The CLI ran and gave no answer eevee could read, or ended by a signal.
+                // The CLI exited, and gave no answer eevee could read; locally, also one a
+                // signal ended, which has no exit status.
                 Kind::Failed
                     if error.transcript.is_some()
-                        && (self.on_provider.is_none()
-                            || (error.exit_code.is_some()
-                                && error.message.contains(" without a result"))) =>
+                        && (self.on_provider.is_none() || error.exit_code.is_some()) =>
                 {
                     exited(error.exit_code.unwrap_or(-1))
                 }
