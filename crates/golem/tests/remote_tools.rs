@@ -26,7 +26,9 @@ use sha2::{Digest, Sha256};
 /// login file, as an agent with a shell could, and answers in /out/answer.json, with the login's
 /// token when `leak-answer` is beside it. With `fail-loud` beside it, it prints the login and its
 /// token on stdout and stderr and exits 7 instead; with `answer-folder` or `answer-link`, its
-/// /out/answer.json is a folder holding the login file, or a link to it.
+/// /out/answer.json is a folder holding the login file, or a link to it. With `race` (or
+/// `race-fail`, which then exits 9) beside it, it leaves children running that keep printing the
+/// login and, a second later, copy the login file over its answer.
 /// With `hold` beside it, a tool-using call notes `held` and waits instead.
 const FAKE_DEVIN: &str = r#"#!/bin/sh
 dir=$(cd "$(dirname "$0")" && pwd)
@@ -83,6 +85,20 @@ elif [ -e "$dir/answer-link" ]; then
   ln -s "$login" "$root/out/answer.json"
 else
   printf '{"reply": "%s"}' "$reply" >"$root/out/answer.json"
+fi
+if [ -e "$dir/race" ] || [ -e "$dir/race-fail" ]; then
+  echo "early $token" >&2
+  (
+    i=0
+    while [ $i -lt 60 ]; do
+      echo "late $DEVIN_CREDS $token"
+      echo "late $DEVIN_CREDS $token" >&2
+      sleep 0.05
+      i=$((i + 1))
+    done
+  ) &
+  (sleep 1; cp "$login" "$root/out/answer.json") &
+  [ -e "$dir/race-fail" ] && exit 9
 fi
 echo draft >>"$dir/calls.log"
 "#;
@@ -694,7 +710,7 @@ fn an_answer_that_is_a_link_or_a_folder_fails_the_call_and_nothing_is_fetched() 
         assert!(!errors.is_empty(), "{marker}");
         for (call, error) in &errors {
             assert!(
-                error.contains("Devin's login could not be redacted from the call's files"),
+                error.contains("the call's files could not be read without Devin's login"),
                 "{marker} {call}: {error}"
             );
         }
@@ -705,5 +721,43 @@ fn an_answer_that_is_a_link_or_a_folder_fails_the_call_and_nothing_is_fetched() 
             "{marker}: nothing was fetched"
         );
         assert_eq!(world.leftovers(), Vec::<String>::new(), "{marker}");
+    }
+}
+
+#[test]
+fn what_a_child_the_agent_left_running_writes_after_the_agent_ends_never_reaches_golem() {
+    for marker in ["race", "race-fail"] {
+        let world = World::new();
+        std::fs::write(world.bin.join(marker), "").unwrap();
+        world.run();
+
+        let messages = world.provider_messages();
+        assert!(!messages.contains(SECRET_TOKEN), "{marker}");
+        assert!(
+            !messages.contains("\"method\":\"get\""),
+            "{marker}: nothing was fetched"
+        );
+        assert!(!world.column("error").contains(SECRET_TOKEN), "{marker}");
+        assert_eq!(world.leftovers(), Vec::<String>::new(), "{marker}");
+        if marker == "race" {
+            // The answer Golem used is the one the agent wrote, read before the child replaced it.
+            assert_eq!(world.column("status"), "done", "{}", world.column("error"));
+            for (call, answer) in world.answers() {
+                if let Some(item) = call
+                    .strip_prefix("draft/")
+                    .and_then(|r| r.split('/').next())
+                {
+                    assert_eq!(answer["reply"], format!("draft of {item}"), "{call}");
+                }
+            }
+        } else {
+            assert_eq!(world.column("status"), "failed");
+            let errors = world.errors();
+            assert!(!errors.is_empty());
+            for (call, error) in &errors {
+                assert!(error.contains("devin exited 9"), "{call}: {error}");
+                assert!(!error.contains(SECRET_TOKEN), "{call}: {error}");
+            }
+        }
     }
 }

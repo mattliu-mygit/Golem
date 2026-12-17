@@ -30,9 +30,9 @@
 //!
 //! When the execution-providers config places tool-using calls on a provider
 //! (`Sandbox::from_placement`), the machines are its environments (`remote_machine`): the call's
-//! files go in and its answer and transcript come out by transfer rather than guest commands,
-//! Devin's login is the environment's secret rather than a command's environment variable, and
-//! a command there rewrites the transcript and answer without that login before Golem reads them
+//! files go in by `write_file`, Devin's login is the environment's secret rather than a command's
+//! environment variable, and the transcript, the answer, and the agent's output (which goes to
+//! files there) come back only as a command there prints them without that login
 //! (`remote_calls::REDACT_SCRIPT`), so its value never leaves the environment. The Smol runtime
 //! plays no part there.
 
@@ -228,12 +228,10 @@ pub struct Sandbox {
     /// it reaches the machine only when `login_by_secret` is false.
     pub login: Login,
     /// The machines are a provider's environments holding Devin's login as the secret
-    /// `DEVIN_CREDS`, so the command writing it gets no login in its environment.
+    /// `DEVIN_CREDS`, so the command writing it gets no login in its environment. The call's files
+    /// go in by `write_file`, and what the agent leaves (transcript, answer, output) comes back
+    /// only through a command there that prints it without that login (`redact_in_machine`).
     pub login_by_secret: bool,
-    /// The call's files go in and its answer and transcript come out by `write_file` and
-    /// `read_file` alone, which reach a provider's environment however it runs commands, rather
-    /// than by guest commands naming absolute paths.
-    pub files_by_transfer: bool,
     warm: Mutex<BTreeMap<(&'static str, Option<PathBuf>), Slot>>,
 }
 
@@ -281,7 +279,6 @@ impl Sandbox {
             }),
             login: Box::new(stored_login),
             login_by_secret: false,
-            files_by_transfer: false,
             warm: Mutex::default(),
         }
     }
@@ -299,7 +296,6 @@ impl Sandbox {
             factory: remote_machine::factory(placement, labels, DEFAULT_PROVIDER_TIMEOUT_SECONDS),
             login: Box::new(stored_login),
             login_by_secret: true,
-            files_by_transfer: true,
             warm: Mutex::default(),
         }
     }
@@ -341,7 +337,7 @@ impl Sandbox {
             VmError::Failed(format!("the warm Smol machine didn't start: {error}"))
         })?;
         // A provider's source creates nothing: each call's environment comes from the image.
-        if created && !self.files_by_transfer {
+        if created && !self.login_by_secret {
             log(
                 "vm_warm_created",
                 format!("Warm machine {} created", warm.name),
@@ -623,7 +619,7 @@ fn prepare(
     let setup = |command: Vec<String>, env: BTreeMap<String, String>, what: &str| {
         setup(machine, call, command, env, what)
     };
-    if sandbox.files_by_transfer {
+    if sandbox.login_by_secret {
         // Each file goes to its place in /in, whose folders the provider makes.
         for (path, content) in input_files(call.item).map_err(VmError::Failed)? {
             machine
@@ -693,30 +689,90 @@ fn prepare(
     Ok(())
 }
 
-/// In a provider's environment, after the agent ran: rewrites the transcript, the answer, and the
-/// agent's output so none holds the login the environment was given, before Golem reads any. Golem never
-/// sees the login; the command reads it from the secret and the login file
-/// (`remote_calls::REDACT_SCRIPT`) and prints nothing.
-fn redact_in_machine(sandbox: &Sandbox, call: &Call, machine: &dyn Machine) -> Result<(), VmError> {
-    let command = remote_calls::redact_command(
-        LOGIN_ENV,
-        DEVIN_LOGIN,
-        &[TRANSCRIPT, ANSWER, AGENT_STDOUT, AGENT_STDERR],
+/// Logs the agent's exit in machine `name` and, when it failed, gives the try's error: the tail
+/// of its output, or why its output is unknown (`unknown`).
+fn exited(
+    call: &Call,
+    name: &str,
+    done: &ExecResult,
+    unknown: Option<&VmError>,
+) -> Option<VmError> {
+    (call.log)(
+        "vm_agent_exited",
+        format!("{DEVIN} exited {} in machine {name}", done.exit_code),
+        json!({"machine": name, "exit_code": done.exit_code}),
     );
-    let redacted = setup(
-        machine,
-        call,
-        command,
-        sandbox.env.clone(),
-        "redacting Devin's login from the call's files",
-    )?;
+    if done.exit_code == 0 {
+        return None;
+    }
+    let detail = match unknown {
+        Some(VmError::Failed(why) | VmError::Unusable(why)) => {
+            format!("its output is unknown: {why}")
+        }
+        Some(VmError::Cancelled) => "its output is unknown: cancelled".to_string(),
+        None => tail(done),
+    };
+    Some(VmError::Failed(format!(
+        "{DEVIN} exited {}: {detail}",
+        done.exit_code
+    )))
+}
+
+/// What a provider's environment gave back after the agent ran, each without the environment's
+/// login: the transcript, the answer, and the agent's stdout and stderr, each `None` when missing.
+struct Redacted {
+    transcript: Option<Vec<u8>>,
+    answer: Option<Vec<u8>>,
+    stdout: Option<Vec<u8>>,
+    stderr: Option<Vec<u8>>,
+}
+
+/// In a provider's environment, after the agent ran: reads the transcript, the answer, and the
+/// agent's output there, each once and without the environment's login
+/// (`remote_calls::REDACT_SCRIPT`), and returns them from the command's output. Golem never
+/// `get`s them, so nothing the agent or a child it left running writes afterwards reaches Golem,
+/// and never sees the login: the command reads it from the secret and the login file.
+fn redact_in_machine(
+    sandbox: &Sandbox,
+    call: &Call,
+    machine: &dyn Machine,
+) -> Result<Redacted, VmError> {
+    let files = [TRANSCRIPT, ANSWER, AGENT_STDOUT, AGENT_STDERR];
+    let command = remote_calls::redact_command(LOGIN_ENV, DEVIN_LOGIN, &files);
+    let what = "reading the call's files without Devin's login";
+    let redacted = machine
+        .exec(
+            &command,
+            Some(&options(
+                sandbox.env.clone(),
+                "/",
+                SETUP_TIMEOUT_SECONDS,
+                call.cancelled,
+            )),
+        )
+        .map_err(|error| exec_failure(error, what, SETUP_TIMEOUT_SECONDS))?;
+    let failed = |why: String| {
+        VmError::Failed(format!(
+            "the call's files could not be read without Devin's login: {why}"
+        ))
+    };
     if redacted.exit_code != 0 {
-        return Err(VmError::Failed(format!(
-            "Devin's login could not be redacted from the call's files (exit {})",
-            redacted.exit_code
+        return Err(failed(format!(
+            "the redaction exited {}; each of {} must be a plain file or missing",
+            redacted.exit_code,
+            files.join(", ")
         )));
     }
-    Ok(())
+    let mut found = remote_calls::redacted_files(&redacted.stdout, files.len())
+        .map_err(failed)?
+        .into_iter();
+    let mut next = || found.next().flatten();
+    Ok(Redacted {
+        transcript: next(),
+        answer: next(),
+        stdout: next(),
+        stderr: next(),
+    })
 }
 
 /// In the machine `name`: runs the agent, reads its transcript after any exit but a cancel,
@@ -761,64 +817,69 @@ fn agent(sandbox: &Sandbox, call: &Call, machine: &dyn Machine, name: &str, logi
             call.cancelled,
         )),
     );
-    // Nothing leaves a provider's environment unredacted: a failed redaction reads no file.
-    let redacted = match ran {
-        Err(ExecError::Cancelled) => Ok(()),
-        _ if sandbox.login_by_secret => redact_in_machine(sandbox, call, machine),
-        _ => Ok(()),
-    };
-    // The agent's output, as Golem uses it: from the redacted files in a provider's environment.
-    let ran = match (ran, &redacted) {
-        (Ok(done), Ok(())) if sandbox.login_by_secret => {
-            let read = |path| {
-                machine
-                    .read_file(path, call.cancelled)
-                    .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-                    .unwrap_or_default()
-            };
-            Ok(ExecResult {
-                stdout: read(AGENT_STDOUT),
-                stderr: read(AGENT_STDERR),
-                ..done
-            })
+    if !sandbox.login_by_secret {
+        let transcript = match ran {
+            Err(ExecError::Cancelled) => None,
+            _ => read_transcript(sandbox, call, machine, login),
+        };
+        let done = match ran {
+            Ok(done) => done,
+            Err(error) => return (Err(exec_failure(error, DEVIN, timeout)), transcript),
+        };
+        if let Some(failed) = exited(call, name, &done, None) {
+            return (Err(failed), transcript);
         }
-        (ran, _) => ran,
-    };
-    let transcript = match (&ran, &redacted) {
-        (Err(ExecError::Cancelled), _) | (_, Err(_)) => None,
-        _ => read_transcript(sandbox, call, machine, login),
-    };
-    let done = match ran {
-        Ok(done) => done,
-        Err(error) => return (Err(exec_failure(error, DEVIN, timeout)), transcript),
-    };
-    (call.log)(
-        "vm_agent_exited",
-        format!("{DEVIN} exited {} in machine {name}", done.exit_code),
-        json!({"machine": name, "exit_code": done.exit_code}),
-    );
-    if done.exit_code != 0 {
-        let failed = VmError::Failed(format!(
-            "{DEVIN} exited {}: {}",
-            done.exit_code,
-            tail(&done)
-        ));
-        return (Err(failed), transcript);
-    }
-    if let Err(error) = redacted {
-        return (Err(error), transcript);
-    }
-    let answer = if sandbox.files_by_transfer {
-        read_answer_by_transfer(machine, call.cancelled)
-    } else {
-        setup(
+        let answer = setup(
             machine,
             call,
             shell(FILE_CHECK, &[ANSWER]),
             sandbox.env.clone(),
             "checking /out/answer.json",
         )
-        .and_then(|checked| read_answer(machine, checked.stdout.trim(), call.cancelled))
+        .and_then(|checked| read_answer(machine, checked.stdout.trim(), call.cancelled));
+        return (answer, transcript);
+    }
+    // In a provider's environment everything the agent left comes back through the redaction;
+    // when it fails, nothing does.
+    let redacted = match ran {
+        Err(ExecError::Cancelled) => return (Err(VmError::Cancelled), None),
+        _ => redact_in_machine(sandbox, call, machine),
+    };
+    let transcript = redacted
+        .as_ref()
+        .ok()
+        .and_then(|found| found.transcript.as_deref())
+        .and_then(|bytes| parse_transcript(bytes, login));
+    let done = match ran {
+        Ok(done) => done,
+        Err(error) => return (Err(exec_failure(error, DEVIN, timeout)), transcript),
+    };
+    let found = match redacted {
+        Ok(found) => found,
+        Err(VmError::Cancelled) => return (Err(VmError::Cancelled), None),
+        Err(error) => {
+            // The agent's own failure comes first, with why its output is missing.
+            let failed = exited(call, name, &done, Some(&error)).unwrap_or(error);
+            return (Err(failed), None);
+        }
+    };
+    let text =
+        |bytes: Option<Vec<u8>>| String::from_utf8_lossy(&bytes.unwrap_or_default()).into_owned();
+    let done = ExecResult {
+        stdout: text(found.stdout),
+        stderr: text(found.stderr),
+        ..done
+    };
+    if let Some(failed) = exited(call, name, &done, None) {
+        return (Err(failed), transcript);
+    }
+    let unusable = |why: &str| VmError::Unusable(why.to_string());
+    let answer = match found.answer {
+        None => Err(unusable("the agent wrote no /out/answer.json")),
+        Some(bytes) if bytes.len() as u64 > MAX_ANSWER_BYTES => {
+            Err(unusable("/out/answer.json is over 1 MiB"))
+        }
+        Some(bytes) => parse_answer(&bytes),
     };
     (answer, transcript)
 }
@@ -833,26 +894,29 @@ fn read_transcript(
     machine: &dyn Machine,
     login: &str,
 ) -> Option<Value> {
-    if !sandbox.files_by_transfer {
-        let what = "checking the transcript";
-        let checked = setup(
-            machine,
-            call,
-            shell(FILE_CHECK, &[TRANSCRIPT]),
-            sandbox.env.clone(),
-            what,
-        );
-        let size: u64 = checked.ok()?.stdout.trim().parse().ok()?;
-        if size > MAX_TRANSCRIPT_BYTES {
-            return None;
-        }
+    let what = "checking the transcript";
+    let checked = setup(
+        machine,
+        call,
+        shell(FILE_CHECK, &[TRANSCRIPT]),
+        sandbox.env.clone(),
+        what,
+    );
+    let size: u64 = checked.ok()?.stdout.trim().parse().ok()?;
+    if size > MAX_TRANSCRIPT_BYTES {
+        return None;
     }
-    // A transfer reads only a plain file, and at most 64 MiB, a provider's limit.
     let bytes = machine.read_file(TRANSCRIPT, call.cancelled).ok()?;
+    parse_transcript(&bytes, login)
+}
+
+/// A transcript's bytes as JSON of at most MAX_TRANSCRIPT_BYTES, with the Mac's Devin `login`
+/// redacted; anything else is no transcript.
+fn parse_transcript(bytes: &[u8], login: &str) -> Option<Value> {
     if bytes.len() as u64 > MAX_TRANSCRIPT_BYTES {
         return None;
     }
-    let mut transcript = serde_json::from_slice(&bytes).ok()?;
+    let mut transcript = serde_json::from_slice(bytes).ok()?;
     redact(&mut transcript, &login_secrets(login));
     Some(transcript)
 }
@@ -903,26 +967,6 @@ fn unfenced(text: &str) -> &str {
         return body.strip_prefix("json").unwrap_or(body).trim();
     }
     text
-}
-
-/// The answer the agent wrote, read by transfer: `read_file` takes only a plain file, so a
-/// symlink, a folder, or nothing there is unusable, as is a file over 1 MiB or anything but one
-/// JSON object.
-fn read_answer_by_transfer(
-    machine: &dyn Machine,
-    cancelled: Cancelled,
-) -> Result<Map<String, Value>, VmError> {
-    let unusable = |why: &str| VmError::Unusable(why.to_string());
-    let bytes = machine
-        .read_file(ANSWER, cancelled)
-        .map_err(|failure| match failure {
-            Failure::Cancelled => VmError::Cancelled,
-            other => unusable(&format!("/out/answer.json could not be read: {other}")),
-        })?;
-    if bytes.len() as u64 > MAX_ANSWER_BYTES {
-        return Err(unusable("/out/answer.json is over 1 MiB"));
-    }
-    parse_answer(&bytes)
 }
 
 /// The answer the agent wrote, given what `FILE_CHECK` printed: a plain file (a symlink is
@@ -1107,15 +1151,23 @@ mod tests {
             } else if script == remote_calls::REDACT_SCRIPT {
                 // Stands in for the redaction in a provider's environment: the login it was given
                 // reaches the command only through its environment, never its argv.
+                // It prints each file redacted, or `missing`, and changes none.
+                use base64::Engine;
                 if guest.files.contains_key("/fail-redaction") {
                     return Ok(exited(1, ""));
                 }
-                for path in [TRANSCRIPT, ANSWER, AGENT_STDOUT, AGENT_STDERR] {
-                    if let Some(text) = guest.text(path) {
-                        guest.write(path, &text.replace("env-only-token", "[redacted]"));
+                let mut printed = String::new();
+                for path in &command[6..] {
+                    match guest.text(&format!("/{path}")) {
+                        Some(text) => {
+                            let text = text.replace("env-only-token", "[redacted]");
+                            let encoded = base64::engine::general_purpose::STANDARD.encode(text);
+                            printed.push_str(&format!("file {encoded}\n"));
+                        }
+                        None => printed.push_str("missing\n"),
                     }
                 }
-                Ok(exited(0, ""))
+                Ok(exited(0, &printed))
             } else if script == OUT_SCRIPT {
                 Ok(exited(0, ""))
             } else if script == FILE_CHECK {
@@ -1221,7 +1273,6 @@ mod tests {
             factory,
             login: Box::new(|_| Ok(LOGIN.to_string())),
             login_by_secret: false,
-            files_by_transfer: false,
             warm: Mutex::default(),
         };
         World {
@@ -1317,7 +1368,6 @@ mod tests {
             Ok(exited(0, ""))
         });
         world.sandbox.login_by_secret = true;
-        world.sandbox.files_by_transfer = true;
         let never = || false;
         let (answer, transcript) = run(&world.sandbox, &call(&fixture, &never));
         // The answer and transcript were redacted in the machine of the environment's login, and
@@ -1371,7 +1421,6 @@ mod tests {
         let fixture = fixture();
         let mut world = world(&[], failing(3, "the login is env-only-token"));
         world.sandbox.login_by_secret = true;
-        world.sandbox.files_by_transfer = true;
         let never = || false;
         let (answer, _) = run(&world.sandbox, &call(&fixture, &never));
         assert_eq!(
@@ -1400,6 +1449,34 @@ mod tests {
     }
 
     #[test]
+    fn on_a_provider_a_failing_agent_whose_output_cant_be_read_says_why() {
+        let fixture = fixture();
+        let world = world(&[], |guest: &mut Guest, _: &str| {
+            guest.write("/fail-redaction", "");
+            Ok(ExecResult {
+                exit_code: 3,
+                stdout: String::new(),
+                stderr: String::new(),
+            })
+        });
+        let mut world = world;
+        world.sandbox.login_by_secret = true;
+        let never = || false;
+        let (answer, transcript) = run(&world.sandbox, &call(&fixture, &never));
+        let Err(VmError::Failed(error)) = answer else {
+            panic!("{answer:?}");
+        };
+        assert!(
+            error.starts_with(
+                "devin exited 3: its output is unknown: the call's files could not be read \
+                 without Devin's login: the redaction exited 1"
+            ),
+            "{error}"
+        );
+        assert_eq!(transcript, None);
+    }
+
+    #[test]
     fn on_a_provider_a_failed_redaction_reads_neither_the_transcript_nor_the_answer() {
         let fixture = fixture();
         let mut world = world(&[], |guest: &mut Guest, _: &str| {
@@ -1409,13 +1486,15 @@ mod tests {
             Ok(exited(0, ""))
         });
         world.sandbox.login_by_secret = true;
-        world.sandbox.files_by_transfer = true;
         let never = || false;
         let (answer, transcript) = run(&world.sandbox, &call(&fixture, &never));
         assert_eq!(
             answer,
             Err(VmError::Failed(
-                "Devin's login could not be redacted from the call's files (exit 1)".into()
+                "the call's files could not be read without Devin's login: the redaction exited \
+                 1; each of /tmp/golem-transcript.json, /out/answer.json, \
+                 /tmp/golem-agent.stdout, /tmp/golem-agent.stderr must be a plain file or missing"
+                    .into()
             ))
         );
         assert_eq!(transcript, None);

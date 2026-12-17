@@ -6,8 +6,9 @@
 //! a source:     pack each shared folder (/skill) as a read-only tar; nothing on the provider yet
 //! each call:    create an environment from tools_image, reaching only the call's allowed hosts,
 //!               with the secret DEVIN_CREDS; put each shared folder at its guest path; the call's
-//!               files go in, and its answer and transcript come out, by put and get; delete the
-//!               environment when the call ends
+//!               files go in by put, and what the agent left comes out only as a command there
+//!               prints it without the login (never by get); delete the environment when the
+//!               call ends
 //! ```
 //!
 //! Each call's environment is made from the image itself: Golem keeps no warm environment or
@@ -16,7 +17,6 @@
 //! command running as root ignores modes.
 
 use std::collections::BTreeMap;
-use std::io::Read;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
 use std::sync::Arc;
@@ -309,34 +309,13 @@ impl Machine for ProviderMachine {
         }
     }
 
-    /// Gets the file at `path`, which must be one plain file: a folder, a symlink, or nothing
-    /// there is an error.
-    fn read_file(&self, path: &str, cancelled: Cancelled) -> Result<Vec<u8>, Failure> {
-        if cancelled() {
-            return Err(Failure::Cancelled);
-        }
-        let tar = self
-            .tools
-            .provider
-            .get(&self.id, path)
-            .map_err(|e| Failure::Error(self.tools.error(&format!("read {path}"), e)))?;
-        let name = Path::new(path).file_name();
-        let unreadable = |error: std::io::Error| Failure::Error(format!("{path}: {error}"));
-        let mut archive = tar::Archive::new(tar.as_slice());
-        let mut entries = archive.entries().map_err(unreadable)?;
-        let not_plain = || Failure::Error(format!("{path} is not a plain file"));
-        let mut entry = entries.next().ok_or_else(not_plain)?.map_err(unreadable)?;
-        let named = entry.path().map_err(unreadable)?.file_name() == name;
-        if !named || !entry.header().entry_type().is_file() {
-            return Err(not_plain());
-        }
-        let mut content = Vec::new();
-        entry.read_to_end(&mut content).map_err(unreadable)?;
-        drop(entry);
-        if entries.next().is_some() {
-            return Err(not_plain());
-        }
-        Ok(content)
+    /// Refuses: what an environment holds may hold its login, so Golem never `get`s a file from
+    /// it, and `vm` reads what the agent left only through the redaction's output
+    /// (`vm::redact_in_machine`).
+    fn read_file(&self, path: &str, _: Cancelled) -> Result<Vec<u8>, Failure> {
+        Err(Failure::Error(format!(
+            "{path} can't be read from a provider's environment except through the redaction"
+        )))
     }
 
     fn delete(&self) -> Result<(), String> {

@@ -224,10 +224,10 @@ They then ignore the Smol runtime, set or not. Each call runs in an environment 
 from `tools_image`, which may reach only Devin's hosts (and the servers the Mac's Devin login
 names), with the skill read-only at `/skill` and only its item's files at `/in`, and is deleted
 when the call ends. Each call may run 30 minutes with 4 GiB of memory, in the image's own
-environment. Devin's login is the provider secret `DEVIN_CREDS`. Before Golem fetches a call's
-transcript, answer, and agent output, or a draft's Devin export, perl in the environment
-rewrites them without that login, so it never leaves the environment; both images have perl. `sandbox/tools.Dockerfile` builds
-the image:
+environment. Devin's login is the provider secret `DEVIN_CREDS`. Golem gets a call's transcript, answer,
+and agent output, or a draft's Devin export, only as perl in the environment prints them
+without that login, so it never leaves the environment; both images have perl.
+`sandbox/tools.Dockerfile` builds the image:
 
 ```sh
 docker buildx build --platform linux/amd64 -f sandbox/tools.Dockerfile \

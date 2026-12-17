@@ -4,15 +4,14 @@
 //! ```text
 //! each call: create an environment from calls_image, reaching only the CLI's hosts, with its
 //!            login as a secret; put the call's folder at the same path; exec the same command
-//!            line, which first writes the login from the secret; redact the login there from
-//!            each file the caller reads back (Devin's export), then get it; delete it, whether
-//!            the call succeeded, failed, timed out, or was cancelled
+//!            line, which first writes the login from the secret; read each file the caller reads
+//!            back (Devin's export) through a command there that prints it without the login;
+//!            delete it, whether the call succeeded, failed, timed out, or was cancelled
 //! ```
 //!
 //! The answer parsing and transcript conversion stay on the Mac (`golem_eval::judges::cli`).
 
 use std::collections::BTreeMap;
-use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -247,10 +246,12 @@ impl ProviderRunner {
         }
     }
 
-    /// Rewrites the files the call brings back (Devin's export) in environment `id` so none holds
-    /// the CLI's login, before any is fetched (REDACT_SCRIPT); the login never leaves the
-    /// environment. A failure fails the call, and nothing is fetched.
-    fn redact(
+    /// Brings the files the call reads back (Devin's export) from environment `id` to the same
+    /// paths on the Mac, without the CLI's login: REDACT_SCRIPT reads them in the environment
+    /// and prints them redacted, so the login never leaves it and nothing is fetched by `get`. A
+    /// missing file stays missing, as a CLI that never wrote it would leave it locally. A failure
+    /// fails the call, and writes nothing.
+    fn bring_back(
         &self,
         id: &EnvironmentId,
         spec: &AttemptSpec,
@@ -276,7 +277,7 @@ impl ProviderRunner {
         let cancelled = || cancel.load(Ordering::SeqCst);
         let unredacted = |message: String| {
             self.failure(
-                "redact its login from the CLI's output",
+                "bring the CLI's output back without its login",
                 Error {
                     kind: ErrorKind::Provider,
                     message,
@@ -284,56 +285,53 @@ impl ProviderRunner {
                 },
             )
         };
-        match run_command(&self.provider, id, &request, &[], &cancelled) {
-            Ok(Ended::Exited { code: 0, .. }) => Ok(()),
+        let stdout = match run_command(&self.provider, id, &request, &[], &cancelled) {
+            Ok(Ended::Exited {
+                code: 0, stdout, ..
+            }) => stdout,
             Ok(Ended::Exited { code, .. }) => {
-                Err(unredacted(format!("the redaction exited {code}")))
+                return Err(unredacted(format!("the redaction exited {code}")));
             }
-            Ok(Ended::TimedOut { .. }) => Err(unredacted(format!(
-                "the redaction ran past {REDACT_TIMEOUT_SECONDS} seconds"
-            ))),
-            Ok(Ended::Cancelled) => Err(CliError::Cancelled),
+            Ok(Ended::TimedOut { .. }) => {
+                return Err(unredacted(format!(
+                    "the redaction ran past {REDACT_TIMEOUT_SECONDS} seconds"
+                )));
+            }
+            Ok(Ended::Cancelled) => return Err(CliError::Cancelled),
             Err(Failed { doing, error }) => {
-                Err(self.failure(&format!("{doing} the redaction of its login"), error))
+                return Err(self.failure(&format!("{doing} the redaction of its login"), error));
             }
-        }
-    }
-
-    /// Brings `output` back from environment `id` to the same path on the Mac; nothing there
-    /// leaves it missing, as a CLI that never wrote it would locally.
-    fn fetch(&self, id: &EnvironmentId, output: &Path) -> Result<(), CliError> {
-        let tar = match self.provider.get(id, &output.display().to_string()) {
-            Ok(tar) => tar,
-            Err(e) if e.kind == ErrorKind::NotFound => return Ok(()),
-            Err(e) => return Err(self.failure("bring the transcript back", e)),
         };
-        let mut archive = tar::Archive::new(tar.as_slice());
-        for entry in archive.entries()? {
-            let mut entry = entry?;
-            if entry.header().entry_type().is_file() {
-                let mut content = Vec::new();
-                entry.read_to_end(&mut content)?;
+        let files = redacted_files(&stdout, spec.outputs.len()).map_err(unredacted)?;
+        for (output, file) in spec.outputs.iter().zip(files) {
+            if let Some(content) = file {
                 std::fs::write(output, content)?;
-                break;
             }
         }
         Ok(())
     }
 }
 
-/// Rewrites files in an environment so none holds the login the environment was given, before
-/// Golem `get`s them. Run from `/` as `perl -e REDACT_SCRIPT -- <secret> <login file> <files>`:
-/// `<secret>` names the environment variable holding the login (the provider's secret, which
-/// reaches every command), `<login file>` is where the login was written under `$HOME` (empty
-/// for none), read now in case the CLI refreshed it, and each file is a path relative to `/`.
+/// Reads files in an environment and prints them without the login the environment was given,
+/// so Golem gets them only from its output and never `get`s them. Run from `/` as
+/// `perl -e REDACT_SCRIPT -- <secret> <login file> <files>`: `<secret>` names the environment
+/// variable holding the login (the provider's secret, which reaches every command), `<login
+/// file>` is where the login was written under `$HOME` (empty for none), read now in case the
+/// CLI refreshed it, and each file is a path relative to `/`.
+///
 /// What it replaces: each login's whole text, and the value of each of its lines whose key names
 /// a key, token, secret, or password, at least 8 characters, as written and as a JSON string
-/// escapes it, longest first, with `[redacted]`, as Golem's own redaction does. A missing file
-/// is left alone; anything else at a path that isn't a plain file it can read, such as a folder
-/// or a link (whose `get` would pack what it holds), and a file it can't write back, make it exit
-/// 1, so nothing is fetched. The values reach it only through its environment and the file; it
-/// prints nothing.
+/// escapes it, longest first, with `[redacted]`, as Golem's own redaction does. Each file is
+/// opened once without following a link and must then be a plain file; its contents are read
+/// once and redacted in memory, so nothing that writes the file afterwards, such as a child the
+/// CLI left running, changes what Golem gets. It prints one line per file, in order: `missing`,
+/// or `file <base64 of the redacted contents>` (`redacted_files` reads them), all at the end.
+/// Anything else at a path, such as a link, a folder, or a file it can't read, makes it exit 1
+/// having printed nothing. The values reach it only through its environment and the login file;
+/// it never prints one, and writes nothing to stderr.
 pub(crate) const REDACT_SCRIPT: &str = r#"use strict;
+use Fcntl qw(O_RDONLY O_NOFOLLOW O_NONBLOCK);
+use Errno qw(ENOENT);
 my ($name, $login, @files) = @ARGV;
 my @texts = grep { defined && length } ($ENV{$name});
 if (length $login && open(my $fh, "<", "$ENV{HOME}/$login")) { local $/; push @texts, scalar <$fh>; }
@@ -358,19 +356,33 @@ for my $secret (keys %found) {
   push @secrets, $json;
 }
 @secrets = sort { length($b) <=> length($a) } @secrets;
-for my $file (@files) {
-  next unless -e $file || -l $file;
-  exit 1 if -l $file || !-f $file;
-  open(my $in, "<", $file) or exit 1;
-  my $content = do { local $/; <$in> };
-  close $in;
-  my $count = 0;
-  for my $secret (@secrets) { $count += ($content =~ s/\Q$secret\E/[redacted]/g) || 0; }
-  next unless $count;
-  open(my $out, ">", $file) or exit 1;
-  print $out $content;
-  close $out or exit 1;
+sub base64 {
+  my $encoded = pack("u", $_[0]);
+  $encoded =~ s/^.//mg;
+  $encoded =~ tr/\n//d;
+  $encoded =~ tr|` -_|AA-Za-z0-9+/|;
+  my $padding = (3 - length($_[0]) % 3) % 3;
+  $encoded =~ s/.{$padding}$/"=" x $padding/e if $padding;
+  return $encoded;
 }
+my $out = "";
+for my $file (@files) {
+  my $in;
+  if (!sysopen($in, $file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)) {
+    exit 1 unless $! == ENOENT;
+    $out .= "missing\n";
+    next;
+  }
+  exit 1 unless -f $in;
+  binmode $in;
+  my $content = do { local $/; <$in> };
+  exit 1 unless defined $content;
+  close $in;
+  for my $secret (@secrets) { $content =~ s/\Q$secret\E/[redacted]/g; }
+  $out .= "file " . base64($content) . "\n";
+}
+binmode STDOUT;
+print $out;
 "#;
 
 /// The command line that runs REDACT_SCRIPT from `/` on `files` (absolute paths in the
@@ -386,6 +398,34 @@ pub(crate) fn redact_command(secret: &str, login_file: &str, files: &[&str]) -> 
             .map(|file| file.trim_start_matches('/').to_string()),
     );
     command
+}
+
+/// What REDACT_SCRIPT printed for `count` files: each file's redacted contents, or `None` when
+/// it was missing.
+pub(crate) fn redacted_files(stdout: &str, count: usize) -> Result<Vec<Option<Vec<u8>>>, String> {
+    use base64::Engine;
+    let files: Vec<Option<Vec<u8>>> = stdout
+        .lines()
+        .map(|line| match line {
+            "missing" => Ok(None),
+            _ => line
+                .strip_prefix("file ")
+                .and_then(|encoded| {
+                    base64::engine::general_purpose::STANDARD
+                        .decode(encoded)
+                        .ok()
+                })
+                .map(Some)
+                .ok_or_else(|| "the redaction printed something unexpected".to_string()),
+        })
+        .collect::<Result<_, _>>()?;
+    match files.len() == count {
+        true => Ok(files),
+        false => Err(format!(
+            "the redaction reported {} of {count} files",
+            files.len()
+        )),
+    }
 }
 
 /// How a command on a provider ended.
@@ -537,10 +577,7 @@ impl Runner for ProviderRunner {
             .map_err(|e| self.failure("send the call's files", e))?;
         let ran = self.exec(&environment.id, spec, timeout, cancel)?;
         if !spec.outputs.is_empty() {
-            self.redact(&environment.id, spec, cancel)?;
-        }
-        for output in &spec.outputs {
-            self.fetch(&environment.id, output)?;
+            self.bring_back(&environment.id, spec, cancel)?;
         }
         Ok(ran)
     }
