@@ -370,17 +370,18 @@ fn wanted(
 }
 
 /// Where each kind of call `plan` uses runs, read without starting a provider: the name of the
-/// provider the config names for it, or `None` on this Mac. The error names the unreadable config
-/// or setting.
+/// provider the config names for it, or `None` on this Mac. The settings are checked as an
+/// experiment's start checks them ([`wanted`]), so the error names the unreadable config or the
+/// setting the start would refuse, such as a provider with no image for its environments.
 pub fn where_kinds_run(plan: &Plan) -> Result<BTreeMap<Kind, Option<String>>, String> {
     let config = load()?;
-    plan.steps
-        .iter()
-        .map(Kind::of)
-        .collect::<BTreeSet<Kind>>()
-        .into_iter()
-        .map(|kind| Ok((kind, provider_for(&config, kind)?.map(|spec| spec.name))))
-        .collect()
+    let kinds: BTreeSet<Kind> = plan.steps.iter().map(Kind::of).collect();
+    let mut places: BTreeMap<Kind, Option<String>> =
+        kinds.iter().map(|&kind| (kind, None)).collect();
+    for (kind, spec, _) in wanted(&config, &kinds)? {
+        places.insert(kind, Some(spec.name));
+    }
+    Ok(places)
 }
 
 /// Where the config places tool-using calls now, read without starting a provider: on the

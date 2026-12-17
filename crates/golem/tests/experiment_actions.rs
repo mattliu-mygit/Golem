@@ -632,3 +632,36 @@ fn an_unreadable_eevee_config_is_a_problem_for_a_plan_with_no_tool_using_steps()
         (&json!(true), &json!([]))
     );
 }
+
+#[test]
+fn a_provider_placement_with_no_image_is_a_problem_before_the_start() {
+    // The start refuses a kind of call placed on a provider with no image for its environments,
+    // so the check names it first, without starting the provider.
+    let plugin = Plugin::bare();
+    let created = plugin
+        .run(&["experiment-new", "--question", "Do labeled examples help?"])
+        .json();
+    let id = created["experiment_id"].as_str().unwrap().to_string();
+    fill(&PathBuf::from(created["folder"].as_str().unwrap()));
+    let config = plugin.folder.path().join("eevee.toml");
+    write(
+        config.clone(),
+        "[providers.fake]\ncommand = \"/nonexistent/provider\"\n\n[golem]\ndraft_calls = \"fake\"\n",
+    );
+    let planned = plugin
+        .run_with(
+            &[
+                "experiment-plan",
+                "--item",
+                &id,
+                "--revision",
+                "1",
+                &plan("reasoning"),
+            ],
+            &[("EEVEE_CONFIG", config.to_str().unwrap())],
+        )
+        .json();
+    assert_eq!(codes(&planned), ["invalid_eevee_config"], "{planned}");
+    let message = planned["problems"][0]["message"].as_str().unwrap();
+    assert!(message.contains("[golem] calls_image"), "{message}");
+}
