@@ -723,13 +723,37 @@ fn attempt(paths: &Paths, provider: Provider, call: &Call) -> std::io::Result<At
 
 /// Cleans up after a call: Cursor's call folder (finish_devin for Devin). A failed cleanup never
 /// fails the call. A call signed in from secrets ran elsewhere, whose sessions went with where it
-/// ran, and its folder is removed with the call.
-fn finish_attempt(attempt: &Attempt, secret_logins: bool) {
+/// ran: its prompt, export, workspace, and the login its first command line wrote go from the
+/// call's folder, so a retry's copy of the folder carries none of them (a fake provider runs the
+/// command with the Mac's paths, so it writes the login into the Mac's folder).
+fn finish_attempt(attempt: &Attempt, call: &Call, provider: Provider) {
     if let Some(folder) = &attempt.cursor {
         let _ = std::fs::remove_dir_all(folder);
     }
-    if !secret_logins {
+    if !call.secret_logins {
         finish_devin(attempt);
+        return;
+    }
+    if let Some((prompt, export)) = &attempt.devin {
+        let _ = std::fs::remove_file(prompt);
+        let _ = std::fs::remove_file(export);
+        let _ = std::fs::remove_dir_all(&attempt.cwd);
+    }
+    for login in written_logins(&call.paths, provider) {
+        let _ = std::fs::remove_file(login);
+    }
+}
+
+/// The files `login_preamble` writes for `provider` under a call's `paths`.
+fn written_logins(paths: &Paths, provider: Provider) -> Vec<PathBuf> {
+    match provider {
+        Provider::Codex => vec![paths.codex_home.join("auth.json")],
+        Provider::Devin => vec![
+            paths
+                .devin_home()
+                .join(".local/share/devin/credentials.toml"),
+        ],
+        Provider::Claude | Provider::Cursor => Vec::new(),
     }
 }
 
@@ -1063,6 +1087,14 @@ pub enum CliError {
     },
     /// The CLI couldn't run: the Python exception's name and the error's text.
     Io(&'static str, String),
+    /// Where the CLI runs failed for a while, such as a provider out of capacity or out of
+    /// touch: the runner's message, holding `error_category=retryable_process_error`, and how
+    /// long the provider asked to wait. The judge retries it as it retries a CLI's transport
+    /// failure, waiting at least that long, and fails with a `Process` error once retries run out.
+    Unavailable {
+        message: String,
+        retry_after: Option<Duration>,
+    },
 }
 
 impl std::fmt::Display for CliError {
@@ -1072,6 +1104,7 @@ impl std::fmt::Display for CliError {
             CliError::SchemaUnsupported { .. } => f.write_str("schema_output_unsupported"),
             CliError::Process { message, .. } => f.write_str(message),
             CliError::Io(_, text) => f.write_str(text),
+            CliError::Unavailable { message, .. } => f.write_str(message),
         }
     }
 }
@@ -1500,8 +1533,63 @@ impl CliJudge {
             {
                 send(atif);
             }
-            finish_attempt(&attempt, call.secret_logins);
-            let (stdout, stderr, code) = ran?;
+            finish_attempt(&attempt, call, self.provider);
+            let (stdout, stderr, code) = match ran {
+                // Where the CLI runs failed for a while: retried like a transport failure.
+                Err(CliError::Unavailable {
+                    message,
+                    retry_after,
+                }) => {
+                    let elapsed = started.elapsed();
+                    let digest = raw_output_digest(&message);
+                    let mut issue = Map::new();
+                    issue.insert("error_category".into(), json!("retryable_process_error"));
+                    issue.insert("retry_reason".into(), json!("runner_unavailable"));
+                    last = Some(CliError::Process {
+                        message,
+                        provider_issue: Map::new(),
+                        request_count: index + 1,
+                    });
+                    if index < MAX_CLI_RETRIES {
+                        emit(
+                            "transport_retry",
+                            format!(
+                                "{} request failed after {:.1}s; retrying attempt {} of {}",
+                                call.model,
+                                elapsed.as_secs_f64(),
+                                index + 2,
+                                MAX_CLI_RETRIES + 1
+                            ),
+                            index + 2,
+                            elapsed,
+                            "",
+                            "",
+                            digest,
+                            issue,
+                        );
+                        let backoff = self.retry_base_delay * 2u32.pow(index);
+                        self.wait_before_retry(backoff.max(retry_after.unwrap_or_default()))?;
+                        continue;
+                    }
+                    emit(
+                        "transport_failed",
+                        format!(
+                            "{} failed after {} request attempt{}",
+                            call.model,
+                            index + 1,
+                            if index > 0 { "s" } else { "" }
+                        ),
+                        index + 1,
+                        invocation_started.elapsed(),
+                        "",
+                        "",
+                        digest,
+                        issue,
+                    );
+                    break;
+                }
+                other => other?,
+            };
             let stdout = match call.stream {
                 true => streamed_output(self.provider, &stdout),
                 false => stdout,

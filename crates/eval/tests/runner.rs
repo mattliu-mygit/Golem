@@ -8,7 +8,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use golem_eval::judges::cli::{
-    AttemptSpec, CliError, CliJudge, Paths, Provider, Runner, login_preamble,
+    AttemptSpec, CliError, CliJudge, MAX_CLI_RETRIES, Paths, Provider, Runner, login_preamble,
 };
 use golem_eval::judges::inference::Message;
 use serde_json::json;
@@ -212,5 +212,171 @@ fn with_logins_by_secret_no_stored_login_is_linked_and_codex_writes_its_auth_fro
     assert!(
         !spec.root.exists(),
         "the call's folder is removed when it ends"
+    );
+}
+
+/// What a run answers: stdout, stderr, and exit code, or the error.
+type Ran = Result<(String, String, i32), CliError>;
+
+/// A runner double whose runs answer from `results` in turn, the last one again once they run
+/// out, and that records the files under the call's folder at the start of each run. Its first
+/// run writes Devin's login where the login preamble would, at the call's HOME, as a fake
+/// provider running commands with the Mac's paths does.
+struct Scripted {
+    results: Mutex<Vec<Ran>>,
+    runs: Mutex<Vec<Vec<PathBuf>>>,
+}
+
+impl Scripted {
+    fn new(results: Vec<Ran>) -> Arc<Scripted> {
+        Arc::new(Scripted {
+            results: Mutex::new(results),
+            runs: Mutex::default(),
+        })
+    }
+}
+
+impl Runner for Scripted {
+    fn run(
+        &self,
+        spec: &AttemptSpec,
+        _timeout: f64,
+        _cancel: &AtomicBool,
+    ) -> Result<(String, String, i32), CliError> {
+        let (mut files, mut links) = (Vec::new(), Vec::new());
+        walk(&spec.root, &mut files, &mut links);
+        files.sort();
+        self.runs.lock().unwrap().push(files);
+        let login = Path::new(&spec.env["HOME"]).join(".local/share/devin/credentials.toml");
+        std::fs::create_dir_all(login.parent().unwrap()).unwrap();
+        std::fs::write(&login, "devin-login-from-the-secret").unwrap();
+        let mut results = self.results.lock().unwrap();
+        match results.len() {
+            1 => match &results[0] {
+                Ok(ran) => Ok(ran.clone()),
+                Err(CliError::Unavailable {
+                    message,
+                    retry_after,
+                }) => Err(CliError::Unavailable {
+                    message: message.clone(),
+                    retry_after: *retry_after,
+                }),
+                Err(other) => panic!("unscripted {other:?}"),
+            },
+            _ => results.remove(0),
+        }
+    }
+
+    fn logins_by_secret(&self) -> bool {
+        true
+    }
+}
+
+fn unavailable(retry_after: Option<std::time::Duration>) -> CliError {
+    CliError::Unavailable {
+        message: "devin judge couldn't send the call's files on provider fake: \
+                  error_category=retryable_process_error provider_error=quota: no capacity"
+            .into(),
+        retry_after,
+    }
+}
+
+fn devin_judge(runner: Arc<Scripted>, home: &Path) -> CliJudge {
+    let mut judge = CliJudge::with_runner(Provider::Devin, runner);
+    judge.paths = Paths::under(home);
+    judge.source_env = source_env(home, home);
+    judge.retry_base_delay = std::time::Duration::ZERO;
+    judge
+}
+
+#[test]
+fn a_retryable_provider_error_is_retried_after_its_retry_after_and_the_call_succeeds() {
+    let folder = tempfile::tempdir().unwrap();
+    let runner = Scripted::new(vec![
+        Err(unavailable(Some(std::time::Duration::from_secs(1)))),
+        Ok(("{\"score\": 1}".into(), String::new(), 0)),
+    ]);
+    let judge = devin_judge(runner.clone(), folder.path());
+    let events = Mutex::new(Vec::new());
+    let started = std::time::Instant::now();
+
+    let (found, response) = judge
+        .chat_json(
+            "m",
+            &messages(),
+            None,
+            &|event| events.lock().unwrap().push(event),
+            None,
+        )
+        .unwrap();
+
+    assert_eq!(found["score"], 1);
+    assert_eq!(response.transport_request_count, 2);
+    assert!(
+        started.elapsed() >= std::time::Duration::from_secs(1),
+        "waited the provider's retry_after: {:?}",
+        started.elapsed()
+    );
+    let phases: Vec<String> = events
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|event| event["phase"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(phases, ["transport_retry", "transport_recovered"]);
+    assert_eq!(
+        events.lock().unwrap()[0]["error_category"],
+        "retryable_process_error"
+    );
+
+    // The retry's call folder holds only its own attempt's files: the first attempt's prompt,
+    // workspace, and the login its preamble wrote are gone.
+    let runs = runner.runs.lock().unwrap();
+    assert_eq!(runs.len(), 2);
+    for files in runs.iter() {
+        assert!(
+            files.iter().all(|file| !file.ends_with("credentials.toml")),
+            "{files:?}"
+        );
+        let prompts = files
+            .iter()
+            .filter(|file| file.to_string_lossy().contains("/prompts/prompt-"))
+            .count();
+        assert_eq!(prompts, 1, "{files:?}");
+    }
+    assert_eq!(
+        runs[0].len(),
+        runs[1].len(),
+        "the same files each time: {runs:?}"
+    );
+}
+
+#[test]
+fn a_provider_error_that_keeps_coming_fails_the_call_after_the_retries() {
+    let folder = tempfile::tempdir().unwrap();
+    let runner = Scripted::new(vec![Err(unavailable(None))]);
+    let judge = devin_judge(runner.clone(), folder.path());
+
+    let error = judge
+        .chat_json("m", &messages(), None, &|_| {}, None)
+        .unwrap_err();
+
+    let CliError::Process {
+        message,
+        request_count,
+        ..
+    } = &error
+    else {
+        panic!("{error:?}");
+    };
+    assert!(
+        message.contains("error_category=retryable_process_error"),
+        "{message}"
+    );
+    assert!(message.contains("provider fake"), "{message}");
+    assert_eq!(*request_count, MAX_CLI_RETRIES + 1);
+    assert_eq!(
+        runner.runs.lock().unwrap().len() as u32,
+        MAX_CLI_RETRIES + 1
     );
 }

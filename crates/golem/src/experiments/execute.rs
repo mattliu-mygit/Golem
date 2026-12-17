@@ -1095,7 +1095,7 @@ impl<'a> Work<'a> {
 
     /// Asks the step's model until `read` accepts the answer, at most MAX_VALIDATION_ATTEMPTS
     /// times, recording each retry; a provider error ends the call at once (the client already
-    /// retried it). Adds the usage each try's answer reported to the attempt's.
+    /// retried it, a CLI's transport failure or an execution provider's passing one alike). Adds the usage each try's answer reported to the attempt's.
     fn ask<T>(
         &self,
         at: &Attempt,

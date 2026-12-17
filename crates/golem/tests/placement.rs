@@ -345,6 +345,31 @@ fn a_provider_lacking_snapshots_fails_the_start_with_its_name() {
 }
 
 #[test]
+fn a_provider_lacking_stdin_fails_the_start_of_draft_and_judge_calls_with_its_name() {
+    // Claude, Codex, and Cursor read a draft's or judge's prompt on stdin.
+    let world = World::new();
+    let config = world.config(&format!(
+        "[providers.nostdin]\ncommand = {:?}\n\n[golem]\njudge_calls = \"nostdin\"\n\
+         calls_image = \"registry.example/calls:1\"\n",
+        fake_provider()
+    ));
+    world.run(
+        &world.plan(),
+        &[
+            ("EXECUTION_PROVIDERS_CONFIG", config.to_str().unwrap()),
+            ("FAKE_PROVIDER_CAPABILITIES", r#"{"stdin":false}"#),
+        ],
+    );
+    assert_eq!(world.column("status"), "failed");
+    let error = world.column("error");
+    assert!(
+        error.contains("Provider nostdin can't run Golem's calls: it lacks stdin"),
+        "{error}"
+    );
+    assert_eq!(world.calls(), Vec::<String>::new());
+}
+
+#[test]
 fn a_provider_whose_check_fails_fails_the_start_with_its_reason() {
     let world = World::new();
     // A provider that answers `initialize`, then exits when the next request, `check`, comes.

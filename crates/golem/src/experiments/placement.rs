@@ -13,7 +13,7 @@
 //! A kind with no setting, or set to `local`, runs on the Mac as it always has. An experiment's
 //! start checks every kind its plan uses that names a provider: the image setting it needs, then
 //! the provider, started once however many kinds name it, which must offer snapshots and a
-//! network allowlist and pass its `check`. Any problem fails the start; Golem never falls back to
+//! network allowlist, and stdin for draft and judge calls, and pass its `check`. Any problem fails the start; Golem never falls back to
 //! running a call locally.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -115,13 +115,20 @@ pub fn placements(plan: &Plan) -> Result<BTreeMap<Kind, Placement>, String> {
             })?;
         wanted.push((kind, spec, image));
     }
+    // Draft and judge calls send Claude's, Codex's, and Cursor's prompt on stdin.
+    let reads_stdin: BTreeSet<&str> = wanted
+        .iter()
+        .filter(|(kind, ..)| matches!(kind, Kind::Draft | Kind::Judge))
+        .map(|(_, spec, _)| spec.name.as_str())
+        .collect();
     let mut started: BTreeMap<String, Arc<Provider>> = BTreeMap::new();
     let mut placements = BTreeMap::new();
-    for (kind, spec, image) in wanted {
+    for (kind, spec, image) in &wanted {
+        let (kind, spec, image) = (*kind, spec, image.clone());
         let provider = match started.get(&spec.name) {
             Some(provider) => provider.clone(),
             None => {
-                let provider = Arc::new(start(&spec)?);
+                let provider = Arc::new(start(spec, reads_stdin.contains(spec.name.as_str()))?);
                 started.insert(spec.name.clone(), provider.clone());
                 provider
             }
@@ -138,8 +145,9 @@ pub fn placements(plan: &Plan) -> Result<BTreeMap<Kind, Placement>, String> {
     Ok(placements)
 }
 
-/// Starts the provider `spec` names and checks it can run Golem's calls.
-fn start(spec: &ProviderSpec) -> Result<Provider, String> {
+/// Starts the provider `spec` names and checks it can run Golem's calls: snapshots and a network
+/// allowlist for every kind, and stdin when draft or judge calls run there (`stdin`).
+fn start(spec: &ProviderSpec, stdin: bool) -> Result<Provider, String> {
     let name = &spec.name;
     let provider = Provider::spawn(&spec.command, &spec.options, &[])
         .map_err(|error| format!("Provider {name} didn't start: {error}"))?;
@@ -147,6 +155,7 @@ fn start(spec: &ProviderSpec) -> Result<Provider, String> {
     let lacking: Vec<&str> = [
         ("snapshots", capabilities.snapshots),
         ("network_allowlist", capabilities.network_allowlist),
+        ("stdin", capabilities.stdin || !stdin),
     ]
     .into_iter()
     .filter(|(_, offered)| !offered)

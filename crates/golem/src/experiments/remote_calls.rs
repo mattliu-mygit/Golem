@@ -197,25 +197,36 @@ impl ProviderRunner {
         Ok(snapshot)
     }
 
-    /// A provider's error as the call's: `no_response` and `quota` are worth running again, as
-    /// a CLI's transport failure is; the rest, such as `auth` and `invalid`, aren't.
+    /// A provider's error as the call's. `no_response` and `quota` pass: they are
+    /// `CliError::Unavailable`, which the judge retries with its backoff, waiting at least the
+    /// provider's `retry_after_seconds`, as it retries a CLI's transport failure; a dead provider
+    /// answers each retry with `no_response` at once. The rest, such as `auth` and `invalid`,
+    /// fail the call at once.
     fn failure(&self, doing: &str, error: Error) -> CliError {
-        let category = match error.kind {
-            ErrorKind::NoResponse | ErrorKind::Quota => "retryable_process_error",
-            _ => "process_error",
+        let retryable = matches!(error.kind, ErrorKind::NoResponse | ErrorKind::Quota);
+        let category = match retryable {
+            true => "retryable_process_error",
+            false => "process_error",
         };
         let first_line = error.message.lines().next().unwrap_or_default();
         let message: String = first_line.chars().take(MESSAGE_LIMIT).collect();
-        CliError::Process {
-            message: format!(
-                "{} judge couldn't {doing} on provider {}: error_category={category} \
-                 provider_error={}: {message}",
-                self.cli.name(),
-                self.name,
-                error.kind
-            ),
-            provider_issue: Map::new(),
-            request_count: 1,
+        let message = format!(
+            "{} judge couldn't {doing} on provider {}: error_category={category} \
+             provider_error={}: {message}",
+            self.cli.name(),
+            self.name,
+            error.kind
+        );
+        match retryable {
+            true => CliError::Unavailable {
+                message,
+                retry_after: error.retry_after_seconds.map(Duration::from_secs),
+            },
+            false => CliError::Process {
+                message,
+                provider_issue: Map::new(),
+                request_count: 1,
+            },
         }
     }
 
@@ -228,6 +239,8 @@ impl ProviderRunner {
         cancel: &AtomicBool,
     ) -> Result<(String, String, i32), CliError> {
         let stdin = !spec.stdin.is_empty();
+        // `placements` refuses a provider without stdin for these calls; this guards the call
+        // all the same.
         if stdin && !self.provider.capabilities().stdin {
             return Err(self.failure(
                 "pass the prompt on stdin",
