@@ -8,7 +8,8 @@
 //! a backup (`install`). A result ranks the arms, or the steps that score them, as the plan's
 //! `compare` block says (`compare`), and carries Ditto chart views built from that ranking or
 //! attached by an agent (`views`). An ended experiment is packed with its draft transcripts into
-//! one archive (`archive`).
+//! one archive (`archive`). The execution-providers config says whether each kind of call runs on
+//! the Mac or on a provider (`placement`).
 
 use std::collections::BTreeMap;
 
@@ -22,6 +23,7 @@ pub mod cost;
 pub mod dataset;
 pub mod execute;
 pub mod install;
+pub mod placement;
 pub mod plan;
 pub mod prompts;
 pub mod snapshot;

@@ -43,7 +43,7 @@ use super::plan::{Plan, Problem, Step, placeholders};
 use super::snapshot::{self, Snapshots};
 use super::store::{CallRow, ExperimentStore};
 use super::vm::{self, Sandbox, VmError};
-use super::{Checked, archive, cost, prompts};
+use super::{Checked, archive, cost, placement, prompts};
 use crate::db::StoreError;
 use crate::smol::runtime::SandboxRuntime;
 
@@ -306,6 +306,8 @@ fn execute(store: &ExperimentStore, id: &str, cancel: &AtomicBool) -> Result<(),
             details,
         );
     }
+    // The providers the config names for the plan's kinds of call stay up until the run ends.
+    let _placements = placement::placements(&checked.plan).map_err(Stop::Failed)?;
     let sandbox = runtime.as_ref().map(Sandbox::from_runtime);
     let mut clients: BTreeMap<&'static str, CliJudge> = BTreeMap::new();
     for step in &checked.plan.steps {

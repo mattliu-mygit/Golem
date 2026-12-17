@@ -28,6 +28,9 @@ opentelemetry-http = { version = "0.33.1", default-features = false }
 http = "1"
 bytes = "1"
 async-trait = "0.1"
+# Path until Matt pushes execution-providers, then a git dependency pinned by rev. Feature `fake`
+# builds the fake provider into the golem-fake-provider test binary; bins can't use dev-dependencies.
+execution-provider = { path = "../../../repos/execution-providers/crates/execution-provider", features = ["fake"] }
 
 [dev-dependencies]
 opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["trace", "testing"] }
