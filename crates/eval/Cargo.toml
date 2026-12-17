@@ -16,5 +16,5 @@ tiktoken-rs = "0.12"
 fancy-regex = "0.14"
 tempfile = "3"
 # A git dependency pinned by rev; bump the rev to take a new eevee.
-eevee = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "d9645de74a72da12b8a1e5985fc7ffcbc01f9c77" }
-eevee-sandbox = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "d9645de74a72da12b8a1e5985fc7ffcbc01f9c77" }
+eevee = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "03ba9ff390a05a784c8cd096ecad7005b12123bd" }
+eevee-sandbox = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "03ba9ff390a05a784c8cd096ecad7005b12123bd" }
