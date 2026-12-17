@@ -68,16 +68,14 @@ fi
 "#;
 
 /// A stand-in for `claude -p --output-format json` that drafts like FAKE_DEVIN, the skill in its
-/// `--system-prompt` and the situation on stdin, and answers in Claude's envelope with the usage
+/// `--system-prompt=` and the situation on stdin, and answers in Claude's envelope with the usage
 /// and cost Claude reports; with unfit-draft-<item>-<arm> beside it, the answer lacks `reply`.
 const FAKE_CLAUDE: &str = r#"#!/bin/sh
 [ "$1" = --version ] && echo '2.1.314 (Claude Code)' && exit 0
 dir=$(cd "$(dirname "$0")" && pwd)
-prev=""
 system=""
 for arg in "$@"; do
-  [ "$prev" = "--system-prompt" ] && system="$arg"
-  prev="$arg"
+  case "$arg" in --system-prompt=*) system="${arg#--system-prompt=}" ;; esac
 done
 user=$(cat)
 item=$(printf '%s' "$user" | grep -o 'SITUATION-[a-z0-9]*' | head -n 1 | cut -d- -f2)

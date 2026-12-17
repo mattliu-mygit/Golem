@@ -36,6 +36,8 @@
 //!   is (eevee ruling E16); their keys and values are unchanged.
 //! - `WANDB_MODE` and `WEAVE_AGENT_ADAPTER_DISABLE` now arrive through eevee's additions, with
 //!   the same values.
+//! - A flag's value is joined to it, as eevee passes it since 16c67b5: `--model=<model>` for
+//!   every CLI and Claude's `--system-prompt=<prompt>`, each with the same value.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -577,8 +579,7 @@ fn a_cursor_call_runs_read_only_in_a_home_and_workspace_of_its_own_and_leaves_no
             "-p",
             "--output-format",
             "stream-json",
-            "--model",
-            "gemini-4-neon",
+            "--model=gemini-4-neon",
             "--mode",
             "ask",
             "--trust",
