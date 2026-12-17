@@ -288,11 +288,10 @@ steps if Actions are turned back on.
 
 ## Development
 
-Golem builds against eevee, which runs its CLIs and provider calls, as a path dependency on a
-checkout at `~/repos/rust-eevee` beside this one (`crates/golem/Cargo.toml` names
-`../../../repos/rust-eevee`), until it is a git dependency pinned by revision. eevee is public at
-[github.com/mattliu-mygit/rust-eevee](https://github.com/mattliu-mygit/rust-eevee); clone it there
-before building, including for `scripts/build-release`.
+Golem builds against eevee, which runs its CLIs and provider calls, as a git dependency pinned by
+revision on [github.com/mattliu-mygit/rust-eevee](https://github.com/mattliu-mygit/rust-eevee)
+(`crates/eval/Cargo.toml` and `crates/golem/Cargo.toml` name the same `rev`). To take a new eevee,
+change both revs and run `cargo update -p eevee -p eevee-sandbox`.
 
 Run Rust checks from the repository root:
 

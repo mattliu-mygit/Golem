@@ -33,8 +33,7 @@ Golem is one Rust binary, `libexec/golem` (crate `crates/golem`), which
 `bin/golem` and `bin/golem-run` run; `crates/eval` is its library (canonical
 JSON, the CLI clients experiment steps call, token counting, and the hill-climb
 statistics). It builds against eevee, which runs every CLI call, provider environment, and chat
-session, as a path dependency on a checkout at `~/repos/rust-eevee`
-(github.com/mattliu-mygit/rust-eevee, public) until it is a git dependency pinned by revision.
+session, as a git dependency on github.com/mattliu-mygit/rust-eevee pinned by revision.
 Use the lockfiles rather than ad hoc installs:
 
 ```bash

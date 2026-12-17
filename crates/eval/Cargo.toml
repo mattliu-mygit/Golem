@@ -15,6 +15,6 @@ regex = "1"
 tiktoken-rs = "0.12"
 fancy-regex = "0.14"
 tempfile = "3"
-# Path until rust-eevee is pushed, then a git dependency pinned by rev.
-eevee = { path = "../../../repos/rust-eevee/crates/eevee" }
-eevee-sandbox = { path = "../../../repos/rust-eevee/crates/eevee-sandbox" }
+# A git dependency pinned by rev; bump the rev to take a new eevee.
+eevee = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "a0703bc7d7ec4e5b398c37a77750ca1975e26fdb" }
+eevee-sandbox = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "a0703bc7d7ec4e5b398c37a77750ca1975e26fdb" }
