@@ -31,8 +31,8 @@ async-trait = "0.1"
 tar = { version = "0.4.46", default-features = false }
 # A git dependency pinned by rev; bump the rev to take a new eevee. Feature `fake`
 # builds the fake provider into the golem-fake-provider test binary; bins can't use dev-dependencies.
-eevee-sandbox = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "c227dc99cd2b5f04005a42a30412a35340e1670f", features = ["fake"] }
-eevee = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "c227dc99cd2b5f04005a42a30412a35340e1670f" }
+eevee-sandbox = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "b3544e1bec608da7a85a02f806412918a1b9a9f1", features = ["fake"] }
+eevee = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "b3544e1bec608da7a85a02f806412918a1b9a9f1" }
 
 [dev-dependencies]
 opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["trace", "testing"] }
