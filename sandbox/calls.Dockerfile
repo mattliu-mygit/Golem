@@ -2,8 +2,8 @@
 # Debian slim with the four CLIs experiment steps call, at the versions Golem was checked with,
 # and python3. Commands run as root, so the call folders Golem puts, which keep the Mac's file
 # modes and owner, are readable and writable. No login is baked in: each call's environment gets
-# its CLI's login as a provider secret. README.md ("Images for execution providers") says how to
-# build and push it.
+# its CLI's login as a provider secret. README.md ("Run calls on an execution provider") says
+# how to build and push it.
 FROM node:22-bookworm-slim
 
 ARG CLAUDE_CODE_VERSION=2.1.314

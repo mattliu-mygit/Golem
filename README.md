@@ -183,7 +183,7 @@ A judge's prompt holds the arms' drafts and the item's real answer, and a draft'
 skill, so send them only to a backend you trust with your dataset. Calls that ran while it was off
 have no recorded prompt, so their spans carry only the answer.
 
-### Run draft and judge calls on an execution provider
+### Run calls on an execution provider
 
 The execution-providers config (`~/.config/execution-providers/config.toml`, or
 `$EXECUTION_PROVIDERS_CONFIG`) can run an experiment's draft and judge calls in a provider's
@@ -211,6 +211,27 @@ docker buildx build --platform linux/amd64 -f sandbox/calls.Dockerfile \
 
 Change a CLI's version with `--build-arg`, such as `--build-arg CODEX_VERSION=<version>`, and give
 the new image a new tag, so experiments already running keep theirs.
+
+Steps with `"tools": true` run on a provider too when `tool_calls` names one:
+
+```toml
+[golem]
+tool_calls = "coreweave"
+tools_image = "<registry>/golem-tools:<tag>"
+```
+
+They then need no Smol runtime. Each arm's skill folder gets a warm environment from
+`tools_image`, which may reach only Devin's hosts (and the servers the Mac's Devin login names),
+and each call runs in an environment made from its snapshot, with the skill read-only at `/skill`
+and only its item's files at `/in`, deleted when the call ends. Devin's login is the provider
+secret `DEVIN_CREDS`. A Smol runtime, when set, gives the calls' timeout, memory, and guest
+environment; otherwise the timeout is 30 minutes, the memory 4 GiB, and the environment the
+image's. `sandbox/tools.Dockerfile` builds the image:
+
+```sh
+docker buildx build --platform linux/amd64 -f sandbox/tools.Dockerfile \
+  -t <registry>/golem-tools:<tag> --push sandbox
+```
 
 ## Releases
 

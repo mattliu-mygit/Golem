@@ -10,7 +10,8 @@
 //! attached by an agent (`views`). An ended experiment is packed with its draft transcripts into
 //! one archive (`archive`). The execution-providers config says whether each kind of call runs on
 //! the Mac or on a provider (`placement`); draft and judge calls placed on a provider run there
-//! (`remote_calls`).
+//! (`remote_calls`), and so do tool-using calls, each in an environment of their own instead of a
+//! Smol machine (`remote_machine`).
 
 use std::collections::BTreeMap;
 
@@ -28,6 +29,7 @@ pub mod placement;
 pub mod plan;
 pub mod prompts;
 pub mod remote_calls;
+pub mod remote_machine;
 pub mod snapshot;
 pub mod store;
 pub mod views;
@@ -48,7 +50,14 @@ pub fn check(value: &Value) -> Result<Checked, Vec<Problem>> {
     let plan = Plan::parse(value).map_err(|found| vec![found])?;
     let mut problems = plan.check();
     if plan.steps.iter().any(|step| step.tools) {
-        problems.extend(vm::check_runtime(&plan, vm::configured_runtime().as_ref()));
+        match placement::places(placement::Kind::Tool) {
+            Ok(placed) => problems.extend(vm::check_runtime(
+                &plan,
+                vm::configured_runtime().as_ref(),
+                placed,
+            )),
+            Err(error) => problems.push(plan::problem("invalid_execution_providers_config", error)),
+        }
     }
     let skills = plan.read_skills();
     let dataset = dataset::load(&plan);

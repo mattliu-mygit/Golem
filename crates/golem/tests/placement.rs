@@ -129,25 +129,15 @@ impl World {
         })
     }
 
-    /// `plan` with a tool-using draft, and a Smol runtime with Devin and a Devin login, so the
-    /// runtime's own checks pass.
-    fn tool_plan(&self) -> (Value, PathBuf) {
+    /// `plan` with a tool-using draft, and a Devin login. No Smol runtime: tool-using calls
+    /// placed on a provider need none.
+    fn tool_plan(&self) -> Value {
         let home = self.root().join("home");
         std::fs::create_dir_all(home.join(".local/share/devin")).unwrap();
         std::fs::write(home.join(".local/share/devin/credentials.toml"), "token").unwrap();
-        let digest = format!("sha256:{}", "a".repeat(64));
-        let runtime = self.root().join("runtime.json");
-        write(
-            runtime.clone(),
-            &json!({"schema_version": "1", "workspace_root": self.root(),
-                    "image": format!("ghcr.io/x/r@{digest}"), "image_digest": digest,
-                    "timeout_seconds": 60, "network_enabled": true,
-                    "environment_overrides": {"HOME": "/root", "PWD": "/workspace"},
-                    "executables": ["devin"]}),
-        );
         let mut plan = self.plan();
         plan["steps"][0]["tools"] = json!(true);
-        (plan, runtime)
+        plan
     }
 
     /// Writes `text` as the execution-providers config and returns its path.
@@ -300,17 +290,14 @@ fn assert_ran_locally(world: &World) {
 fn an_experiment_whose_tool_calls_name_a_provider_without_an_image_fails_at_start_naming_tools_image()
  {
     let world = World::new();
-    let (plan, runtime) = world.tool_plan();
+    let plan = world.tool_plan();
     let config = world.config(&format!(
         "[providers.fake]\ncommand = {:?}\n\n[golem]\ntool_calls = \"fake\"\ncalls_image = \"x\"\n",
         fake_provider()
     ));
     world.run(
         &plan,
-        &[
-            ("SMOLMACHINES_RUNTIME", runtime.to_str().unwrap()),
-            ("EXECUTION_PROVIDERS_CONFIG", config.to_str().unwrap()),
-        ],
+        &[("EXECUTION_PROVIDERS_CONFIG", config.to_str().unwrap())],
     );
     assert_eq!(world.column("status"), "failed");
     let error = world.column("error");

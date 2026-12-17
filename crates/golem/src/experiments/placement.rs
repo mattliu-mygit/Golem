@@ -145,6 +145,22 @@ pub fn placements(plan: &Plan) -> Result<BTreeMap<Kind, Placement>, String> {
     Ok(placements)
 }
 
+/// Whether the config names a provider for `kind`, read without starting it; tool-using steps
+/// placed on a provider need no Smol runtime. The error names the unreadable config or setting.
+pub fn places(kind: Kind) -> Result<bool, String> {
+    let config = Config::load().map_err(|error| {
+        format!(
+            "The execution providers config can't be read: {}",
+            error.message
+        )
+    })?;
+    let setting = format!("[{PRODUCT}] {}", kind.config_key());
+    config
+        .provider_for(PRODUCT, kind.config_key())
+        .map(|spec| spec.is_some())
+        .map_err(|error| format!("{setting} is unusable: {}", error.message))
+}
+
 /// Starts the provider `spec` names and checks it can run Golem's calls: snapshots and a network
 /// allowlist for every kind, and stdin when draft or judge calls run there (`stdin`).
 fn start(spec: &ProviderSpec, stdin: bool) -> Result<Provider, String> {

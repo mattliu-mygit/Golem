@@ -38,11 +38,11 @@ const CPU: &str = "1";
 const MEMORY: &str = "2Gi";
 /// How much longer than its call's timeout a call's environment may live, so a crashed daemon's
 /// environment ends soon after its call would have.
-const CALL_GRACE_SECONDS: u64 = 5 * 60;
+pub(crate) const CALL_GRACE_SECONDS: u64 = 5 * 60;
 /// How long a warm environment may live: an experiment's time limit plus 30 minutes, capped at a
 /// day. Golem's experiments have no time limit, so the cap applies; a warm environment lives only
 /// until its snapshot, unless the daemon dies first.
-const WARM_LIFETIME_SECONDS: u64 = 24 * 60 * 60;
+pub(crate) const WARM_LIFETIME_SECONDS: u64 = 24 * 60 * 60;
 /// How long past a command's timeout the provider may take to stop it before Golem cancels it
 /// itself: the contract's 20 seconds, with room to spare.
 const STOP_GRACE: Duration = Duration::from_secs(60);
@@ -52,7 +52,7 @@ const CANCEL_GRACE: Duration = Duration::from_secs(30);
 /// How often a running command checks for a cancel.
 const POLL: Duration = Duration::from_millis(50);
 /// How much of a provider's error message a call's error keeps.
-const MESSAGE_LIMIT: usize = 300;
+pub(crate) const MESSAGE_LIMIT: usize = 300;
 
 /// The labels every environment of `experiment`'s `kind` of call carries: Golem's owner tag for
 /// its run database, the product, the experiment, the kind, and the config's job name for it.
@@ -100,7 +100,7 @@ fn secret(cli: Provider) -> &'static str {
     }
 }
 
-fn random_hex() -> String {
+pub(crate) fn random_hex() -> String {
     let mut bytes = [0u8; 8];
     crate::db::getrandom(&mut bytes);
     hex::encode(bytes)
@@ -120,9 +120,9 @@ pub struct ProviderRunner {
 }
 
 /// An environment, deleted when dropped.
-struct Environment<'a> {
-    provider: &'a ExecutionProvider,
-    id: EnvironmentId,
+pub(crate) struct Environment<'a> {
+    pub provider: &'a ExecutionProvider,
+    pub id: EnvironmentId,
 }
 
 impl Drop for Environment<'_> {
@@ -258,81 +258,24 @@ impl ProviderRunner {
             timeout_seconds: (timeout.ceil() as u64).max(1),
             stdin,
         };
-        let running = Arc::new(
-            self.provider
-                .start(id, &request)
-                .map_err(|e| self.failure("start the CLI", e))?,
-        );
-        if stdin {
-            running
-                .write(spec.stdin.as_bytes())
-                .and_then(|()| running.close_stdin())
-                .map_err(|e| self.failure("send the prompt", e))?;
-        }
-        let reader = std::thread::spawn({
-            let running = running.clone();
-            move || {
-                let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
-                while let Some((stream, data)) = running.next() {
-                    match stream {
-                        Stream::Stdout => stdout.extend(data),
-                        Stream::Stderr => stderr.extend(data),
-                    }
-                }
-                (stdout, stderr)
-            }
-        });
-        let overdue = Instant::now() + Duration::from_secs_f64(timeout.max(0.0)) + STOP_GRACE;
-        let mut stopped: Option<(Instant, bool)> = None;
-        while !reader.is_finished() {
-            match stopped {
-                None if cancel.load(Ordering::SeqCst) => {
-                    let _ = running.cancel();
-                    stopped = Some((Instant::now(), true));
-                }
-                None if Instant::now() > overdue => {
-                    let _ = running.cancel();
-                    stopped = Some((Instant::now(), false));
-                }
-                Some((at, by_user)) if at.elapsed() > CANCEL_GRACE => {
-                    // The provider doesn't answer; its reader ends when the provider does.
-                    return Err(match by_user {
-                        true => CliError::Cancelled,
-                        false => self.failure(
-                            "stop the CLI",
-                            Error {
-                                kind: ErrorKind::NoResponse,
-                                message: format!(
-                                    "the provider didn't stop the command within {} seconds \
-                                     of its timeout",
-                                    (STOP_GRACE + CANCEL_GRACE).as_secs()
-                                ),
-                                retry_after_seconds: None,
-                            },
-                        ),
-                    });
-                }
-                _ => {}
-            }
-            std::thread::sleep(POLL);
-        }
-        let (stdout, stderr) = reader.join().unwrap_or_default();
-        let (stdout, stderr) = (
-            String::from_utf8_lossy(&stdout).into_owned(),
-            String::from_utf8_lossy(&stderr).into_owned(),
-        );
-        let ended = match Arc::try_unwrap(running) {
-            Ok(running) => running.wait(),
-            Err(_) => unreachable!("the reader, which held the other reference, has ended"),
-        };
-        match (stopped, ended) {
-            (Some((_, true)), _) => Err(CliError::Cancelled),
-            (Some((_, false)), _) => Ok((stdout, timed_out_stderr(&stderr, timeout), -9)),
-            (None, Ok(code)) => Ok((stdout, stderr, code)),
-            (None, Err(e)) if e.kind == ErrorKind::CommandTimeout => {
+        let cancelled = || cancel.load(Ordering::SeqCst);
+        match run_command(
+            &self.provider,
+            id,
+            &request,
+            spec.stdin.as_bytes(),
+            &cancelled,
+        ) {
+            Ok(Ended::Exited {
+                stdout,
+                stderr,
+                code,
+            }) => Ok((stdout, stderr, code)),
+            Ok(Ended::TimedOut { stdout, stderr }) => {
                 Ok((stdout, timed_out_stderr(&stderr, timeout), -9))
             }
-            (None, Err(e)) => Err(self.failure("run the CLI", e)),
+            Ok(Ended::Cancelled) => Err(CliError::Cancelled),
+            Err(Failed { doing, error }) => Err(self.failure(&format!("{doing} the CLI"), error)),
         }
     }
 
@@ -355,6 +298,122 @@ impl ProviderRunner {
             }
         }
         Ok(())
+    }
+}
+
+/// How a command on a provider ended.
+pub(crate) enum Ended {
+    Exited {
+        stdout: String,
+        stderr: String,
+        code: i32,
+    },
+    /// It reached its timeout and was stopped.
+    TimedOut {
+        stdout: String,
+        stderr: String,
+    },
+    Cancelled,
+}
+
+/// Why a command on a provider has no end: what Golem was doing (`start`, `send the prompt to`,
+/// `stop`, or `run`) and the provider's error.
+pub(crate) struct Failed {
+    pub doing: &'static str,
+    pub error: Error,
+}
+
+/// Runs `request` in environment `id` to its end, its timeout, or a cancel, which `cancelled`
+/// reports and is polled every 50 ms; `stdin` is written and closed first when the request asks
+/// for stdin. If the provider overruns the timeout by a minute, Golem cancels the command itself;
+/// if a cancel goes unanswered for 30 seconds, Golem stops waiting.
+pub(crate) fn run_command(
+    provider: &ExecutionProvider,
+    id: &EnvironmentId,
+    request: &ExecRequest,
+    stdin: &[u8],
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Ended, Failed> {
+    let failed = |doing, error| Failed { doing, error };
+    let running = Arc::new(
+        provider
+            .start(id, request)
+            .map_err(|e| failed("start", e))?,
+    );
+    if request.stdin {
+        running
+            .write(stdin)
+            .and_then(|()| running.close_stdin())
+            .map_err(|e| failed("send the prompt to", e))?;
+    }
+    let reader = std::thread::spawn({
+        let running = running.clone();
+        move || {
+            let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+            while let Some((stream, data)) = running.next() {
+                match stream {
+                    Stream::Stdout => stdout.extend(data),
+                    Stream::Stderr => stderr.extend(data),
+                }
+            }
+            (stdout, stderr)
+        }
+    });
+    let overdue = Instant::now() + Duration::from_secs(request.timeout_seconds) + STOP_GRACE;
+    let mut stopped: Option<(Instant, bool)> = None;
+    while !reader.is_finished() {
+        match stopped {
+            None if cancelled() => {
+                let _ = running.cancel();
+                stopped = Some((Instant::now(), true));
+            }
+            None if Instant::now() > overdue => {
+                let _ = running.cancel();
+                stopped = Some((Instant::now(), false));
+            }
+            Some((at, by_user)) if at.elapsed() > CANCEL_GRACE => {
+                // The provider doesn't answer; its reader ends when the provider does.
+                return match by_user {
+                    true => Ok(Ended::Cancelled),
+                    false => Err(failed(
+                        "stop",
+                        Error {
+                            kind: ErrorKind::NoResponse,
+                            message: format!(
+                                "the provider didn't stop the command within {} seconds of its \
+                                 timeout",
+                                (STOP_GRACE + CANCEL_GRACE).as_secs()
+                            ),
+                            retry_after_seconds: None,
+                        },
+                    )),
+                };
+            }
+            _ => {}
+        }
+        std::thread::sleep(POLL);
+    }
+    let (stdout, stderr) = reader.join().unwrap_or_default();
+    let (stdout, stderr) = (
+        String::from_utf8_lossy(&stdout).into_owned(),
+        String::from_utf8_lossy(&stderr).into_owned(),
+    );
+    let ended = match Arc::try_unwrap(running) {
+        Ok(running) => running.wait(),
+        Err(_) => unreachable!("the reader, which held the other reference, has ended"),
+    };
+    match (stopped, ended) {
+        (Some((_, true)), _) => Ok(Ended::Cancelled),
+        (Some((_, false)), _) => Ok(Ended::TimedOut { stdout, stderr }),
+        (None, Ok(code)) => Ok(Ended::Exited {
+            stdout,
+            stderr,
+            code,
+        }),
+        (None, Err(e)) if e.kind == ErrorKind::CommandTimeout => {
+            Ok(Ended::TimedOut { stdout, stderr })
+        }
+        (None, Err(e)) => Err(failed("run", e)),
     }
 }
 

@@ -27,6 +27,11 @@
 //! the user's keys; in the machine only the call's files exist, traffic is limited to the model
 //! API, and the agent's sessions vanish with the branch. Branches copy the warm machine on
 //! write, so nothing one call writes reaches the warm machine or another call.
+//!
+//! When the execution-providers config places tool-using calls on a provider
+//! (`Sandbox::from_placement`), the machines are its environments (`remote_machine`): the call's
+//! files go in and its answer and transcript come out by transfer rather than guest commands, and
+//! Devin's login is the environment's secret rather than a command's environment variable.
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
@@ -36,7 +41,9 @@ use golem_eval::judges::cli::Provider;
 use serde_json::{Map, Value, json};
 
 use super::dataset::Item;
+use super::placement::Placement;
 use super::plan::{Plan, Problem, problem};
+use super::remote_machine;
 use crate::smol::machine::{
     Cancelled, CliMachine, ExecError, ExecOptions, ExecResult, MIN_TOOLS_SMOL_VERSION, Machine,
     MachineSpec, machine_name, smol_executable_at_least,
@@ -65,6 +72,17 @@ pub(crate) const DEVIN_LOGIN: &str = ".local/share/devin/credentials.toml";
 const LOGIN_ENV: &str = "DEVIN_CREDS";
 const LOGIN_SCRIPT: &str = "set -e; umask 077; mkdir -p \"$HOME/.local/share/devin\" /workspace; \
 printf %s \"$DEVIN_CREDS\" > \"$HOME/.local/share/devin/credentials.toml\"";
+/// LOGIN_SCRIPT for a provider's environment, whose `DEVIN_CREDS` is the environment's secret,
+/// never the command's environment, and whose workdir the provider makes.
+const SECRET_LOGIN_SCRIPT: &str = "set -e; umask 077; mkdir -p \"$HOME/.local/share/devin\"; \
+printf %s \"$DEVIN_CREDS\" > \"$HOME/.local/share/devin/credentials.toml\"";
+/// Makes /out in a provider's environment, from `/`: a relative path, so a provider that runs
+/// commands outside the environment's own `/` (the fake) makes it in the environment too.
+const OUT_SCRIPT: &str = "mkdir -p out";
+/// A tool-using call's timeout on a provider when no Smol runtime names one.
+const DEFAULT_PROVIDER_TIMEOUT_SECONDS: u64 = 1800;
+/// A tool-using call's memory on a provider when no Smol runtime names it.
+const DEFAULT_PROVIDER_MEMORY_MIB: u64 = 4096;
 /// The guest's PATH when the runtime sets none; Devin's installer puts it in `~/.local/bin`.
 const GUEST_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 const SKILL: &str = "/skill";
@@ -110,14 +128,27 @@ pub fn configured_runtime() -> Option<Result<SandboxRuntime, String>> {
 }
 
 /// The problems a plan's tool-using steps have with the configured sandbox runtime: there must
-/// be one, it must load, and its image's `executables` must list each step's agent.
+/// be one, it must load, and its image's `executables` must list each step's agent. When the
+/// execution-providers config places tool-using calls on a provider (`placed`), they run from
+/// `tools_image` and need no runtime; one that is set must still load, since its timeout and
+/// guest environment apply.
 pub fn check_runtime(
     plan: &Plan,
     configured: Option<&Result<SandboxRuntime, String>>,
+    placed: bool,
 ) -> Vec<Problem> {
     let steps: Vec<_> = plan.steps.iter().filter(|step| step.tools).collect();
     if steps.is_empty() {
         return Vec::new();
+    }
+    if placed {
+        return match configured {
+            Some(Err(error)) => vec![problem(
+                "invalid_sandbox_runtime",
+                format!("the sandbox runtime tool-using steps run with is unusable: {error}"),
+            )],
+            _ => Vec::new(),
+        };
     }
     let names: Vec<&str> = steps.iter().map(|step| step.name.as_str()).collect();
     match configured {
@@ -194,7 +225,16 @@ pub struct Sandbox {
     /// variables, so no other host secret reaches a machine where an agent runs with tools.
     pub env: BTreeMap<String, String>,
     pub factory: Factory,
+    /// The Mac's stored login, read for the hosts a machine may reach and to redact transcripts;
+    /// it reaches the machine only when `login_by_secret` is false.
     pub login: Login,
+    /// The machines are a provider's environments holding Devin's login as the secret
+    /// `DEVIN_CREDS`, so the command writing it gets no login in its environment.
+    pub login_by_secret: bool,
+    /// The call's files go in and its answer and transcript come out by `write_file` and
+    /// `read_file` alone, which reach a provider's environment however it runs commands, rather
+    /// than by guest commands naming absolute paths.
+    pub files_by_transfer: bool,
     warm: Mutex<BTreeMap<(&'static str, Option<PathBuf>), Slot>>,
 }
 
@@ -241,6 +281,36 @@ impl Sandbox {
                 )?) as Box<dyn Source>)
             }),
             login: Box::new(stored_login),
+            login_by_secret: false,
+            files_by_transfer: false,
+            warm: Mutex::default(),
+        }
+    }
+
+    /// Environments on `placement`'s provider from its `tools_image`, labelled `labels`. A Smol
+    /// runtime, when set, gives the timeout, memory, and guest environment; without one the
+    /// timeout is 30 minutes, the memory 4 GiB, and the environment the image's own. The Mac's
+    /// stored login still gives the hosts and what transcripts redact, but the login itself is
+    /// the provider's secret.
+    pub fn from_placement(
+        placement: &Placement,
+        runtime: Option<&SandboxRuntime>,
+        labels: BTreeMap<String, String>,
+    ) -> Sandbox {
+        let timeout_seconds = runtime.map_or(DEFAULT_PROVIDER_TIMEOUT_SECONDS, |runtime| {
+            runtime.timeout_seconds.max(1) as u64
+        });
+        Sandbox {
+            image: placement.image.clone(),
+            memory_mib: runtime.map_or(DEFAULT_PROVIDER_MEMORY_MIB, |runtime| runtime.memory_mib),
+            timeout_seconds,
+            env: runtime
+                .map(|runtime| runtime.environment_overrides.clone())
+                .unwrap_or_default(),
+            factory: remote_machine::factory(placement, labels, timeout_seconds),
+            login: Box::new(stored_login),
+            login_by_secret: true,
+            files_by_transfer: true,
             warm: Mutex::default(),
         }
     }
@@ -372,8 +442,22 @@ pub enum VmError {
 
 /// The item's JSON and its context files, as one archive the machine unpacks into /in.
 fn inputs(item: &Item) -> Result<Vec<u8>, String> {
+    let files = input_files(item)?;
+    let entries: Vec<tar::Entry> = files
+        .iter()
+        .map(|(path, text)| tar::Entry {
+            path,
+            content: text.as_bytes(),
+            mode: 0o644,
+        })
+        .collect();
+    Ok(tar::write(&entries))
+}
+
+/// The item's JSON and its context files, each with its path under /in.
+fn input_files(item: &Item) -> Result<Vec<(String, String)>, String> {
     let fields = serde_json::to_string_pretty(&item.fields).map_err(|error| error.to_string())?;
-    let mut files = vec![(format!("items/{}.json", item.id), fields.as_str())];
+    let mut files = vec![(format!("items/{}.json", item.id), fields)];
     for (relative, text) in &item.context {
         let plain = Path::new(relative)
             .components()
@@ -384,17 +468,9 @@ fn inputs(item: &Item) -> Result<Vec<u8>, String> {
                  copied into the machine"
             ));
         }
-        files.push((relative.clone(), text.as_str()));
+        files.push((relative.clone(), text.clone()));
     }
-    let entries: Vec<tar::Entry> = files
-        .iter()
-        .map(|(path, text)| tar::Entry {
-            path,
-            content: text.as_bytes(),
-            mode: 0o644,
-        })
-        .collect();
-    Ok(tar::write(&entries))
+    Ok(files)
 }
 
 /// One try's answer, with the agent's ATIF transcript whenever the agent ran and wrote one,
@@ -557,20 +633,42 @@ fn prepare(
     let setup = |command: Vec<String>, env: BTreeMap<String, String>, what: &str| {
         setup(machine, call, command, env, what)
     };
-    machine
-        .write_file(INPUT_ARCHIVE, inputs, Some(0o600), call.cancelled)
-        .map_err(|failure| transfer_failure(failure, "copying the call's files in"))?;
-    let unpacked = setup(
-        shell(UNPACK_SCRIPT, &[INPUT_ARCHIVE]),
-        sandbox.env.clone(),
-        "unpacking the call's files",
-    )?;
-    if unpacked.exit_code != 0 {
-        return Err(VmError::Failed(format!(
-            "the call's files could not be unpacked in the machine (exit {}): {}",
-            unpacked.exit_code,
-            tail(&unpacked)
-        )));
+    if sandbox.files_by_transfer {
+        // Each file goes to its place in /in, whose folders the provider makes.
+        for (path, content) in input_files(call.item).map_err(VmError::Failed)? {
+            machine
+                .write_file(
+                    &format!("/in/{path}"),
+                    content.as_bytes(),
+                    Some(0o644),
+                    call.cancelled,
+                )
+                .map_err(|failure| transfer_failure(failure, "copying the call's files in"))?;
+        }
+        let made = setup(shell(OUT_SCRIPT, &[]), sandbox.env.clone(), "making /out")?;
+        if made.exit_code != 0 {
+            return Err(VmError::Failed(format!(
+                "/out could not be made in the machine (exit {}): {}",
+                made.exit_code,
+                tail(&made)
+            )));
+        }
+    } else {
+        machine
+            .write_file(INPUT_ARCHIVE, inputs, Some(0o600), call.cancelled)
+            .map_err(|failure| transfer_failure(failure, "copying the call's files in"))?;
+        let unpacked = setup(
+            shell(UNPACK_SCRIPT, &[INPUT_ARCHIVE]),
+            sandbox.env.clone(),
+            "unpacking the call's files",
+        )?;
+        if unpacked.exit_code != 0 {
+            return Err(VmError::Failed(format!(
+                "the call's files could not be unpacked in the machine (exit {}): {}",
+                unpacked.exit_code,
+                tail(&unpacked)
+            )));
+        }
     }
     let found = setup(
         shell("command -v \"$1\" >/dev/null", &[DEVIN]),
@@ -583,9 +681,18 @@ fn prepare(
              list it in the runtime's executables"
         )));
     }
-    let mut env = sandbox.env.clone();
-    env.insert(LOGIN_ENV.into(), login.into());
-    let signed_in = setup(shell(LOGIN_SCRIPT, &[]), env, "writing Devin's login")?;
+    let signed_in = if sandbox.login_by_secret {
+        // The environment holds the login as its secret; no command's environment carries it.
+        setup(
+            shell(SECRET_LOGIN_SCRIPT, &[]),
+            sandbox.env.clone(),
+            "writing Devin's login",
+        )?
+    } else {
+        let mut env = sandbox.env.clone();
+        env.insert(LOGIN_ENV.into(), login.into());
+        setup(shell(LOGIN_SCRIPT, &[]), env, "writing Devin's login")?
+    };
     if signed_in.exit_code != 0 {
         return Err(VmError::Failed(format!(
             "Devin's login could not be written in the machine (exit {}): {}",
@@ -647,14 +754,18 @@ fn agent(sandbox: &Sandbox, call: &Call, machine: &dyn Machine, name: &str, logi
         ));
         return (Err(failed), transcript);
     }
-    let answer = setup(
-        machine,
-        call,
-        shell(FILE_CHECK, &[ANSWER]),
-        sandbox.env.clone(),
-        "checking /out/answer.json",
-    )
-    .and_then(|checked| read_answer(machine, checked.stdout.trim(), call.cancelled));
+    let answer = if sandbox.files_by_transfer {
+        read_answer_by_transfer(machine, call.cancelled)
+    } else {
+        setup(
+            machine,
+            call,
+            shell(FILE_CHECK, &[ANSWER]),
+            sandbox.env.clone(),
+            "checking /out/answer.json",
+        )
+        .and_then(|checked| read_answer(machine, checked.stdout.trim(), call.cancelled))
+    };
     (answer, transcript)
 }
 
@@ -668,19 +779,25 @@ fn read_transcript(
     machine: &dyn Machine,
     login: &str,
 ) -> Option<Value> {
-    let what = "checking the transcript";
-    let checked = setup(
-        machine,
-        call,
-        shell(FILE_CHECK, &[TRANSCRIPT]),
-        sandbox.env.clone(),
-        what,
-    );
-    let size: u64 = checked.ok()?.stdout.trim().parse().ok()?;
-    if size > MAX_TRANSCRIPT_BYTES {
+    if !sandbox.files_by_transfer {
+        let what = "checking the transcript";
+        let checked = setup(
+            machine,
+            call,
+            shell(FILE_CHECK, &[TRANSCRIPT]),
+            sandbox.env.clone(),
+            what,
+        );
+        let size: u64 = checked.ok()?.stdout.trim().parse().ok()?;
+        if size > MAX_TRANSCRIPT_BYTES {
+            return None;
+        }
+    }
+    // A transfer reads only a plain file, and at most 64 MiB, a provider's limit.
+    let bytes = machine.read_file(TRANSCRIPT, call.cancelled).ok()?;
+    if bytes.len() as u64 > MAX_TRANSCRIPT_BYTES {
         return None;
     }
-    let bytes = machine.read_file(TRANSCRIPT, call.cancelled).ok()?;
     let mut transcript = serde_json::from_slice(&bytes).ok()?;
     redact(&mut transcript, &login_secrets(login));
     Some(transcript)
@@ -734,6 +851,26 @@ fn unfenced(text: &str) -> &str {
     text
 }
 
+/// The answer the agent wrote, read by transfer: `read_file` takes only a plain file, so a
+/// symlink, a folder, or nothing there is unusable, as is a file over 1 MiB or anything but one
+/// JSON object.
+fn read_answer_by_transfer(
+    machine: &dyn Machine,
+    cancelled: Cancelled,
+) -> Result<Map<String, Value>, VmError> {
+    let unusable = |why: &str| VmError::Unusable(why.to_string());
+    let bytes = machine
+        .read_file(ANSWER, cancelled)
+        .map_err(|failure| match failure {
+            Failure::Cancelled => VmError::Cancelled,
+            other => unusable(&format!("/out/answer.json could not be read: {other}")),
+        })?;
+    if bytes.len() as u64 > MAX_ANSWER_BYTES {
+        return Err(unusable("/out/answer.json is over 1 MiB"));
+    }
+    parse_answer(&bytes)
+}
+
 /// The answer the agent wrote, given what `FILE_CHECK` printed: a plain file (a symlink is
 /// never followed), at most 1 MiB, holding one JSON object.
 fn read_answer(
@@ -758,10 +895,17 @@ fn read_answer(
             Failure::Cancelled => VmError::Cancelled,
             other => unusable(&format!("/out/answer.json could not be read: {other}")),
         })?;
-    let text = String::from_utf8_lossy(&bytes);
+    parse_answer(&bytes)
+}
+
+/// The one JSON object /out/answer.json holds, fenced or not.
+fn parse_answer(bytes: &[u8]) -> Result<Map<String, Value>, VmError> {
+    let text = String::from_utf8_lossy(bytes);
     match serde_json::from_str(unfenced(&text)) {
         Ok(Value::Object(answer)) => Ok(answer),
-        _ => Err(unusable("/out/answer.json is not one JSON object")),
+        _ => Err(VmError::Unusable(
+            "/out/answer.json is not one JSON object".into(),
+        )),
     }
 }
 
@@ -893,6 +1037,12 @@ mod tests {
             } else if script == LOGIN_SCRIPT {
                 guest.write(GUEST_LOGIN, &env[LOGIN_ENV]);
                 Ok(exited(0, ""))
+            } else if script == SECRET_LOGIN_SCRIPT {
+                // A provider's environment holds the login as its own secret.
+                guest.write(GUEST_LOGIN, "the environment's secret");
+                Ok(exited(0, ""))
+            } else if script == OUT_SCRIPT {
+                Ok(exited(0, ""))
             } else if script == FILE_CHECK {
                 let path = &command[4];
                 let found = if guest.links.contains(path) {
@@ -995,6 +1145,8 @@ mod tests {
             .collect(),
             factory,
             login: Box::new(|_| Ok(LOGIN.to_string())),
+            login_by_secret: false,
+            files_by_transfer: false,
             warm: Mutex::default(),
         };
         World {
@@ -1066,6 +1218,51 @@ mod tests {
     fn deletes(world: &World) -> usize {
         let log = world.log.lock().unwrap();
         log.iter().filter(|line| line.ends_with(" delete")).count()
+    }
+
+    #[test]
+    fn on_a_provider_no_command_gets_the_login_and_files_move_by_transfer_alone() {
+        let fixture = fixture();
+        let mut world = world(&[], |guest: &mut Guest, _: &str| {
+            assert_eq!(guest.text(GUEST_LOGIN).unwrap(), "the environment's secret");
+            assert!(
+                guest
+                    .text("/in/items/i1.json")
+                    .unwrap()
+                    .contains("Should we ship?")
+            );
+            assert_eq!(
+                guest.text("/in/context/thread.txt").unwrap(),
+                "Earlier messages"
+            );
+            guest.write(TRANSCRIPT, r#"{"steps": ["s3cret-login"]}"#);
+            guest.write(ANSWER, r#"{"reply": "Ship it."}"#);
+            Ok(exited(0, ""))
+        });
+        world.sandbox.login_by_secret = true;
+        world.sandbox.files_by_transfer = true;
+        let never = || false;
+        let (answer, transcript) = run(&world.sandbox, &call(&fixture, &never));
+        assert_eq!(answer.unwrap()["reply"], "Ship it.");
+        // The Mac's login still redacts the transcript.
+        assert_eq!(transcript.unwrap(), json!({"steps": ["[redacted]"]}));
+        let execs = world.execs.lock().unwrap();
+        for (command, env) in execs.iter() {
+            assert!(!env.contains_key(LOGIN_ENV), "{command:?}");
+            assert!(
+                !command
+                    .iter()
+                    .any(|arg| arg == UNPACK_SCRIPT || arg == FILE_CHECK),
+                "{command:?}"
+            );
+        }
+        let scripts: Vec<&str> = execs
+            .iter()
+            .filter(|(command, _)| command[0] == "/bin/sh")
+            .map(|(command, _)| command[2].as_str())
+            .collect();
+        assert!(scripts.contains(&SECRET_LOGIN_SCRIPT), "{scripts:?}");
+        assert!(scripts.contains(&OUT_SCRIPT), "{scripts:?}");
     }
 
     #[test]
@@ -1544,7 +1741,7 @@ mod tests {
     #[test]
     fn tool_using_steps_need_a_runtime_whose_image_has_their_agent() {
         let codes = |plan: &Plan, configured: Option<&Result<SandboxRuntime, String>>| {
-            check_runtime(plan, configured)
+            check_runtime(plan, configured, false)
                 .into_iter()
                 .map(|found| found.code)
                 .collect::<Vec<_>>()
@@ -1561,6 +1758,22 @@ mod tests {
         );
         assert!(codes(&tools, Some(&Ok(runtime(&["codex", "devin"])))).is_empty());
         assert!(codes(&plan(false), None).is_empty());
+    }
+
+    #[test]
+    fn tool_using_steps_on_a_provider_need_no_runtime_but_a_set_one_must_load() {
+        let codes = |configured: Option<&Result<SandboxRuntime, String>>| {
+            check_runtime(&plan(true), configured, true)
+                .into_iter()
+                .map(|found| found.code)
+                .collect::<Vec<_>>()
+        };
+        assert!(codes(None).is_empty());
+        assert!(codes(Some(&Ok(runtime(&["codex"])))).is_empty());
+        assert_eq!(
+            codes(Some(&Err("no such file".into()))),
+            ["invalid_sandbox_runtime"]
+        );
     }
 
     #[test]
