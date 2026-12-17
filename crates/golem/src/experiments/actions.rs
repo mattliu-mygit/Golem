@@ -12,8 +12,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+use super::plan::Plan;
 use super::store::{Experiment, ExperimentStore, new_id};
-use super::{Checked, cost};
+use super::{Checked, cost, placement};
 use crate::confirm;
 use crate::db::StoreError;
 use crate::failure::{Failure, Result, configuration, refused};
@@ -135,10 +136,13 @@ fn listed(problems: &[super::plan::Problem]) -> String {
         .join("; ")
 }
 
-/// What the checked plan's calls may spend (`cost::estimate`).
+/// What the checked plan's calls may spend (`cost::estimate`), and where they run.
 fn estimate(store: &ExperimentStore, checked: &Checked) -> Result<cost::Estimate> {
     let past = store.past_output_tokens().map_err(refusal)?;
-    Ok(cost::estimate(checked, &past, cost::prices()))
+    let mut estimate = cost::estimate(checked, &past, cost::prices());
+    let places = placement::where_kinds_run(&checked.plan);
+    cost::name_places(&mut estimate, &checked.plan, &places);
+    Ok(estimate)
 }
 
 /// `experiment-new` and `experiment-plan`'s answer: the plan, every problem `check` finds in it
@@ -727,7 +731,17 @@ pub fn resume(path: &Path, id: &str, flags: &confirm::Flags) -> Result<Option<Va
                     *done.entry(step.to_string()).or_default() += 1;
                 }
             }
-            json!(cost::remaining(&started, &done))
+            let mut remaining = cost::remaining(&started, &done);
+            // The calls left run where the config places them now.
+            let plan = match &found.pinned_plan {
+                None => &found.plan,
+                Some(pinned) => &pinned["plan"],
+            };
+            if let Ok(plan) = Plan::parse(plan) {
+                let places = placement::where_kinds_run(&plan);
+                cost::name_places(&mut remaining, &plan, &places);
+            }
+            json!(remaining)
         }
         None => Value::Null,
     };

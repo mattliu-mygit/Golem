@@ -49,6 +49,18 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// Every kind, in the order estimates name them.
+    pub const ALL: [Kind; 3] = [Kind::Draft, Kind::Judge, Kind::Tool];
+
+    /// The kind's calls, as an estimate names them.
+    pub fn plural(self) -> &'static str {
+        match self {
+            Kind::Draft => "drafts",
+            Kind::Judge => "judges",
+            Kind::Tool => "tool-using calls",
+        }
+    }
+
     /// The setting naming where calls of this kind run.
     pub fn config_key(self) -> &'static str {
         match self {
@@ -198,11 +210,52 @@ pub fn placements(plan: &Plan) -> Result<BTreeMap<Kind, Placement>, String> {
 pub fn places(kind: Kind) -> Result<bool, String> {
     let config = Config::load()
         .map_err(|error| format!("The eevee config can't be read: {}", error.message))?;
-    let setting = format!("[{PRODUCT}] {}", kind.config_key());
+    Ok(provider_for(&config, kind)?.is_some())
+}
+
+/// Where each kind of call `plan` uses runs, read without starting a provider: the name of the
+/// provider the config names for it, or `None` on this Mac. The error names the unreadable config
+/// or setting.
+pub fn where_kinds_run(plan: &Plan) -> Result<BTreeMap<Kind, Option<String>>, String> {
+    let config = Config::load()
+        .map_err(|error| format!("The eevee config can't be read: {}", error.message))?;
+    plan.steps
+        .iter()
+        .map(Kind::of)
+        .collect::<BTreeSet<Kind>>()
+        .into_iter()
+        .map(|kind| Ok((kind, provider_for(&config, kind)?.map(|spec| spec.name))))
+        .collect()
+}
+
+/// Every provider the config names for any kind of Golem call, each once, read without starting
+/// it: the providers whose environments the daemon's start sweeps. The error names the
+/// unreadable config or setting.
+pub fn golem_providers() -> Result<Vec<ProviderSpec>, String> {
+    let config = Config::load()
+        .map_err(|error| format!("The eevee config can't be read: {}", error.message))?;
+    let mut providers: Vec<ProviderSpec> = Vec::new();
+    for kind in Kind::ALL {
+        if let Some(spec) = provider_for(&config, kind)?
+            && !providers.iter().any(|known| known.name == spec.name)
+        {
+            providers.push(spec);
+        }
+    }
+    Ok(providers)
+}
+
+/// The provider `config` names for `kind`, or `None` when its calls run on this Mac.
+fn provider_for(config: &Config, kind: Kind) -> Result<Option<ProviderSpec>, String> {
     config
         .provider_for(PRODUCT, kind.config_key())
-        .map(|spec| spec.is_some())
-        .map_err(|error| format!("{setting} is unusable: {}", error.message))
+        .map_err(|error| {
+            format!(
+                "[{PRODUCT}] {} is unusable: {}",
+                kind.config_key(),
+                error.message
+            )
+        })
 }
 
 /// Starts the provider `spec` names and checks it can run Golem's calls: a network

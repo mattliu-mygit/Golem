@@ -230,8 +230,10 @@ They then ignore the Smol runtime, set or not. Each call runs through eevee, as 
 `full` in an environment of its own made from `tools_image`, which may reach only Devin's hosts
 (and the servers the Mac's Devin login names), with the skill read-only at `/skill`, only its
 item's files, read-only, at `/in`, and an empty `/out` for its answer, and is deleted when the
-call ends. Each call may run 30 minutes with 4 GiB of memory, in the image's own
-environment. Devin's login is the provider secret `DEVIN_CREDS`. Golem gets a call's transcript, answer,
+call ends. Each call may run 30 minutes, which covers creating the environment, signing in, and
+sending its files as well as Devin's run, with 4 GiB of memory, in the image's own environment.
+A transcript, answer, or output file over 64 MiB fails the call, since eevee reads back no file
+larger. Devin's login is the provider secret `DEVIN_CREDS`. Golem gets a call's transcript, answer,
 and agent output, or a draft's Devin export, only as perl in the environment prints them
 without that login, so it never leaves the environment; both images have perl.
 `sandbox/tools.Dockerfile` builds the image:
@@ -240,6 +242,19 @@ without that login, so it never leaves the environment; both images have perl.
 docker buildx build --platform linux/amd64 -f sandbox/tools.Dockerfile \
   -t <registry>/golem-tools:<tag> --push sandbox
 ```
+
+A kind with no setting, or set to `local`, runs on the Mac. An experiment's cost estimate says
+where each kind of call runs, such as "drafts and judges on coreweave, tool-using calls on this
+Mac", and gives no dollar figure for what the provider charges for its environments' time.
+
+A call deletes its environment when it ends. One whose provider or daemon died mid-call keeps
+running until its lifetime ends, so the daemon's start deletes the environments an earlier daemon
+serving the same run database left: on each provider the config names for a kind of Golem call, it
+lists the environments labeled with that database's `owner` tag and `product=golem` and deletes
+each. Other owners' and products' environments are left alone. The daemon claims no experiment
+until the lists are read (each provider has 10 seconds to list), so they never name an environment
+of its own calls; chats start at once. A provider that fails to start, list, or delete is logged
+to the daemon's stderr and the daemon serves anyway.
 
 ## Releases
 
@@ -264,6 +279,12 @@ gh release create v<version> --verify-tag --title "Golem <version>" --generate-n
 steps if Actions are turned back on.
 
 ## Development
+
+Golem builds against eevee, which runs its CLIs and provider calls, as a path dependency on a
+checkout at `~/repos/rust-eevee` beside this one (`crates/golem/Cargo.toml` names
+`../../../repos/rust-eevee`), until it is a git dependency pinned by revision. eevee is public at
+[github.com/mattliu-mygit/rust-eevee](https://github.com/mattliu-mygit/rust-eevee); clone it there
+before building, including for `scripts/build-release`.
 
 Run Rust checks from the repository root:
 

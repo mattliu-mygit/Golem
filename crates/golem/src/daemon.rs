@@ -11,7 +11,8 @@
 //!   on `<db>.daemon-lock`, which the OS drops even on SIGKILL.
 //! - At start, experiments an earlier daemon claimed go back to the queue: each of their calls is
 //!   recorded as it ends, so only the calls that hadn't succeeded run again. A chat turn an
-//!   earlier daemon ran ends with an error, since its harness stopped with it.
+//!   earlier daemon ran ends with an error, since its harness stopped with it. Smol machines and
+//!   provider environments an earlier daemon serving this database left behind are deleted.
 //! - An experiment cancelled in the database gets its cancel token within one poll; its CLI and
 //!   machine processes are stopped.
 //! - Every commit by anyone touches `<state>/runs-changed`, which Prompting Time watches.
@@ -36,6 +37,9 @@ use crate::experiments::{self, store::ExperimentStore};
 use crate::failure::{Failure, Result, configuration};
 
 const POLL: Duration = Duration::from_millis(250);
+/// How long a provider may take to list leftover environments, which experiments wait for at the
+/// daemon's start; the deletes then take the provider's own deadlines.
+const SWEEP_LIST_DEADLINE: Duration = Duration::from_secs(10);
 const MAX_EXPERIMENTS: usize = 3;
 
 static STOP: AtomicBool = AtomicBool::new(false);
@@ -176,13 +180,22 @@ struct Daemon {
     flights: HashMap<String, Flight>,
     /// Chat hosts by chat ID.
     hosts: HashMap<String, Host>,
+    /// Whether the start's sweep has read its lists of leftover environments; no experiment is
+    /// claimed before.
+    listed: Arc<AtomicBool>,
 }
 
 impl Daemon {
-    /// Claims each waiting experiment, oldest first, while fewer than MAX_EXPERIMENTS run; then
-    /// each chat with a message waiting for a host.
+    /// Claims each waiting experiment, oldest first, while fewer than MAX_EXPERIMENTS run, once
+    /// the start's sweep has listed leftover environments; then each chat with a message waiting
+    /// for a host.
     fn claim_waiting(&mut self) {
-        for id in self.experiments.list_waiting().unwrap_or_default() {
+        let experiments = if self.listed.load(Ordering::SeqCst) {
+            self.experiments.list_waiting().unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        for id in experiments {
             if self.flights.len() >= MAX_EXPERIMENTS {
                 break;
             }
@@ -323,6 +336,69 @@ fn remove_leftover_machines() {
     });
 }
 
+/// Deletes the provider environments an earlier daemon serving this database left behind, on
+/// every provider the eevee config names for a Golem kind of call. A call deletes its
+/// environment when it ends, but one whose provider or daemon died mid-call leaves it running
+/// until its lifetime ends. Only environments labeled with this database's owner tag and
+/// `product=golem` are touched, never another owner's or product's. It runs beside serving and
+/// sets `listed` once every provider's list is read (or failed); the daemon claims no experiment
+/// before then, so a list never names an environment of this daemon's own calls, while chats,
+/// which use no provider, start at once. A provider that won't start, list, or delete is logged
+/// and skipped.
+fn remove_leftover_environments(listed: Arc<AtomicBool>) {
+    use eevee_sandbox::client::{Deadlines, Provider};
+    std::thread::spawn(move || {
+        let providers = match experiments::placement::golem_providers() {
+            Ok(providers) => providers,
+            Err(error) => {
+                eprintln!("golem daemon: can't sweep leftover environments: {error}");
+                Vec::new()
+            }
+        };
+        let labels = std::collections::BTreeMap::from([
+            (
+                "owner".to_string(),
+                crate::smol::machine::owner().to_string(),
+            ),
+            ("product".to_string(), "golem".to_string()),
+        ]);
+        let mut leftovers = Vec::new();
+        for spec in providers {
+            let name = spec.name;
+            let found = Provider::spawn(&spec.command, &spec.options, &[]).and_then(|provider| {
+                let provider = provider.with_deadlines(Deadlines {
+                    cleanup: SWEEP_LIST_DEADLINE,
+                    ..Deadlines::default()
+                });
+                let found = provider.list(&labels)?;
+                Ok((provider.with_deadlines(Deadlines::default()), found))
+            });
+            match found {
+                Ok((_, found)) if found.is_empty() => {}
+                Ok((provider, found)) => leftovers.push((name, provider, found)),
+                Err(error) => eprintln!(
+                    "golem daemon: provider {name}: can't sweep leftover environments: {error}"
+                ),
+            }
+        }
+        listed.store(true, Ordering::SeqCst);
+        for (name, provider, found) in leftovers {
+            for environment in found {
+                let id = &environment.id.0;
+                match provider.delete(&environment.id) {
+                    Ok(()) => eprintln!(
+                        "golem daemon: deleted leftover environment {id} on provider {name}"
+                    ),
+                    Err(error) => eprintln!(
+                        "golem daemon: deleting leftover environment {id} on provider {name}: \
+                         {error}"
+                    ),
+                }
+            }
+        }
+    });
+}
+
 /// Re-executes this program with its own arguments, keeping its process ID and so the lock.
 fn reexec() -> Failure {
     use std::os::unix::process::CommandExt;
@@ -363,6 +439,8 @@ fn serve(db: &Path) -> Result<bool> {
     crate::smol::machine::own_machines_for(db);
     recover(&experiment_store, &chats);
     remove_leftover_machines();
+    let listed = Arc::new(AtomicBool::new(false));
+    remove_leftover_environments(listed.clone());
     let watcher = Connection::open(db)?;
     watcher.busy_timeout(Duration::from_millis(5000))?;
     let mut daemon = Daemon {
@@ -371,6 +449,7 @@ fn serve(db: &Path) -> Result<bool> {
         instance: new_instance(),
         flights: HashMap::new(),
         hosts: HashMap::new(),
+        listed,
     };
     eprintln!(
         "golem daemon: serving {} as {}",
@@ -378,6 +457,7 @@ fn serve(db: &Path) -> Result<bool> {
         daemon.instance
     );
     let mut seen: Option<i64> = None;
+    let mut was_listed = false;
     loop {
         if STOP.load(Ordering::SeqCst) {
             for flight in daemon.flights.values_mut() {
@@ -396,7 +476,10 @@ fn serve(db: &Path) -> Result<bool> {
             .query_row("PRAGMA data_version", [], |row| row.get(0))
             .ok();
         let ended = daemon.propagate_cancels(&watcher);
-        if version != seen || ended > 0 {
+        // The experiments waiting while the sweep listed are claimed once it has.
+        let now_listed = !was_listed && daemon.listed.load(Ordering::SeqCst);
+        was_listed |= now_listed;
+        if version != seen || ended > 0 || now_listed {
             if seen.is_some() && version != seen {
                 let _ = crate::notify_runs_changed();
             }

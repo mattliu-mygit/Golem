@@ -447,9 +447,11 @@ fn kinds_naming_the_same_provider_share_one_provider_process() {
         script.display().to_string()
     ));
     world.run(&world.plan(), &[("EEVEE_CONFIG", config.to_str().unwrap())]);
+    // One start for the daemon's sweep of leftover environments, then one the experiment's draft
+    // and judge calls share.
     assert_eq!(
         std::fs::read_to_string(&starts).unwrap_or_default(),
-        "start\n",
+        "start\nstart\n",
         "{}",
         world.column("error")
     );

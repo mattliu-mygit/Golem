@@ -13,7 +13,7 @@ flowchart LR
     U["User"] --> C["Hill climbs chat (ACP agent)"]
     C -->|"experiment-* actions"| E["Experiment: dataset, arm skills, plan"]
     E --> D["Daemon: pilot, then every item × arm × step"]
-    D --> M["Model calls through local CLIs (Smol machine when tools: true)"]
+    D --> M["Model calls through eevee: local CLIs (Smol machine when tools: true), or a provider's environments"]
     M --> R["Judged rows, paired bootstrap, verdict, leaderboard"]
     R --> C
     R --> I["skill-install (confirmed, with backup)"]
@@ -49,6 +49,14 @@ Golem neither reads nor writes the CoreWeave Evaluations service.
   `"tools": true` runs each call in a copy-on-write branch of a warm Smol machine that sees only the
   call's files and reaches only its provider's API hosts and the servers its stored login names in `api_server_url`,
   `devin_webapp_host`, and `devin_api_url`.
+- **Where calls run**: each kind of experiment call (drafts, judges, tool-using calls) runs on the
+  Mac unless the eevee config names an execution provider for it, which then runs each call in an
+  environment of its own made from Golem's image and deleted when the call ends. Golem runs every
+  CLI, environment, and chat session through eevee (`github.com/mattliu-mygit/rust-eevee`). An
+  experiment's estimate says where each kind runs and puts no price on a provider's environment
+  time. Environments carry the run database's `owner` tag and `product=golem`, so the daemon's
+  start deletes the ones an earlier daemon's dead calls left, and only those, before it claims any
+  experiment.
 - **Chats** are ACP sessions with the agent the `chat_harness` setting names; the agent drives
   experiments with the `hill-climb` skill, and `experiment-new` links the experiments it creates to
   the chat.
@@ -65,6 +73,8 @@ Golem neither reads nor writes the CoreWeave Evaluations service.
 - The page is sandboxed and acts only through the manifest's actions.
 - Experiment steps' CLIs run with only platform essentials and stored credential locations, with
   tools denied, except tool-using steps, which run inside a Smol machine instead.
+  On a provider, a call's CLI signs in from the provider's secret, never the Mac's login, and its
+  output comes back only through eevee's redaction of that login.
 - A chat's agent works with its own tools and sign-in in its chat folder and asks in the chat
   before anything its mode doesn't allow.
 - Judges are models: a verdict says how sure the comparison is over the items run, not that the

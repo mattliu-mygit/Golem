@@ -32,7 +32,10 @@ architecture, or tradeoffs are genuinely complex or the user requests one.
 Golem is one Rust binary, `libexec/golem` (crate `crates/golem`), which
 `bin/golem` and `bin/golem-run` run; `crates/eval` is its library (canonical
 JSON, the CLI clients experiment steps call, token counting, and the hill-climb
-statistics). Use the lockfiles rather than ad hoc installs:
+statistics). It builds against eevee, which runs every CLI call, provider environment, and chat
+session, as a path dependency on a checkout at `~/repos/rust-eevee`
+(github.com/mattliu-mygit/rust-eevee, public) until it is a git dependency pinned by revision.
+Use the lockfiles rather than ad hoc installs:
 
 ```bash
 cargo build --release --locked && mkdir -p libexec && install -m 755 target/release/golem libexec/golem
@@ -178,6 +181,10 @@ Commands exit 2 on a configuration error and 1 on any other error.
   them, so the page or agent reads the experiment again.
 - Never run a real provider login command in tests; use fake CLIs on a temporary
   `PATH`. Starting a real `codex login` deletes the user's Codex login.
+- Tests that place calls on an execution provider point `EEVEE_CONFIG` at a config in their
+  temporary folder whose provider command is `golem-fake-provider` (`src/bin`, eevee-sandbox's
+  fake provider, feature `fake`), with its state in `FAKE_PROVIDER_STATE`; never a real provider.
+  Their `PATH` holds only stand-in CLIs and `/usr/bin:/bin`.
 
 ## Code conventions
 
@@ -222,7 +229,13 @@ Commands exit 2 on a configuration error and 1 on any other error.
   environment (a Devin export, a tool call's transcript, answer, and output, which goes to
   files there rather than streaming) comes only through eevee's redaction there, which reads
   each file once and prints it without the login, never by `get`, and a path holding anything
-  but a plain file fails the call. Golem makes no snapshot on a provider.
+  but a plain file, or a file over eevee's 64 MiB cap, fails the call. Golem makes no snapshot
+  on a provider. Every environment carries the labels `owner` (the run database's tag),
+  `product=golem`, `experiment`, `kind`, and `job`; the daemon's start deletes the ones labeled
+  with its owner and product on every provider the config names for Golem
+  (`daemon::remove_leftover_environments`), listing them before it claims any experiment so it
+  never deletes its own calls' environments. Estimates say where each kind of call runs, with
+  no dollar figure for a provider's environment time.
   Cursor's `agent`, for experiment steps only, runs `agent -p` in read-only ask
   mode with auto-update off and a `HOME` and empty workspace of the call's own: the home links only
   Cursor's stored login and holds the user's `cli-config.json` with permissions

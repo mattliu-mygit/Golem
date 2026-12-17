@@ -16,6 +16,10 @@
 //!                  get none
 //! ```
 //!
+//! When the eevee config places a kind of call on a provider, the summary also says where each
+//! kind runs (`name_places`); what a provider charges for its environments' time has no dollar
+//! figure.
+//!
 //! It is a rough guide, never a limit: nothing refuses or stops a run over it. Only Claude
 //! reports usage (`judges::cli::reported_usage`), so past runs sharpen the output estimate and
 //! show an actual only for Claude steps.
@@ -30,6 +34,7 @@ use serde_json::{Map, Value};
 
 use super::Checked;
 use super::dataset::Item;
+use super::placement::Kind;
 use super::plan::{Plan, Step, placeholders};
 use super::prompts;
 
@@ -381,9 +386,7 @@ pub fn estimate(checked: &Checked, past: &Past, prices: &Value) -> Estimate {
         };
         if step.tools {
             estimate.output_basis = "not estimated".into();
-            estimate.billing = "uses tools: an agent in a Smol machine takes as many turns as it \
-                                needs, so its tokens aren't estimated; billed by Devin in ACUs"
-                .into();
+            estimate.billing = tool_billing("a Smol machine");
             steps.push(estimate);
             continue;
         }
@@ -446,6 +449,94 @@ pub fn estimate(checked: &Checked, past: &Past, prices: &Value) -> Estimate {
         );
     }
     finish(steps, assumptions)
+}
+
+/// Says in `estimate` where each kind of call `plan` uses runs, given `places` from
+/// [`placement::where_kinds_run`]: when any kind runs on a provider, the summary ends by naming
+/// each kind's place ("drafts and judges on coreweave") and that the providers' environment time
+/// isn't estimated, and a tool-using step's billing names where its agent runs, so a resume's
+/// estimate follows the config as it is now. With every call on this Mac it changes nothing; an
+/// unreadable config is named instead.
+pub fn name_places(
+    estimate: &mut Estimate,
+    plan: &Plan,
+    places: &Result<BTreeMap<Kind, Option<String>>, String>,
+) {
+    let places = match places {
+        Ok(places) => places,
+        Err(error) => {
+            estimate
+                .summary
+                .push_str(&format!(" Where calls run is unknown: {error}"));
+            return;
+        }
+    };
+    if let Some(place) = places.get(&Kind::Tool) {
+        let place = match place {
+            Some(provider) => format!("an environment on {provider}"),
+            None => "a Smol machine".into(),
+        };
+        for step in &mut estimate.steps {
+            if plan.steps.iter().any(|s| s.name == step.step && s.tools) {
+                step.billing = tool_billing(&place);
+            }
+        }
+    }
+    if let Some(sentence) = places_sentence(places) {
+        estimate.summary.push(' ');
+        estimate.summary.push_str(&sentence);
+    }
+}
+
+/// "Where calls run: …", naming each kind's place, or `None` when every kind runs on this Mac.
+fn places_sentence(places: &BTreeMap<Kind, Option<String>>) -> Option<String> {
+    let mut providers: Vec<&str> = Vec::new();
+    for name in places.values().flatten() {
+        if !providers.contains(&name.as_str()) {
+            providers.push(name);
+        }
+    }
+    if providers.is_empty() {
+        return None;
+    }
+    // Each place with its kinds, in the order the kinds first name it.
+    let mut groups: Vec<(&str, Vec<&str>)> = Vec::new();
+    for (kind, place) in places {
+        let place = place.as_deref().unwrap_or("this Mac");
+        match groups.iter_mut().find(|(known, _)| *known == place) {
+            Some((_, kinds)) => kinds.push(kind.plural()),
+            None => groups.push((place, vec![kind.plural()])),
+        }
+    }
+    let groups: Vec<String> = groups
+        .into_iter()
+        .map(|(place, kinds)| format!("{} on {place}", listed(&kinds)))
+        .collect();
+    let charges = match providers.as_slice() {
+        [one] => format!("what {one} charges for its environments' time isn't estimated"),
+        _ => "what the providers charge for their environments' time isn't estimated".into(),
+    };
+    Some(format!(
+        "Where calls run: {}; {charges}.",
+        groups.join(", ")
+    ))
+}
+
+/// "a", "a and b", "a, b and c".
+fn listed(words: &[&str]) -> String {
+    match words.split_last() {
+        Some((last, [])) => last.to_string(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        None => String::new(),
+    }
+}
+
+/// A tool-using step's billing: its agent runs in `place`.
+fn tool_billing(place: &str) -> String {
+    format!(
+        "uses tools: an agent in {place} takes as many turns as it needs, so its tokens aren't \
+         estimated; billed by Devin in ACUs"
+    )
 }
 
 /// The CLI providers that bill outside API prices, and who bills them.
