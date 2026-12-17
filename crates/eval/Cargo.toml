@@ -14,5 +14,7 @@ hex.workspace = true
 regex = "1"
 tiktoken-rs = "0.12"
 fancy-regex = "0.14"
-libc = "0.2"
 tempfile = "3"
+# Path until rust-eevee is pushed, then a git dependency pinned by rev.
+eevee = { path = "../../../repos/rust-eevee/crates/eevee" }
+eevee-sandbox = { path = "../../../repos/rust-eevee/crates/eevee-sandbox" }

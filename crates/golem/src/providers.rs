@@ -2,8 +2,9 @@
 //! in, checked without calling a model (`plugin/providers.py`), and the last check and sign-in as
 //! `providers` prints them and `status` turns into blockers.
 //!
-//! Each local CLI runs its own status command in the environment judging gives it, so the check
-//! sees the same stored login a judge call would. `claude auth status` and `devin models` ask the
+//! Each local CLI runs its own status command in the environment a judge call's CLI gets from
+//! eevee (the user's home for Claude, else an isolated home linking only the stored login, removed
+//! after the check), so the check sees the same stored login a judge call would. `claude auth status` and `devin models` ask the
 //! provider; `codex login status` only reads Codex's saved file, so an expired Codex login still
 //! reads as signed in. Cursor's `agent status` is assumed to ask Cursor; it was not checked live.
 //! The result goes to `<state folder>/providers.json`.
@@ -14,8 +15,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use eevee::home::RunHome;
+use eevee::spec::Additions;
 use golem_eval::canonical_json::{INDENTED_ASCII, dumps};
-use golem_eval::judges::cli::{Paths, Provider, prepare_env};
+use golem_eval::judges::cli::{ADDED_ENV, Provider};
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 
@@ -72,18 +75,53 @@ pub fn parent_env() -> BTreeMap<String, String> {
     std::env::vars().collect()
 }
 
-/// Runs `argv` to its end or `timeout`; stdout, stderr, and the exit code, or None on timeout.
+/// Where `provider`'s check runs: the home a judge call's CLI gets (kept until the check ends,
+/// when an isolated one is removed), an empty folder of its own to start in, and the
+/// environment.
+fn check_env(
+    provider: Provider,
+) -> Result<(RunHome, tempfile::TempDir, BTreeMap<String, String>), String> {
+    let parent = parent_env();
+    let user_home = PathBuf::from(
+        parent
+            .get("HOME")
+            .filter(|home| !home.is_empty())
+            .map_or("/", String::as_str),
+    );
+    let folder = tempfile::Builder::new()
+        .prefix("golem-check-")
+        .tempdir()
+        .map_err(|error| error.to_string())?;
+    let home = match provider {
+        Provider::Claude => RunHome::user_at(&user_home),
+        _ => RunHome::isolated_from(&user_home, provider.cli(), folder.path())
+            .map_err(|error| error.message)?,
+    };
+    let additions = Additions {
+        env: ADDED_ENV
+            .iter()
+            .map(|(key, value)| (key.to_string(), value.to_string()))
+            .collect(),
+        ..Additions::default()
+    };
+    let env = eevee::env::run_env_from(&home, provider.cli(), &additions, &parent);
+    Ok((home, folder, env))
+}
+
+/// Runs `argv` in `cwd` to its end or `timeout`; stdout, stderr, and the exit code, or None on
+/// timeout.
 fn run_captured(
     program: &Path,
     argv: &[&str],
     env: &BTreeMap<String, String>,
+    cwd: &Path,
     timeout: Duration,
 ) -> std::io::Result<Option<(String, String, Option<i32>)>> {
     let mut child = Command::new(program)
         .args(&argv[1..])
         .env_clear()
         .envs(env)
-        .current_dir(std::env::temp_dir())
+        .current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -124,8 +162,8 @@ fn first_line(texts: &[&str]) -> Option<String> {
 
 fn check_cli(provider: Provider, argv: &[&str]) -> Value {
     let name = provider.name();
-    let env = match prepare_env(&Paths::from_env(), provider, &parent_env()) {
-        Ok(env) => env,
+    let (_home, folder, env) = match check_env(provider) {
+        Ok(found) => found,
         Err(error) => {
             return result(
                 name,
@@ -143,26 +181,27 @@ fn check_cli(provider: Provider, argv: &[&str]) -> Value {
         );
     };
     let command = argv.join(" ");
-    let (stdout, stderr, code) = match run_captured(&program, argv, &env, CHECK_TIMEOUT) {
-        Ok(Some(finished)) => finished,
-        Ok(None) => {
-            return result(
-                name,
-                "unknown",
-                Some(&format!(
-                    "{command} did not answer in {} s",
-                    CHECK_TIMEOUT.as_secs()
-                )),
-            );
-        }
-        Err(error) => {
-            return result(
-                name,
-                "unknown",
-                Some(&format!("{command} could not start: {error}")),
-            );
-        }
-    };
+    let (stdout, stderr, code) =
+        match run_captured(&program, argv, &env, folder.path(), CHECK_TIMEOUT) {
+            Ok(Some(finished)) => finished,
+            Ok(None) => {
+                return result(
+                    name,
+                    "unknown",
+                    Some(&format!(
+                        "{command} did not answer in {} s",
+                        CHECK_TIMEOUT.as_secs()
+                    )),
+                );
+            }
+            Err(error) => {
+                return result(
+                    name,
+                    "unknown",
+                    Some(&format!("{command} could not start: {error}")),
+                );
+            }
+        };
     // Claude prints JSON whose loggedIn decides: one report has the command exit non-zero while
     // signed in. Its first line is only "{", so a signed-out detail never quotes it.
     let claude = match provider {

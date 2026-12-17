@@ -9,13 +9,13 @@ use std::time::{Duration, Instant};
 use common::*;
 use serde_json::{Value, json};
 
-const CLAUDE_IN: &str =
-    "#!/bin/sh\necho '{\"loggedIn\": true, \"authMethod\": \"claude.ai\"}'\nexit 1\n";
-const CODEX_IN: &str = "#!/bin/sh\necho 'Logged in using ChatGPT'\n";
-const DEVIN_OUT: &str =
-    "#!/bin/sh\necho 'Error: Not logged in. Run devin auth login' >&2\nexit 1\n";
+// Each stand-in notes the home it ran in, beside it, in `<name>.home`.
+const CLAUDE_IN: &str = "#!/bin/sh\necho \"$HOME\" >\"$0.home\"\necho '{\"loggedIn\": true, \"authMethod\": \"claude.ai\"}'\nexit 1\n";
+const CODEX_IN: &str = "#!/bin/sh\necho \"$HOME\" >\"$0.home\"\necho 'Logged in using ChatGPT'\n";
+const DEVIN_OUT: &str = "#!/bin/sh\necho \"$HOME\" >\"$0.home\"\necho 'Error: Not logged in. Run devin auth login' >&2\nexit 1\n";
 /// `agent status` signed out, exiting 0 as Cursor's CLI may.
-const CURSOR_OUT: &str = "#!/bin/sh\n[ \"$1\" = status ] || exit 2\necho 'Not logged in'\n";
+const CURSOR_OUT: &str =
+    "#!/bin/sh\necho \"$HOME\" >\"$0.home\"\n[ \"$1\" = status ] || exit 2\necho 'Not logged in'\n";
 
 fn by_id(result: &Value) -> serde_json::Map<String, Value> {
     result["providers"]
@@ -78,29 +78,24 @@ fn each_provider_is_checked_the_way_its_research_found_reliable() {
     let mut shown = plugin.run(&["providers"]).json();
     shown.as_object_mut().unwrap().remove("sign_in");
     assert_eq!(shown, result);
-    // Each CLI ran in judging's isolated environment: Codex, Devin, and Cursor got their judge
-    // homes.
-    assert!(
-        plugin
-            .folder
-            .path()
-            .join("home/.codex-judge/sandbox/home")
-            .is_dir()
-    );
-    assert!(
-        plugin
-            .folder
-            .path()
-            .join("home/.cursor-judge/home/.cursor/cli-config.json")
-            .is_file()
-    );
-    assert!(
-        plugin
-            .folder
-            .path()
-            .join("home/.devin-judge/home/.config/devin/config.json")
-            .is_file()
-    );
+    // Each CLI ran in the environment a judge call's CLI gets: Claude in the user's home, and
+    // Codex, Devin, and Cursor each in an isolated home of its own, gone once the check ended.
+    let ran_in = |name: &str| {
+        let home = std::fs::read_to_string(plugin.folder.path().join(format!("bin/{name}.home")));
+        std::path::PathBuf::from(home.unwrap().trim_end())
+    };
+    let user_home = plugin.folder.path().join("home");
+    assert_eq!(ran_in("claude"), user_home);
+    for name in ["codex", "devin", "agent"] {
+        let home = ran_in(name);
+        assert_ne!(home, user_home, "{name}");
+        assert!(
+            home.to_string_lossy().contains("eevee-home-"),
+            "{name}: {}",
+            home.display()
+        );
+        assert!(!home.exists(), "{name}: {} was left", home.display());
+    }
 }
 
 #[test]

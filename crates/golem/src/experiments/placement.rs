@@ -15,14 +15,18 @@
 //! the provider, started once however many kinds name it, which must offer a network allowlist,
 //! and stdin for draft and judge calls, and pass its `check`. Any problem fails the start; Golem
 //! never falls back to running a call locally. Each call creates its environment from the image;
-//! Golem uses no snapshots.
+//! Golem uses no snapshots. A draft or judge call runs there through eevee
+//! ([`Placement::for_calls`]), which signs its CLI in from the provider's secret and deletes the
+//! environment when the call ends.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
+use eevee::spec::ProviderPlacement;
 use eevee_sandbox::client::Provider;
 use eevee_sandbox::config::{Config, ProviderSpec};
+use golem_eval::judges::cli::OnProvider;
 
 use super::plan::{Plan, Step};
 
@@ -30,6 +34,10 @@ use super::plan::{Plan, Step};
 const PRODUCT: &str = "golem";
 /// How long a provider may take to answer `check` before the start fails.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// What one draft or judge call's environment may use.
+const CALL_CPU: &str = "1";
+const CALL_MEMORY: &str = "2Gi";
 
 /// A kind of experiment call, which the config places on its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -46,6 +54,15 @@ impl Kind {
             Kind::Draft => "draft_calls",
             Kind::Judge => "judge_calls",
             Kind::Tool => "tool_calls",
+        }
+    }
+
+    /// The kind's name in its environments' `kind` label.
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Draft => "draft",
+            Kind::Judge => "judge",
+            Kind::Tool => "tool",
         }
     }
 
@@ -78,6 +95,39 @@ pub struct Placement {
     pub provider: Arc<Provider>,
     pub name: String,
     pub image: String,
+}
+
+/// The labels every environment of `experiment`'s `kind` of call carries: Golem's owner tag for
+/// its run database, the product, the experiment, the kind, and the config's job name for it.
+pub fn labels(experiment: &str, kind: Kind) -> BTreeMap<String, String> {
+    BTreeMap::from([
+        ("owner".into(), crate::smol::machine::owner().to_string()),
+        ("product".into(), "golem".into()),
+        ("experiment".into(), experiment.to_string()),
+        ("kind".into(), kind.name().to_string()),
+        ("job".into(), kind.config_key().to_string()),
+    ])
+}
+
+impl Placement {
+    /// Where `experiment`'s draft or judge calls of `kind` run here, as eevee places them: in an
+    /// environment of their own made from the image, labeled, with a call's resources; eevee
+    /// limits it to the CLI's hosts (and for Devin the servers the stored login names).
+    pub fn for_calls(&self, experiment: &str, kind: Kind) -> OnProvider {
+        OnProvider {
+            name: self.name.clone(),
+            placement: ProviderPlacement {
+                provider: self.provider.clone(),
+                image: self.image.clone(),
+                labels: labels(experiment, kind),
+                cpu: CALL_CPU.into(),
+                memory: CALL_MEMORY.into(),
+                read_only: Vec::new(),
+                mounts: Vec::new(),
+                outputs: Vec::new(),
+            },
+        }
+    }
 }
 
 /// The placement of each kind of call `plan` uses whose setting names a provider; empty when

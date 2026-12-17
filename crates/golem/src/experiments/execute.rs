@@ -15,7 +15,7 @@
 //! reused, never repeated, so an experiment a stopped or killed daemon left resumes where it
 //! was. Tool-free calls go through the confined CLI judge client, so Devin keeps its deny-all
 //! configuration and its sessions are deleted; a kind of call the eevee config
-//! places on a provider runs each of its calls in an environment there (`remote_calls`). A step with `"tools": true` runs each call in its
+//! places on a provider runs each of its calls in an environment there (`placement`, through eevee). A step with `"tools": true` runs each call in its
 //! own branch of a warm Smol machine from the sandbox runtime's image (`vm`), whose digest the
 //! experiment pins; a draft's warm machine shares the arm's skill folder as the experiment copied
 //! it at its start, and the warm machines are deleted when the experiment's run ends. When the
@@ -32,8 +32,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::path::PathBuf;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use golem_eval::hillclimb::{ArmDiff, Clears, accepts, compare, verdict};
@@ -46,7 +46,7 @@ use super::plan::{Plan, Problem, Step, placeholders};
 use super::snapshot::{self, Snapshots};
 use super::store::{CallRow, ExperimentStore};
 use super::vm::{self, Sandbox, VmError};
-use super::{Checked, archive, cost, placement, prompts, remote_calls};
+use super::{Checked, archive, cost, placement, prompts};
 use crate::db::StoreError;
 use crate::smol::runtime::SandboxRuntime;
 
@@ -329,7 +329,7 @@ fn execute(store: &ExperimentStore, id: &str, cancel: &AtomicBool) -> Result<(),
     let sandbox = match placements.get(&placement::Kind::Tool) {
         Some(placed) => Some(Sandbox::from_placement(
             placed,
-            remote_calls::labels(id, placement::Kind::Tool),
+            placement::labels(id, placement::Kind::Tool),
         )),
         None => runtime.as_ref().map(Sandbox::from_runtime),
     };
@@ -344,14 +344,7 @@ fn execute(store: &ExperimentStore, id: &str, cancel: &AtomicBool) -> Result<(),
             clients
                 .entry((kind, provider.name()))
                 .or_insert_with(|| match placements.get(&kind) {
-                    Some(placed) => CliJudge::with_runner(
-                        provider,
-                        Arc::new(remote_calls::ProviderRunner::new(
-                            placed,
-                            provider,
-                            remote_calls::labels(id, kind),
-                        )),
-                    ),
+                    Some(placed) => CliJudge::on(provider, placed.for_calls(id, kind)),
                     None => CliJudge::new(provider),
                 });
         }

@@ -49,7 +49,7 @@
    "schema": true,
    "answers": [
     {
-     "out": "{\"structured_output\": {\"score\": 0.75, \"tags\": [\"ok\"]}}",
+     "out": "{\"type\": \"result\", \"structured_output\": {\"score\": 0.75, \"tags\": [\"ok\"]}}",
      "err": "",
      "code": 0
     }
@@ -66,7 +66,7 @@
     "schema_name": "judge",
     "schema_fallback_reason": null,
     "transport_request_count": 1,
-    "raw_output_digest": "79314273bb30c8035aa3c47bde22d9e03c19ef972c80e4ea892892d42ddd1586"
+    "raw_output_digest": "4fe7e5aa961a18c9d3a02055e2df148442ebed2920b72a131e21e7a3cc4e063c"
    },
    "events": [],
    "calls": [
@@ -75,18 +75,19 @@
      "argv": [
       "-p",
       "--output-format",
-      "json",
+      "stream-json",
+      "--verbose",
       "--model",
       "claude-opus-5",
       "--tools",
       "",
       "--strict-mcp-config",
-      "--no-session-persistence",
-      "--safe-mode",
       "--disable-slash-commands",
+      "--safe-mode",
       "--no-chrome",
+      "--no-session-persistence",
       "--json-schema",
-      "{\"type\":\"object\",\"properties\":{\"score\":{\"type\":\"number\"},\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"uniqueItems\":true},\"note\":{\"type\":\"string\",\"description\":\"\\u00fcn\\u00efcode \\u2014 \\u65e5\\u672c\"}},\"required\":[\"score\"],\"additionalProperties\":false}",
+      "{\"type\":\"object\",\"properties\":{\"score\":{\"type\":\"number\"},\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"uniqueItems\":true},\"note\":{\"type\":\"string\",\"description\":\"ünïcode — 日本\"}},\"required\":[\"score\"],\"additionalProperties\":false}",
       "--system-prompt",
       "You rate agent sessions.\nBe strict. 😀\n\nREQUIRED_JSON_SCHEMA:\n{\"additionalProperties\":false,\"properties\":{\"note\":{\"description\":\"ünïcode — 日本\",\"type\":\"string\"},\"score\":{\"type\":\"number\"},\"tags\":{\"items\":{\"type\":\"string\"},\"type\":\"array\",\"uniqueItems\":true}},\"required\":[\"score\"],\"type\":\"object\"}\nCANONICAL_JSON_EXAMPLE_1:\n{\"note\":\"é\",\"score\":0.5,\"tags\":[\"a\"]}"
      ],
@@ -101,9 +102,9 @@
       "WANDB_MODE=disabled",
       "WEAVE_AGENT_ADAPTER_DISABLE=1"
      ],
-     "cwd": "<TMP>/home/.codex-judge/sandbox\n",
+     "cwd": "<TMP>/golem-call-X/work\n",
      "stdin": "Rate this turn:\n$ pytest -q\n12 passed",
-     "home": ".\n./.codex\n./.codex-judge\n./.codex-judge/sandbox\n./.codex/auth.json\n./.local\n./.local/share\n./.local/share/devin\n./.local/share/devin/credentials.toml\n",
+     "home": ".\n./.codex\n./.codex/auth.json\n./.local\n./.local/share\n./.local/share/devin\n./.local/share/devin/credentials.toml\n",
      "links": ""
     }
    ],
@@ -116,8 +117,6 @@
     "bin/devin",
     "home",
     "home/.codex",
-    "home/.codex-judge",
-    "home/.codex-judge/sandbox",
     "home/.codex/auth.json",
     "home/.local",
     "home/.local/share",
@@ -142,7 +141,7 @@
    "schema": false,
    "answers": [
     {
-     "out": "{\"result\": \"Here: {\\\"x\\\": 1} then {\\\"score\\\": 2}\"}",
+     "out": "{\"type\": \"result\", \"result\": \"Here: {\\\"x\\\": 1} then {\\\"score\\\": 2}\"}",
      "err": "",
      "code": 0
     }
@@ -156,7 +155,7 @@
     "schema_name": null,
     "schema_fallback_reason": null,
     "transport_request_count": 1,
-    "raw_output_digest": "df5f93e172f8fdfcee25f9deed420f9334f0ba9b8ac1ac1d9ade0f7fde38c306"
+    "raw_output_digest": "9c0a63ac5301203e481752896850a1f6319b19b314fe8c3810d97b97d15530b8"
    },
    "events": [],
    "calls": [
@@ -165,16 +164,17 @@
      "argv": [
       "-p",
       "--output-format",
-      "json",
+      "stream-json",
+      "--verbose",
       "--model",
       "claude-sonnet-5",
       "--tools",
       "",
       "--strict-mcp-config",
-      "--no-session-persistence",
-      "--safe-mode",
       "--disable-slash-commands",
-      "--no-chrome"
+      "--safe-mode",
+      "--no-chrome",
+      "--no-session-persistence"
      ],
      "env": [
       "CLAUDE_CONFIG_DIR=<TMP>/home/claude-config",
@@ -187,9 +187,9 @@
       "WANDB_MODE=disabled",
       "WEAVE_AGENT_ADAPTER_DISABLE=1"
      ],
-     "cwd": "<TMP>/home/.codex-judge/sandbox\n",
+     "cwd": "<TMP>/golem-call-X/work\n",
      "stdin": "Rate this turn:\n$ pytest -q\n12 passed\n\nsecond",
-     "home": ".\n./.codex\n./.codex-judge\n./.codex-judge/sandbox\n./.codex/auth.json\n./.local\n./.local/share\n./.local/share/devin\n./.local/share/devin/credentials.toml\n",
+     "home": ".\n./.codex\n./.codex/auth.json\n./.local\n./.local/share\n./.local/share/devin\n./.local/share/devin/credentials.toml\n",
      "links": ""
     }
    ],
@@ -202,8 +202,6 @@
     "bin/devin",
     "home",
     "home/.codex",
-    "home/.codex-judge",
-    "home/.codex-judge/sandbox",
     "home/.codex/auth.json",
     "home/.local",
     "home/.local/share",
@@ -228,19 +226,19 @@
    "schema": true,
    "answers": [
     {
-     "out": "{\"result\": \"no structure\"}",
+     "out": "{\"type\": \"result\", \"result\": \"no structure\"}",
      "err": "",
      "code": 0
     }
    ],
    "result": {
     "parsed": {},
-    "content": "{\"result\": \"no structure\"}",
+    "content": "{\"type\": \"result\", \"result\": \"no structure\"}",
     "output_mode": "json_schema",
     "schema_name": "judge",
     "schema_fallback_reason": null,
     "transport_request_count": 1,
-    "raw_output_digest": "fac1e97f54d4e93f78f43578284870824d5b3f288fce6f66e8d0206714f1b0e2"
+    "raw_output_digest": "54b6f3ec386103ef890d92275d0e779e7fd555df27a5633c359958b947bb6bb2"
    },
    "events": [],
    "calls": [
@@ -249,18 +247,19 @@
      "argv": [
       "-p",
       "--output-format",
-      "json",
+      "stream-json",
+      "--verbose",
       "--model",
       "claude-opus-5",
       "--tools",
       "",
       "--strict-mcp-config",
-      "--no-session-persistence",
-      "--safe-mode",
       "--disable-slash-commands",
+      "--safe-mode",
       "--no-chrome",
+      "--no-session-persistence",
       "--json-schema",
-      "{\"type\":\"object\",\"properties\":{\"score\":{\"type\":\"number\"},\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"uniqueItems\":true},\"note\":{\"type\":\"string\",\"description\":\"\\u00fcn\\u00efcode \\u2014 \\u65e5\\u672c\"}},\"required\":[\"score\"],\"additionalProperties\":false}",
+      "{\"type\":\"object\",\"properties\":{\"score\":{\"type\":\"number\"},\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"uniqueItems\":true},\"note\":{\"type\":\"string\",\"description\":\"ünïcode — 日本\"}},\"required\":[\"score\"],\"additionalProperties\":false}",
       "--system-prompt",
       "You rate agent sessions.\nBe strict. 😀\n\nREQUIRED_JSON_SCHEMA:\n{\"additionalProperties\":false,\"properties\":{\"note\":{\"description\":\"ünïcode — 日本\",\"type\":\"string\"},\"score\":{\"type\":\"number\"},\"tags\":{\"items\":{\"type\":\"string\"},\"type\":\"array\",\"uniqueItems\":true}},\"required\":[\"score\"],\"type\":\"object\"}\nCANONICAL_JSON_EXAMPLE_1:\n{\"note\":\"é\",\"score\":0.5,\"tags\":[\"a\"]}"
      ],
@@ -275,9 +274,9 @@
       "WANDB_MODE=disabled",
       "WEAVE_AGENT_ADAPTER_DISABLE=1"
      ],
-     "cwd": "<TMP>/home/.codex-judge/sandbox\n",
+     "cwd": "<TMP>/golem-call-X/work\n",
      "stdin": "Rate this turn:\n$ pytest -q\n12 passed",
-     "home": ".\n./.codex\n./.codex-judge\n./.codex-judge/sandbox\n./.codex/auth.json\n./.local\n./.local/share\n./.local/share/devin\n./.local/share/devin/credentials.toml\n",
+     "home": ".\n./.codex\n./.codex/auth.json\n./.local\n./.local/share\n./.local/share/devin\n./.local/share/devin/credentials.toml\n",
      "links": ""
     }
    ],
@@ -290,8 +289,6 @@
     "bin/devin",
     "home",
     "home/.codex",
-    "home/.codex-judge",
-    "home/.codex-judge/sandbox",
     "home/.codex/auth.json",
     "home/.local",
     "home/.local/share",
@@ -316,7 +313,7 @@
    "schema": true,
    "answers": [
     {
-     "out": "{\"score\": 1, \"tags\": []}",
+     "out": "{\"type\": \"item.completed\", \"item\": {\"type\": \"agent_message\", \"text\": \"{\\\"score\\\": 1, \\\"tags\\\": []}\"}}\n{\"type\": \"turn.completed\"}\n",
      "err": "",
      "code": 0
     }
@@ -339,6 +336,9 @@
      "name": "codex\n",
      "argv": [
       "exec",
+      "--json",
+      "--model",
+      "gpt-5.5",
       "--ignore-user-config",
       "--ignore-rules",
       "--ephemeral",
@@ -356,17 +356,17 @@
       "web_search=\"disabled\"",
       "-c",
       "features.apps=false",
-      "--model",
-      "gpt-5.5",
       "--output-schema",
-      "<TMP>/home/.codex-judge/sandbox/.judge-output-schema-X.json",
+      "<TMP>/golem-call-X/codex-RUN/answer-schema.json",
+      "-o",
+      "<TMP>/golem-call-X/codex-RUN/answer.txt",
       "-C",
-      "<TMP>/home/.codex-judge/sandbox",
+      "<TMP>/golem-call-X/work",
       "-"
      ],
      "env": [
-      "CODEX_HOME=<TMP>/home/.codex-judge",
-      "HOME=<TMP>/home/.codex-judge/sandbox/home",
+      "CODEX_HOME=<EEVEE_HOME>",
+      "HOME=<EEVEE_HOME>/home",
       "LANG=en_US.UTF-8",
       "PATH=<TMP>/bin:/usr/bin:/bin",
       "SHELL=/bin/zsh",
@@ -375,9 +375,9 @@
       "WANDB_MODE=disabled",
       "WEAVE_AGENT_ADAPTER_DISABLE=1"
      ],
-     "cwd": "<TMP>/home/.codex-judge/sandbox\n",
+     "cwd": "<TMP>/golem-call-X/work\n",
      "stdin": "You rate agent sessions.\nBe strict. 😀\n\nREQUIRED_JSON_SCHEMA:\n{\"additionalProperties\":false,\"properties\":{\"note\":{\"description\":\"ünïcode — 日本\",\"type\":\"string\"},\"score\":{\"type\":\"number\"},\"tags\":{\"items\":{\"type\":\"string\"},\"type\":\"array\",\"uniqueItems\":true}},\"required\":[\"score\"],\"type\":\"object\"}\nCANONICAL_JSON_EXAMPLE_1:\n{\"note\":\"é\",\"score\":0.5,\"tags\":[\"a\"]}\n\nRate this turn:\n$ pytest -q\n12 passed",
-     "schema": "{\"type\": \"object\", \"properties\": {\"score\": {\"type\": \"number\"}, \"tags\": {\"type\": [\"array\", \"null\"], \"items\": {\"type\": \"string\"}}, \"note\": {\"type\": [\"string\", \"null\"], \"description\": \"\\u00fcn\\u00efcode \\u2014 \\u65e5\\u672c\"}}, \"required\": [\"note\", \"score\", \"tags\"], \"additionalProperties\": false}",
+     "schema": "{\"type\":\"object\",\"properties\":{\"score\":{\"type\":\"number\"},\"tags\":{\"type\":[\"array\",\"null\"],\"items\":{\"type\":\"string\"}},\"note\":{\"type\":[\"string\",\"null\"],\"description\":\"ünïcode — 日本\"}},\"required\":[\"note\",\"score\",\"tags\"],\"additionalProperties\":false}",
      "home": ".\n",
      "links": ""
     }
@@ -391,10 +391,6 @@
     "bin/devin",
     "home",
     "home/.codex",
-    "home/.codex-judge",
-    "home/.codex-judge/auth.json",
-    "home/.codex-judge/sandbox",
-    "home/.codex-judge/sandbox/home",
     "home/.codex/auth.json",
     "home/.local",
     "home/.local/share",
@@ -415,7 +411,7 @@
    "schema": false,
    "answers": [
     {
-     "out": "thinking {not json}\n```json\n{\"score\": 0.25}\n```\ndone",
+     "out": "{\"type\": \"item.completed\", \"item\": {\"type\": \"agent_message\", \"text\": \"thinking {not json}\\n```json\\n{\\\"score\\\": 0.25}\\n```\\ndone\"}}\n{\"type\": \"turn.completed\"}\n",
      "err": "",
      "code": 0
     }
@@ -437,6 +433,9 @@
      "name": "codex\n",
      "argv": [
       "exec",
+      "--json",
+      "--model",
+      "gpt-5.5",
       "--ignore-user-config",
       "--ignore-rules",
       "--ephemeral",
@@ -454,15 +453,15 @@
       "web_search=\"disabled\"",
       "-c",
       "features.apps=false",
-      "--model",
-      "gpt-5.5",
+      "-o",
+      "<TMP>/golem-call-X/codex-RUN/answer.txt",
       "-C",
-      "<TMP>/home/.codex-judge/sandbox",
+      "<TMP>/golem-call-X/work",
       "-"
      ],
      "env": [
-      "CODEX_HOME=<TMP>/home/.codex-judge",
-      "HOME=<TMP>/home/.codex-judge/sandbox/home",
+      "CODEX_HOME=<EEVEE_HOME>",
+      "HOME=<EEVEE_HOME>/home",
       "LANG=en_US.UTF-8",
       "PATH=<TMP>/bin:/usr/bin:/bin",
       "SHELL=/bin/zsh",
@@ -471,7 +470,7 @@
       "WANDB_MODE=disabled",
       "WEAVE_AGENT_ADAPTER_DISABLE=1"
      ],
-     "cwd": "<TMP>/home/.codex-judge/sandbox\n",
+     "cwd": "<TMP>/golem-call-X/work\n",
      "stdin": "Rate this turn:\n$ pytest -q\n12 passed",
      "home": ".\n",
      "links": ""
@@ -486,10 +485,6 @@
     "bin/devin",
     "home",
     "home/.codex",
-    "home/.codex-judge",
-    "home/.codex-judge/auth.json",
-    "home/.codex-judge/sandbox",
-    "home/.codex-judge/sandbox/home",
     "home/.codex/auth.json",
     "home/.local",
     "home/.local/share",
@@ -519,7 +514,7 @@
      "code": 2
     },
     {
-     "out": "{\"score\": 0.5}",
+     "out": "{\"type\": \"item.completed\", \"item\": {\"type\": \"agent_message\", \"text\": \"{\\\"score\\\": 0.5}\"}}\n{\"type\": \"turn.completed\"}\n",
      "err": "",
      "code": 0
     }
@@ -541,6 +536,9 @@
      "name": "codex\n",
      "argv": [
       "exec",
+      "--json",
+      "--model",
+      "gpt-5.5",
       "--ignore-user-config",
       "--ignore-rules",
       "--ephemeral",
@@ -558,17 +556,17 @@
       "web_search=\"disabled\"",
       "-c",
       "features.apps=false",
-      "--model",
-      "gpt-5.5",
       "--output-schema",
-      "<TMP>/home/.codex-judge/sandbox/.judge-output-schema-X.json",
+      "<TMP>/golem-call-X/codex-RUN/answer-schema.json",
+      "-o",
+      "<TMP>/golem-call-X/codex-RUN/answer.txt",
       "-C",
-      "<TMP>/home/.codex-judge/sandbox",
+      "<TMP>/golem-call-X/work",
       "-"
      ],
      "env": [
-      "CODEX_HOME=<TMP>/home/.codex-judge",
-      "HOME=<TMP>/home/.codex-judge/sandbox/home",
+      "CODEX_HOME=<EEVEE_HOME>",
+      "HOME=<EEVEE_HOME>/home",
       "LANG=en_US.UTF-8",
       "PATH=<TMP>/bin:/usr/bin:/bin",
       "SHELL=/bin/zsh",
@@ -577,9 +575,9 @@
       "WANDB_MODE=disabled",
       "WEAVE_AGENT_ADAPTER_DISABLE=1"
      ],
-     "cwd": "<TMP>/home/.codex-judge/sandbox\n",
+     "cwd": "<TMP>/golem-call-X/work\n",
      "stdin": "You rate agent sessions.\nBe strict. 😀\n\nREQUIRED_JSON_SCHEMA:\n{\"additionalProperties\":false,\"properties\":{\"note\":{\"description\":\"ünïcode — 日本\",\"type\":\"string\"},\"score\":{\"type\":\"number\"},\"tags\":{\"items\":{\"type\":\"string\"},\"type\":\"array\",\"uniqueItems\":true}},\"required\":[\"score\"],\"type\":\"object\"}\nCANONICAL_JSON_EXAMPLE_1:\n{\"note\":\"é\",\"score\":0.5,\"tags\":[\"a\"]}\n\nRate this turn:\n$ pytest -q\n12 passed",
-     "schema": "{\"type\": \"object\", \"properties\": {\"score\": {\"type\": \"number\"}, \"tags\": {\"type\": [\"array\", \"null\"], \"items\": {\"type\": \"string\"}}, \"note\": {\"type\": [\"string\", \"null\"], \"description\": \"\\u00fcn\\u00efcode \\u2014 \\u65e5\\u672c\"}}, \"required\": [\"note\", \"score\", \"tags\"], \"additionalProperties\": false}",
+     "schema": "{\"type\":\"object\",\"properties\":{\"score\":{\"type\":\"number\"},\"tags\":{\"type\":[\"array\",\"null\"],\"items\":{\"type\":\"string\"}},\"note\":{\"type\":[\"string\",\"null\"],\"description\":\"ünïcode — 日本\"}},\"required\":[\"note\",\"score\",\"tags\"],\"additionalProperties\":false}",
      "home": ".\n",
      "links": ""
     },
@@ -587,6 +585,9 @@
      "name": "codex\n",
      "argv": [
       "exec",
+      "--json",
+      "--model",
+      "gpt-5.5",
       "--ignore-user-config",
       "--ignore-rules",
       "--ephemeral",
@@ -604,15 +605,15 @@
       "web_search=\"disabled\"",
       "-c",
       "features.apps=false",
-      "--model",
-      "gpt-5.5",
+      "-o",
+      "<TMP>/golem-call-X/codex-RUN/answer.txt",
       "-C",
-      "<TMP>/home/.codex-judge/sandbox",
+      "<TMP>/golem-call-X/work",
       "-"
      ],
      "env": [
-      "CODEX_HOME=<TMP>/home/.codex-judge",
-      "HOME=<TMP>/home/.codex-judge/sandbox/home",
+      "CODEX_HOME=<EEVEE_HOME>",
+      "HOME=<EEVEE_HOME>/home",
       "LANG=en_US.UTF-8",
       "PATH=<TMP>/bin:/usr/bin:/bin",
       "SHELL=/bin/zsh",
@@ -621,7 +622,7 @@
       "WANDB_MODE=disabled",
       "WEAVE_AGENT_ADAPTER_DISABLE=1"
      ],
-     "cwd": "<TMP>/home/.codex-judge/sandbox\n",
+     "cwd": "<TMP>/golem-call-X/work\n",
      "stdin": "You rate agent sessions.\nBe strict. 😀\n\nREQUIRED_JSON_SCHEMA:\n{\"additionalProperties\":false,\"properties\":{\"note\":{\"description\":\"ünïcode — 日本\",\"type\":\"string\"},\"score\":{\"type\":\"number\"},\"tags\":{\"items\":{\"type\":\"string\"},\"type\":\"array\",\"uniqueItems\":true}},\"required\":[\"score\"],\"type\":\"object\"}\nCANONICAL_JSON_EXAMPLE_1:\n{\"note\":\"é\",\"score\":0.5,\"tags\":[\"a\"]}\n\nRate this turn:\n$ pytest -q\n12 passed",
      "home": ".\n",
      "links": ""
@@ -636,10 +637,6 @@
     "bin/devin",
     "home",
     "home/.codex",
-    "home/.codex-judge",
-    "home/.codex-judge/auth.json",
-    "home/.codex-judge/sandbox",
-    "home/.codex-judge/sandbox/home",
     "home/.codex/auth.json",
     "home/.local",
     "home/.local/share",
@@ -666,7 +663,7 @@
     }
    ],
    "result": {
-    "error": "codex judge exited 1: error_category=process_error process_output_sha256=55ed3b94518bd3cbc8b4eb3c78859d22ac3c31644be9941b7704a3aa84d4fb49",
+    "error": "codex judge exited 1: error_category=process_error process_output_sha256=e78fb8e284eda82e8cdf80770481aa6d1eff6109ccf8dbba0aa473b3e572fa94",
     "provider_issue": {
      "provider_status": 401,
      "provider_error_code": "unauthorized",
@@ -681,11 +678,11 @@
      "model": "gpt-5.5",
      "request_attempt": 1,
      "max_attempts": 3,
-     "stdout_chars": 37,
+     "stdout_chars": 38,
      "stderr_chars": 86,
      "prompt_characters": 37,
      "output_mode": "json_object",
-     "output_sha256": "55ed3b94518bd3cbc8b4eb3c78859d22ac3c31644be9941b7704a3aa84d4fb49",
+     "output_sha256": "e78fb8e284eda82e8cdf80770481aa6d1eff6109ccf8dbba0aa473b3e572fa94",
      "error_category": "process_error",
      "retry_reason": null,
      "exit_code": 1,
@@ -699,6 +696,9 @@
      "name": "codex\n",
      "argv": [
       "exec",
+      "--json",
+      "--model",
+      "gpt-5.5",
       "--ignore-user-config",
       "--ignore-rules",
       "--ephemeral",
@@ -716,15 +716,15 @@
       "web_search=\"disabled\"",
       "-c",
       "features.apps=false",
-      "--model",
-      "gpt-5.5",
+      "-o",
+      "<TMP>/golem-call-X/codex-RUN/answer.txt",
       "-C",
-      "<TMP>/home/.codex-judge/sandbox",
+      "<TMP>/golem-call-X/work",
       "-"
      ],
      "env": [
-      "CODEX_HOME=<TMP>/home/.codex-judge",
-      "HOME=<TMP>/home/.codex-judge/sandbox/home",
+      "CODEX_HOME=<EEVEE_HOME>",
+      "HOME=<EEVEE_HOME>/home",
       "LANG=en_US.UTF-8",
       "PATH=<TMP>/bin:/usr/bin:/bin",
       "SHELL=/bin/zsh",
@@ -733,7 +733,7 @@
       "WANDB_MODE=disabled",
       "WEAVE_AGENT_ADAPTER_DISABLE=1"
      ],
-     "cwd": "<TMP>/home/.codex-judge/sandbox\n",
+     "cwd": "<TMP>/golem-call-X/work\n",
      "stdin": "Rate this turn:\n$ pytest -q\n12 passed",
      "home": ".\n",
      "links": ""
@@ -748,10 +748,6 @@
     "bin/devin",
     "home",
     "home/.codex",
-    "home/.codex-judge",
-    "home/.codex-judge/auth.json",
-    "home/.codex-judge/sandbox",
-    "home/.codex-judge/sandbox/home",
     "home/.codex/auth.json",
     "home/.local",
     "home/.local/share",
@@ -801,18 +797,18 @@
       "--model",
       "claude-opus-5",
       "--config",
-      "<TMP>/home/.devin-judge/home/.config/devin/config.json",
+      "<EEVEE_HOME>/.config/devin/config.json",
       "--permission-mode",
       "auto",
       "--respect-workspace-trust",
       "false",
       "--prompt-file",
-      "<TMP>/home/.devin-judge/prompts/prompt-X.txt",
+      "<TMP>/golem-call-X/devin-RUN/prompt.txt",
       "--export",
-      "<TMP>/home/.devin-judge/prompts/prompt-X.export.json"
+      "<TMP>/golem-call-X/devin-RUN/export.json"
      ],
      "env": [
-      "HOME=<TMP>/home/.devin-judge/home",
+      "HOME=<EEVEE_HOME>",
       "LANG=en_US.UTF-8",
       "PATH=<TMP>/bin:/usr/bin:/bin",
       "SHELL=/bin/zsh",
@@ -821,10 +817,10 @@
       "WANDB_MODE=disabled",
       "WEAVE_AGENT_ADAPTER_DISABLE=1"
      ],
-     "cwd": "<TMP>/home/.devin-judge/workspace/call-X\n",
+     "cwd": "<TMP>/golem-call-X/work\n",
      "stdin": "",
      "prompt": "You have no tools in this call. Any tool request is denied and ends the call with no answer. Answer from the text below alone.\n\nYou rate agent sessions.\nBe strict. 😀\n\nREQUIRED_JSON_SCHEMA:\n{\"additionalProperties\":false,\"properties\":{\"note\":{\"description\":\"ünïcode — 日本\",\"type\":\"string\"},\"score\":{\"type\":\"number\"},\"tags\":{\"items\":{\"type\":\"string\"},\"type\":\"array\",\"uniqueItems\":true}},\"required\":[\"score\"],\"type\":\"object\"}\nCANONICAL_JSON_EXAMPLE_1:\n{\"note\":\"é\",\"score\":0.5,\"tags\":[\"a\"]}\n\nRate this turn:\n$ pytest -q\n12 passed",
-     "config": "{\"version\": 1, \"shell\": {\"setup_complete\": true}, \"subagents_enabled\": false, \"read_config_from\": {\"cloud\": false}, \"permissions\": {\"deny\": [\"read\", \"edit\", \"grep\", \"glob\", \"exec\", \"Fetch(*)\", \"mcp__*\"]}, \"hooks\": {\"PreToolUse\": [{\"matcher\": \".*\", \"hooks\": [{\"type\": \"command\", \"command\": \"echo 'This call has no tools.' >&2; exit 2\"}]}]}}",
+     "config": "{\"version\":1,\"shell\":{\"setup_complete\":true},\"subagents_enabled\":false,\"read_config_from\":{\"cloud\":false},\"permissions\":{\"deny\":[\"read\",\"edit\",\"grep\",\"glob\",\"exec\",\"Fetch(*)\",\"mcp__*\"]},\"hooks\":{\"PreToolUse\":[{\"matcher\":\".*\",\"hooks\":[{\"type\":\"command\",\"command\":\"echo 'This call has no tools.' >&2; exit 2\"}]}]}}",
      "home": ".\n./.config\n./.config/devin\n./.config/devin/config.json\n./.local\n./.local/share\n./.local/share/devin\n./.local/share/devin/credentials.toml\n",
      "links": "./.local/share/devin/credentials.toml -> <TMP>/home/.local/share/devin/credentials.toml\n"
     },
@@ -836,7 +832,7 @@
       "--force"
      ],
      "env": [
-      "HOME=<TMP>/home/.devin-judge/home",
+      "HOME=<EEVEE_HOME>",
       "LANG=en_US.UTF-8",
       "PATH=<TMP>/bin:/usr/bin:/bin",
       "SHELL=/bin/zsh",
@@ -845,7 +841,7 @@
       "WANDB_MODE=disabled",
       "WEAVE_AGENT_ADAPTER_DISABLE=1"
      ],
-     "cwd": "<TMP>/home/.devin-judge/prompts\n",
+     "cwd": "<TMP>/golem-call-X/devin-RUN\n",
      "stdin": "",
      "home": ".\n./.config\n./.config/devin\n./.config/devin/config.json\n./.local\n./.local/share\n./.local/share/devin\n./.local/share/devin/credentials.toml\n",
      "links": "./.local/share/devin/credentials.toml -> <TMP>/home/.local/share/devin/credentials.toml\n"
@@ -860,20 +856,7 @@
     "bin/devin",
     "home",
     "home/.codex",
-    "home/.codex-judge",
-    "home/.codex-judge/sandbox",
     "home/.codex/auth.json",
-    "home/.devin-judge",
-    "home/.devin-judge/home",
-    "home/.devin-judge/home/.config",
-    "home/.devin-judge/home/.config/devin",
-    "home/.devin-judge/home/.config/devin/config.json",
-    "home/.devin-judge/home/.local",
-    "home/.devin-judge/home/.local/share",
-    "home/.devin-judge/home/.local/share/devin",
-    "home/.devin-judge/home/.local/share/devin/credentials.toml",
-    "home/.devin-judge/prompts",
-    "home/.devin-judge/workspace",
     "home/.local",
     "home/.local/share",
     "home/.local/share/devin",
@@ -952,18 +935,18 @@
       "--model",
       "claude-opus-5",
       "--config",
-      "<TMP>/home/.devin-judge/home/.config/devin/config.json",
+      "<EEVEE_HOME>/.config/devin/config.json",
       "--permission-mode",
       "auto",
       "--respect-workspace-trust",
       "false",
       "--prompt-file",
-      "<TMP>/home/.devin-judge/prompts/prompt-X.txt",
+      "<TMP>/golem-call-X/devin-RUN/prompt.txt",
       "--export",
-      "<TMP>/home/.devin-judge/prompts/prompt-X.export.json"
+      "<TMP>/golem-call-X/devin-RUN/export.json"
      ],
      "env": [
-      "HOME=<TMP>/home/.devin-judge/home",
+      "HOME=<EEVEE_HOME>",
       "LANG=en_US.UTF-8",
       "PATH=<TMP>/bin:/usr/bin:/bin",
       "SHELL=/bin/zsh",
@@ -972,10 +955,10 @@
       "WANDB_MODE=disabled",
       "WEAVE_AGENT_ADAPTER_DISABLE=1"
      ],
-     "cwd": "<TMP>/home/.devin-judge/workspace/call-X\n",
+     "cwd": "<TMP>/golem-call-X/work\n",
      "stdin": "",
      "prompt": "You have no tools in this call. Any tool request is denied and ends the call with no answer. Answer from the text below alone.\n\nRate this turn:\n$ pytest -q\n12 passed",
-     "config": "{\"version\": 1, \"shell\": {\"setup_complete\": true}, \"subagents_enabled\": false, \"read_config_from\": {\"cloud\": false}, \"permissions\": {\"deny\": [\"read\", \"edit\", \"grep\", \"glob\", \"exec\", \"Fetch(*)\", \"mcp__*\"]}, \"hooks\": {\"PreToolUse\": [{\"matcher\": \".*\", \"hooks\": [{\"type\": \"command\", \"command\": \"echo 'This call has no tools.' >&2; exit 2\"}]}]}}",
+     "config": "{\"version\":1,\"shell\":{\"setup_complete\":true},\"subagents_enabled\":false,\"read_config_from\":{\"cloud\":false},\"permissions\":{\"deny\":[\"read\",\"edit\",\"grep\",\"glob\",\"exec\",\"Fetch(*)\",\"mcp__*\"]},\"hooks\":{\"PreToolUse\":[{\"matcher\":\".*\",\"hooks\":[{\"type\":\"command\",\"command\":\"echo 'This call has no tools.' >&2; exit 2\"}]}]}}",
      "home": ".\n./.config\n./.config/devin\n./.config/devin/config.json\n./.local\n./.local/share\n./.local/share/devin\n./.local/share/devin/credentials.toml\n",
      "links": "./.local/share/devin/credentials.toml -> <TMP>/home/.local/share/devin/credentials.toml\n"
     },
@@ -987,7 +970,7 @@
       "--force"
      ],
      "env": [
-      "HOME=<TMP>/home/.devin-judge/home",
+      "HOME=<EEVEE_HOME>",
       "LANG=en_US.UTF-8",
       "PATH=<TMP>/bin:/usr/bin:/bin",
       "SHELL=/bin/zsh",
@@ -996,7 +979,7 @@
       "WANDB_MODE=disabled",
       "WEAVE_AGENT_ADAPTER_DISABLE=1"
      ],
-     "cwd": "<TMP>/home/.devin-judge/prompts\n",
+     "cwd": "<TMP>/golem-call-X/devin-RUN\n",
      "stdin": "",
      "home": ".\n./.config\n./.config/devin\n./.config/devin/config.json\n./.local\n./.local/share\n./.local/share/devin\n./.local/share/devin/credentials.toml\n",
      "links": "./.local/share/devin/credentials.toml -> <TMP>/home/.local/share/devin/credentials.toml\n"
@@ -1008,18 +991,18 @@
       "--model",
       "claude-opus-5",
       "--config",
-      "<TMP>/home/.devin-judge/home/.config/devin/config.json",
+      "<EEVEE_HOME>/.config/devin/config.json",
       "--permission-mode",
       "auto",
       "--respect-workspace-trust",
       "false",
       "--prompt-file",
-      "<TMP>/home/.devin-judge/prompts/prompt-X.txt",
+      "<TMP>/golem-call-X/devin-RUN/prompt.txt",
       "--export",
-      "<TMP>/home/.devin-judge/prompts/prompt-X.export.json"
+      "<TMP>/golem-call-X/devin-RUN/export.json"
      ],
      "env": [
-      "HOME=<TMP>/home/.devin-judge/home",
+      "HOME=<EEVEE_HOME>",
       "LANG=en_US.UTF-8",
       "PATH=<TMP>/bin:/usr/bin:/bin",
       "SHELL=/bin/zsh",
@@ -1028,10 +1011,10 @@
       "WANDB_MODE=disabled",
       "WEAVE_AGENT_ADAPTER_DISABLE=1"
      ],
-     "cwd": "<TMP>/home/.devin-judge/workspace/call-X\n",
+     "cwd": "<TMP>/golem-call-X/work\n",
      "stdin": "",
      "prompt": "You have no tools in this call. Any tool request is denied and ends the call with no answer. Answer from the text below alone.\n\nRate this turn:\n$ pytest -q\n12 passed",
-     "config": "{\"version\": 1, \"shell\": {\"setup_complete\": true}, \"subagents_enabled\": false, \"read_config_from\": {\"cloud\": false}, \"permissions\": {\"deny\": [\"read\", \"edit\", \"grep\", \"glob\", \"exec\", \"Fetch(*)\", \"mcp__*\"]}, \"hooks\": {\"PreToolUse\": [{\"matcher\": \".*\", \"hooks\": [{\"type\": \"command\", \"command\": \"echo 'This call has no tools.' >&2; exit 2\"}]}]}}",
+     "config": "{\"version\":1,\"shell\":{\"setup_complete\":true},\"subagents_enabled\":false,\"read_config_from\":{\"cloud\":false},\"permissions\":{\"deny\":[\"read\",\"edit\",\"grep\",\"glob\",\"exec\",\"Fetch(*)\",\"mcp__*\"]},\"hooks\":{\"PreToolUse\":[{\"matcher\":\".*\",\"hooks\":[{\"type\":\"command\",\"command\":\"echo 'This call has no tools.' >&2; exit 2\"}]}]}}",
      "home": ".\n./.config\n./.config/devin\n./.config/devin/config.json\n./.local\n./.local/share\n./.local/share/devin\n./.local/share/devin/credentials.toml\n",
      "links": "./.local/share/devin/credentials.toml -> <TMP>/home/.local/share/devin/credentials.toml\n"
     },
@@ -1043,7 +1026,7 @@
       "--force"
      ],
      "env": [
-      "HOME=<TMP>/home/.devin-judge/home",
+      "HOME=<EEVEE_HOME>",
       "LANG=en_US.UTF-8",
       "PATH=<TMP>/bin:/usr/bin:/bin",
       "SHELL=/bin/zsh",
@@ -1052,7 +1035,7 @@
       "WANDB_MODE=disabled",
       "WEAVE_AGENT_ADAPTER_DISABLE=1"
      ],
-     "cwd": "<TMP>/home/.devin-judge/prompts\n",
+     "cwd": "<TMP>/golem-call-X/devin-RUN\n",
      "stdin": "",
      "home": ".\n./.config\n./.config/devin\n./.config/devin/config.json\n./.local\n./.local/share\n./.local/share/devin\n./.local/share/devin/credentials.toml\n",
      "links": "./.local/share/devin/credentials.toml -> <TMP>/home/.local/share/devin/credentials.toml\n"
@@ -1067,20 +1050,7 @@
     "bin/devin",
     "home",
     "home/.codex",
-    "home/.codex-judge",
-    "home/.codex-judge/sandbox",
     "home/.codex/auth.json",
-    "home/.devin-judge",
-    "home/.devin-judge/home",
-    "home/.devin-judge/home/.config",
-    "home/.devin-judge/home/.config/devin",
-    "home/.devin-judge/home/.config/devin/config.json",
-    "home/.devin-judge/home/.local",
-    "home/.devin-judge/home/.local/share",
-    "home/.devin-judge/home/.local/share/devin",
-    "home/.devin-judge/home/.local/share/devin/credentials.toml",
-    "home/.devin-judge/prompts",
-    "home/.devin-judge/workspace",
     "home/.local",
     "home/.local/share",
     "home/.local/share/devin",
@@ -1100,23 +1070,23 @@
    "schema": true,
    "answers": [
     {
-     "out": "{\"is_error\": true, \"subtype\": \"error_max_structured_output_retries\", \"result\": \"x\"}",
+     "out": "{\"type\": \"result\", \"is_error\": true, \"subtype\": \"error_max_structured_output_retries\", \"result\": \"x\"}",
      "err": "",
      "code": 1
     },
     {
-     "out": "{\"is_error\": true, \"subtype\": \"error_max_structured_output_retries\", \"result\": \"x\"}",
+     "out": "{\"type\": \"result\", \"is_error\": true, \"subtype\": \"error_max_structured_output_retries\", \"result\": \"x\"}",
      "err": "",
      "code": 1
     },
     {
-     "out": "{\"is_error\": true, \"subtype\": \"error_max_structured_output_retries\", \"result\": \"x\"}",
+     "out": "{\"type\": \"result\", \"is_error\": true, \"subtype\": \"error_max_structured_output_retries\", \"result\": \"x\"}",
      "err": "",
      "code": 1
     }
    ],
    "result": {
-    "error": "claude judge exited 1: error_category=structured_output_retry_exhausted process_output_sha256=cf31c98815610e86683778c154130f349b24a5708471d74f0506a3546029a03c",
+    "error": "claude judge exited 1: error_category=structured_output_retry_exhausted process_output_sha256=c8f82726947c0b2e718f14c29662ce031109d0f11800f4afafc48f4148973d68",
     "provider_issue": {
      "provider_error_code": "error_max_structured_output_retries",
      "provider_error_message": "Provider could not produce schema-valid output."
@@ -1130,11 +1100,11 @@
      "model": "claude-opus-5",
      "request_attempt": 2,
      "max_attempts": 3,
-     "stdout_chars": 83,
+     "stdout_chars": 101,
      "stderr_chars": 0,
      "prompt_characters": 37,
      "output_mode": "json_schema",
-     "output_sha256": "cf31c98815610e86683778c154130f349b24a5708471d74f0506a3546029a03c",
+     "output_sha256": "c8f82726947c0b2e718f14c29662ce031109d0f11800f4afafc48f4148973d68",
      "error_category": "structured_output_retry_exhausted",
      "retry_reason": "structured_output",
      "exit_code": 1,
@@ -1147,11 +1117,11 @@
      "model": "claude-opus-5",
      "request_attempt": 3,
      "max_attempts": 3,
-     "stdout_chars": 83,
+     "stdout_chars": 101,
      "stderr_chars": 0,
      "prompt_characters": 37,
      "output_mode": "json_schema",
-     "output_sha256": "cf31c98815610e86683778c154130f349b24a5708471d74f0506a3546029a03c",
+     "output_sha256": "c8f82726947c0b2e718f14c29662ce031109d0f11800f4afafc48f4148973d68",
      "error_category": "structured_output_retry_exhausted",
      "retry_reason": "structured_output",
      "exit_code": 1,
@@ -1164,11 +1134,11 @@
      "model": "claude-opus-5",
      "request_attempt": 3,
      "max_attempts": 3,
-     "stdout_chars": 83,
+     "stdout_chars": 101,
      "stderr_chars": 0,
      "prompt_characters": 37,
      "output_mode": "json_schema",
-     "output_sha256": "cf31c98815610e86683778c154130f349b24a5708471d74f0506a3546029a03c",
+     "output_sha256": "c8f82726947c0b2e718f14c29662ce031109d0f11800f4afafc48f4148973d68",
      "error_category": "structured_output_retry_exhausted",
      "retry_reason": "structured_output",
      "exit_code": 1,
@@ -1182,18 +1152,19 @@
      "argv": [
       "-p",
       "--output-format",
-      "json",
+      "stream-json",
+      "--verbose",
       "--model",
       "claude-opus-5",
       "--tools",
       "",
       "--strict-mcp-config",
-      "--no-session-persistence",
-      "--safe-mode",
       "--disable-slash-commands",
+      "--safe-mode",
       "--no-chrome",
+      "--no-session-persistence",
       "--json-schema",
-      "{\"type\":\"object\",\"properties\":{\"score\":{\"type\":\"number\"},\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"uniqueItems\":true},\"note\":{\"type\":\"string\",\"description\":\"\\u00fcn\\u00efcode \\u2014 \\u65e5\\u672c\"}},\"required\":[\"score\"],\"additionalProperties\":false}",
+      "{\"type\":\"object\",\"properties\":{\"score\":{\"type\":\"number\"},\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"uniqueItems\":true},\"note\":{\"type\":\"string\",\"description\":\"ünïcode — 日本\"}},\"required\":[\"score\"],\"additionalProperties\":false}",
       "--system-prompt",
       "REQUIRED_JSON_SCHEMA:\n{\"additionalProperties\":false,\"properties\":{\"note\":{\"description\":\"ünïcode — 日本\",\"type\":\"string\"},\"score\":{\"type\":\"number\"},\"tags\":{\"items\":{\"type\":\"string\"},\"type\":\"array\",\"uniqueItems\":true}},\"required\":[\"score\"],\"type\":\"object\"}\nCANONICAL_JSON_EXAMPLE_1:\n{\"note\":\"é\",\"score\":0.5,\"tags\":[\"a\"]}"
      ],
@@ -1208,9 +1179,9 @@
       "WANDB_MODE=disabled",
       "WEAVE_AGENT_ADAPTER_DISABLE=1"
      ],
-     "cwd": "<TMP>/home/.codex-judge/sandbox\n",
+     "cwd": "<TMP>/golem-call-X/work\n",
      "stdin": "Rate this turn:\n$ pytest -q\n12 passed",
-     "home": ".\n./.codex\n./.codex-judge\n./.codex-judge/sandbox\n./.codex/auth.json\n./.local\n./.local/share\n./.local/share/devin\n./.local/share/devin/credentials.toml\n",
+     "home": ".\n./.codex\n./.codex/auth.json\n./.local\n./.local/share\n./.local/share/devin\n./.local/share/devin/credentials.toml\n",
      "links": ""
     },
     {
@@ -1218,18 +1189,19 @@
      "argv": [
       "-p",
       "--output-format",
-      "json",
+      "stream-json",
+      "--verbose",
       "--model",
       "claude-opus-5",
       "--tools",
       "",
       "--strict-mcp-config",
-      "--no-session-persistence",
-      "--safe-mode",
       "--disable-slash-commands",
+      "--safe-mode",
       "--no-chrome",
+      "--no-session-persistence",
       "--json-schema",
-      "{\"type\":\"object\",\"properties\":{\"score\":{\"type\":\"number\"},\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"uniqueItems\":true},\"note\":{\"type\":\"string\",\"description\":\"\\u00fcn\\u00efcode \\u2014 \\u65e5\\u672c\"}},\"required\":[\"score\"],\"additionalProperties\":false}",
+      "{\"type\":\"object\",\"properties\":{\"score\":{\"type\":\"number\"},\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"uniqueItems\":true},\"note\":{\"type\":\"string\",\"description\":\"ünïcode — 日本\"}},\"required\":[\"score\"],\"additionalProperties\":false}",
       "--system-prompt",
       "REQUIRED_JSON_SCHEMA:\n{\"additionalProperties\":false,\"properties\":{\"note\":{\"description\":\"ünïcode — 日本\",\"type\":\"string\"},\"score\":{\"type\":\"number\"},\"tags\":{\"items\":{\"type\":\"string\"},\"type\":\"array\",\"uniqueItems\":true}},\"required\":[\"score\"],\"type\":\"object\"}\nCANONICAL_JSON_EXAMPLE_1:\n{\"note\":\"é\",\"score\":0.5,\"tags\":[\"a\"]}"
      ],
@@ -1244,9 +1216,9 @@
       "WANDB_MODE=disabled",
       "WEAVE_AGENT_ADAPTER_DISABLE=1"
      ],
-     "cwd": "<TMP>/home/.codex-judge/sandbox\n",
+     "cwd": "<TMP>/golem-call-X/work\n",
      "stdin": "Rate this turn:\n$ pytest -q\n12 passed",
-     "home": ".\n./.codex\n./.codex-judge\n./.codex-judge/sandbox\n./.codex/auth.json\n./.local\n./.local/share\n./.local/share/devin\n./.local/share/devin/credentials.toml\n",
+     "home": ".\n./.codex\n./.codex/auth.json\n./.local\n./.local/share\n./.local/share/devin\n./.local/share/devin/credentials.toml\n",
      "links": ""
     },
     {
@@ -1254,18 +1226,19 @@
      "argv": [
       "-p",
       "--output-format",
-      "json",
+      "stream-json",
+      "--verbose",
       "--model",
       "claude-opus-5",
       "--tools",
       "",
       "--strict-mcp-config",
-      "--no-session-persistence",
-      "--safe-mode",
       "--disable-slash-commands",
+      "--safe-mode",
       "--no-chrome",
+      "--no-session-persistence",
       "--json-schema",
-      "{\"type\":\"object\",\"properties\":{\"score\":{\"type\":\"number\"},\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"uniqueItems\":true},\"note\":{\"type\":\"string\",\"description\":\"\\u00fcn\\u00efcode \\u2014 \\u65e5\\u672c\"}},\"required\":[\"score\"],\"additionalProperties\":false}",
+      "{\"type\":\"object\",\"properties\":{\"score\":{\"type\":\"number\"},\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"uniqueItems\":true},\"note\":{\"type\":\"string\",\"description\":\"ünïcode — 日本\"}},\"required\":[\"score\"],\"additionalProperties\":false}",
       "--system-prompt",
       "REQUIRED_JSON_SCHEMA:\n{\"additionalProperties\":false,\"properties\":{\"note\":{\"description\":\"ünïcode — 日本\",\"type\":\"string\"},\"score\":{\"type\":\"number\"},\"tags\":{\"items\":{\"type\":\"string\"},\"type\":\"array\",\"uniqueItems\":true}},\"required\":[\"score\"],\"type\":\"object\"}\nCANONICAL_JSON_EXAMPLE_1:\n{\"note\":\"é\",\"score\":0.5,\"tags\":[\"a\"]}"
      ],
@@ -1280,9 +1253,9 @@
       "WANDB_MODE=disabled",
       "WEAVE_AGENT_ADAPTER_DISABLE=1"
      ],
-     "cwd": "<TMP>/home/.codex-judge/sandbox\n",
+     "cwd": "<TMP>/golem-call-X/work\n",
      "stdin": "Rate this turn:\n$ pytest -q\n12 passed",
-     "home": ".\n./.codex\n./.codex-judge\n./.codex-judge/sandbox\n./.codex/auth.json\n./.local\n./.local/share\n./.local/share/devin\n./.local/share/devin/credentials.toml\n",
+     "home": ".\n./.codex\n./.codex/auth.json\n./.local\n./.local/share\n./.local/share/devin\n./.local/share/devin/credentials.toml\n",
      "links": ""
     }
    ],
@@ -1295,8 +1268,6 @@
     "bin/devin",
     "home",
     "home/.codex",
-    "home/.codex-judge",
-    "home/.codex-judge/sandbox",
     "home/.codex/auth.json",
     "home/.local",
     "home/.local/share",

@@ -32,6 +32,7 @@ tar = { version = "0.4.46", default-features = false }
 # Path until rust-eevee is pushed, then a git dependency pinned by rev. Feature `fake`
 # builds the fake provider into the golem-fake-provider test binary; bins can't use dev-dependencies.
 eevee-sandbox = { path = "../../../repos/rust-eevee/crates/eevee-sandbox", features = ["fake"] }
+eevee = { path = "../../../repos/rust-eevee/crates/eevee" }
 
 [dev-dependencies]
 opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["trace", "testing"] }

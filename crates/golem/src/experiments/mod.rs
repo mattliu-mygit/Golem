@@ -10,8 +10,8 @@
 //! attached by an agent (`views`). An ended experiment is packed with its draft transcripts into
 //! one archive (`archive`). The eevee config says whether each kind of call runs on
 //! the Mac or on a provider (`placement`); draft and judge calls placed on a provider run there
-//! (`remote_calls`), and so do tool-using calls, each in an environment of their own instead of a
-//! Smol machine (`remote_machine`).
+//! through eevee, and so do tool-using calls, each in an environment of their own instead of a
+//! Smol machine (`remote_machine`, with the provider plumbing in `remote_calls`).
 
 use std::collections::BTreeMap;
 

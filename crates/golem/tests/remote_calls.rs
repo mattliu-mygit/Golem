@@ -1,9 +1,10 @@
 //! Draft and judge calls on a provider: with `[golem] draft_calls` and `judge_calls` naming
 //! `golem-fake-provider`, which offers no snapshots here, each call runs in an environment made
-//! from `calls_image`, gets its folder by `put`, and sends Devin's export back by `get`; every
-//! environment is deleted by the end. The fake runs commands on the Mac with the Mac's absolute
-//! paths and maps only `cwd`, `put`, and `get` into the environment's root, so the stand-in
-//! `devin` reads and writes under `$FAKE_PROVIDER_ROOT`.
+//! from `calls_image`, gets its files by `put` (eevee's run folder, `/tmp/eevee-run-<random>`),
+//! and sends Devin's export back only through the login's redaction; every environment is
+//! deleted by the end. The fake runs commands on the Mac with the Mac's absolute paths and maps
+//! only `cwd`, `put`, and `get` into the environment's root, so the stand-in `devin` reads and
+//! writes under `$FAKE_PROVIDER_ROOT`.
 
 mod common;
 
@@ -17,20 +18,22 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 /// A stand-in for `devin -p` that runs only in a fake provider's environment. It checks the
-/// login the call's first command line wrote from the `DEVIN_CREDS` secret, reads the prompt the
-/// call `put` into the environment, copies the environment's `meta.json` beside it, and answers:
+/// login eevee's login step wrote from the `DEVIN_CREDS` secret under the run's home there
+/// against `expected-login` beside it (Devin runs with the secret's variable unset), reads the
+/// prompt the run `put` into the environment, copies the environment's `meta.json` beside it,
+/// and answers:
 /// a judge prompt ("Real answer:") gets scores for labels A and B, a draft writes its export
 /// (`export-bytes` beside it, when present, pads it to that many bytes of message) and gets a
 /// reply. A draft finding `kill-once` beside it removes it and kills the provider instead; one
-/// finding `leak` writes the login into its export, as an agent printing its environment could.
+/// finding `leak` writes the login into its export, as an agent reading its login file could.
 const FAKE_DEVIN: &str = r#"#!/bin/sh
 dir=$(cd "$(dirname "$0")" && pwd)
 case "$1" in
   rm|list) echo "$1" >>"$dir/local.log"; exit 1 ;;
 esac
 root="${FAKE_PROVIDER_ROOT:?runs only in a fake provider environment}"
-login="$HOME/.local/share/devin/credentials.toml"
-if [ "$(cat "$login")" != "$DEVIN_CREDS" ]; then echo "no login at $login" >&2; exit 3; fi
+login="$root$HOME/.local/share/devin/credentials.toml"
+if ! cmp -s "$dir/expected-login" "$login"; then echo "no login at $login" >&2; exit 3; fi
 prev=""
 for arg in "$@"; do
   case "$prev" in
@@ -56,7 +59,7 @@ if [ -e "$dir/export-bytes" ]; then
   head -c "$(cat "$dir/export-bytes")" /dev/zero | tr '\0' x >>"$export"
   printf '"}]}' >>"$export"
 elif [ -e "$dir/leak" ]; then
-  printf '{"session_id":"s","steps":[{"message":"login %s"}]}' "$DEVIN_CREDS" >"$export"
+  printf '{"session_id":"s","steps":[{"message":"login %s"}]}' "$(cat "$login")" >"$export"
 else
   printf '{"session_id":"s","steps":[]}' >"$export"
 fi
@@ -115,6 +118,7 @@ impl World {
         split["fixed_at"] = json!("2026-12-01T00:00:00Z");
         write(root.join("data/split.json"), &split);
         let path = common::fake_bin(&root, &[("devin", FAKE_DEVIN)]);
+        std::fs::write(root.join("bin/expected-login"), SECRET).unwrap();
         World::place_on(&root, env!("CARGO_BIN_EXE_golem-fake-provider"));
         World {
             plugin,

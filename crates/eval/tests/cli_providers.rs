@@ -5,12 +5,43 @@
 //! secrets and proxies, and leave the same files behind. Devin's prompts since gained a no-tools
 //! first line (`NO_TOOLS`), and Devin's calls a workspace folder of their own
 //! (`workspace/call-X`), both edited into the record by hand.
+//!
+//! Since the judge runs each CLI through eevee, the record was changed in these places only
+//! (rulings G-E3 and G-E5 of eevee plan 3), each the same for every scenario it touches:
+//!
+//! - Every run streams: Claude gets `--output-format stream-json --verbose` and Codex `--json`
+//!   (and Cursor, outside the record, `stream-json`). The stand-in's answers are streams: Claude's
+//!   old reply as its `result` line (`"type": "result"` added), and Codex's code-0 replies as an
+//!   agent message and `turn.completed`. So the digests and character counts taken from the
+//!   CLI's output changed: `raw_output_digest` of the three Claude answers, and in "claude
+//!   structured output retries exhausted" and "codex failure with provider envelope, prompt echo
+//!   dropped" the error's `process_output_sha256` and the events' `output_sha256` and
+//!   `stdout_chars` (the Codex echo gains the newline each kept stream line ends with, 37 to
+//!   38). "claude schema missing structured output"'s `content` is the result line, the stream's
+//!   form of the old whole-stdout reply. Parsed answers, output modes, error categories, request
+//!   counts, and every other event field are unchanged.
+//! - Codex writes its last message to an answer file in eevee's run folder (`-o`), with or
+//!   without a schema.
+//! - Flag order is eevee's: Claude's bare flags, and Codex's `--model` before its config flags.
+//! - Paths are eevee's layout: each attempt's folder `<TMP>/golem-call-X` (in the parent's
+//!   temporary folder) holds the workdir (`work`, Codex's `-C` and every CLI's working folder)
+//!   and eevee's run folder (`<cli>-RUN`), which holds Codex's schema (`answer-schema.json`) and
+//!   answer (`answer.txt`) and Devin's prompt (`prompt.txt`) and export (`export.json`), and
+//!   where `devin rm` runs; Codex's, Devin's, and Cursor's isolated home is `<EEVEE_HOME>`, which
+//!   eevee makes in this process's temporary folder (Codex's run `HOME` is its `home` inside),
+//!   with Devin's config in it. The judge homes Golem kept in the user's home (`.codex-judge`,
+//!   `.devin-judge`) are gone from the homes the CLIs see and from the files left behind.
+//! - JSON that eevee writes is the same JSON in its own spelling: Claude's `--json-schema` keeps
+//!   non-ASCII as is, and Codex's schema file and Devin's config are compact, with non-ASCII as
+//!   is (eevee ruling E16); their keys and values are unchanged.
+//! - `WANDB_MODE` and `WEAVE_AGENT_ADAPTER_DISABLE` now arrive through eevee's additions, with
+//!   the same values.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
-use golem_eval::judges::cli::{CliError, CliJudge, Paths, Provider};
+use golem_eval::judges::cli::{CliError, CliJudge, Provider};
 use golem_eval::judges::inference::{JsonSchemaSpec, Message};
 use regex::Regex;
 use serde_json::{Value, json};
@@ -111,9 +142,20 @@ fn mask(text: &str, tmp: &Path) -> String {
     let text = Regex::new(r"/call-[A-Za-z0-9_]+")
         .unwrap()
         .replace_all(&text, "/call-X");
-    Regex::new(r"\.judge-output-schema-[A-Za-z0-9_]+")
+    let text = Regex::new(r"\.judge-output-schema-[A-Za-z0-9_]+")
         .unwrap()
-        .replace_all(&text, ".judge-output-schema-X")
+        .replace_all(&text, ".judge-output-schema-X");
+    // A call's own folder, the eevee run folder in it, and eevee's isolated home, which eevee
+    // makes in this process's temporary folder.
+    let text = Regex::new(r"/golem-call-[A-Za-z0-9_]+")
+        .unwrap()
+        .replace_all(&text, "/golem-call-X");
+    let text = Regex::new(r"/(claude|codex|devin|agent)-[0-9]+-[0-9]+-[0-9]+")
+        .unwrap()
+        .replace_all(&text, "/$1-RUN");
+    Regex::new(r#"/[^\s"=]*eevee-home-[0-9]+-[0-9]+-[0-9a-f]+"#)
+        .unwrap()
+        .replace_all(&text, "<EEVEE_HOME>")
         .into_owned()
 }
 
@@ -201,7 +243,6 @@ fn every_provider_gets_what_python_gives_it() {
         let (home, bin) = (tmp.join("home"), tmp.join("bin"));
         let mut judge =
             CliJudge::new(Provider::parse(scenario["provider"].as_str().unwrap()).unwrap());
-        judge.paths = Paths::under(&home);
         judge.timeout = 30.0;
         judge.retry_base_delay = Duration::ZERO;
         judge.source_env = source_env(
@@ -293,7 +334,6 @@ fn cancelling_stops_the_cli_and_its_children_at_once() {
         ),
     );
     let mut judge = CliJudge::new(Provider::Claude);
-    judge.paths = Paths::under(&home);
     judge.source_env = source_env(
         "/tmp",
         &home.display().to_string(),
@@ -352,7 +392,6 @@ fn cancelling_kills_a_child_that_ignores_term() {
         ),
     );
     let mut judge = CliJudge::new(Provider::Claude);
-    judge.paths = Paths::under(&home);
     judge.source_env = source_env(
         "/tmp",
         &home.display().to_string(),
@@ -409,7 +448,6 @@ fn a_cli_that_exits_leaves_no_background_child_running() {
         ),
     );
     let mut judge = CliJudge::new(Provider::Claude);
-    judge.paths = Paths::under(&home);
     judge.retry_base_delay = Duration::ZERO;
     judge.source_env = source_env(
         "/tmp",
@@ -458,7 +496,6 @@ fn a_cursor_call_runs_read_only_in_a_home_and_workspace_of_its_own_and_leaves_no
     )
     .unwrap();
     let mut judge = CliJudge::new(Provider::Cursor);
-    judge.paths = Paths::under(&home);
     judge.timeout = 30.0;
     judge.retry_base_delay = Duration::ZERO;
     let mut env = source_env(
@@ -505,7 +542,7 @@ fn a_cursor_call_runs_read_only_in_a_home_and_workspace_of_its_own_and_leaves_no
         [
             "-p",
             "--output-format",
-            "json",
+            "stream-json",
             "--model",
             "gemini-4-neon",
             "--mode",
@@ -521,10 +558,7 @@ fn a_cursor_call_runs_read_only_in_a_home_and_workspace_of_its_own_and_leaves_no
         .map(|line| line.as_str().unwrap())
         .collect();
     assert!(env.contains(&"CURSOR_API_KEY=cursor-key"), "{env:?}");
-    assert!(
-        env.contains(&"HOME=<TMP>/home/.cursor-judge/calls/call-X/home"),
-        "{env:?}"
-    );
+    assert!(env.contains(&"HOME=<EEVEE_HOME>"), "{env:?}");
     for secret in [
         "OPENAI_API_KEY",
         "ANTHROPIC_API_KEY",
@@ -538,10 +572,7 @@ fn a_cursor_call_runs_read_only_in_a_home_and_workspace_of_its_own_and_leaves_no
             "{secret}: {env:?}"
         );
     }
-    assert_eq!(
-        call["cwd"],
-        "<TMP>/home/.cursor-judge/calls/call-X/workspace\n"
-    );
+    assert_eq!(call["cwd"], "<TMP>/golem-call-X/work\n");
     // Only the login is linked; the settings are the user's with every tool denied.
     assert_eq!(
         call["links"],
@@ -554,12 +585,26 @@ fn a_cursor_call_runs_read_only_in_a_home_and_workspace_of_its_own_and_leaves_no
         json!({"allow": [], "deny": ["Shell(*)", "Read(**)", "Write(**)"]})
     );
     // The call's home and workspace, and whatever the CLI saved there, are gone.
-    assert_eq!(
-        std::fs::read_dir(home.join(".cursor-judge/calls"))
-            .unwrap()
-            .count(),
-        0
-    );
+    assert_no_call_left(&bin, tmp);
+}
+
+/// Every call's own folder (`golem-call-…` in the parent's temporary folder) and the isolated
+/// home each CLI ran in, which eevee makes in this process's, are gone.
+fn assert_no_call_left(bin: &Path, tmp: &Path) {
+    let calls: Vec<String> = std::fs::read_dir(tmp)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("golem-call-"))
+        .collect();
+    assert!(calls.is_empty(), "{calls:?}");
+    for entry in std::fs::read_dir(bin.join("dump")).unwrap() {
+        let env = std::fs::read_to_string(entry.unwrap().path().join("env")).unwrap();
+        let home = env
+            .lines()
+            .find_map(|line| line.strip_prefix("HOME="))
+            .unwrap();
+        assert!(!Path::new(home).exists(), "{home} was left");
+    }
 }
 
 #[test]
@@ -578,7 +623,6 @@ fn a_devin_call_killed_before_its_export_still_deletes_its_session_and_workspace
         ),
     );
     let mut judge = CliJudge::new(Provider::Devin);
-    judge.paths = Paths::under(&home);
     judge.timeout = 0.5;
     judge.retry_base_delay = Duration::ZERO;
     judge.source_env = source_env(
@@ -602,19 +646,13 @@ fn a_devin_call_killed_before_its_export_still_deletes_its_session_and_workspace
         !removed.is_empty() && removed.lines().all(|l| l == "mine"),
         "{removed}"
     );
-    let devin_root = home.join(".devin-judge");
-    assert_eq!(
-        std::fs::read_dir(devin_root.join("workspace"))
-            .unwrap()
-            .count(),
-        0
-    );
-    assert_eq!(
-        std::fs::read_dir(devin_root.join("prompts"))
-            .unwrap()
-            .count(),
-        0
-    );
+    // Each attempt's folder, its workdir and prompt included, is gone.
+    let calls: Vec<String> = std::fs::read_dir(tmp)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("golem-call-"))
+        .collect();
+    assert!(calls.is_empty(), "{calls:?}");
 }
 
 #[test]
@@ -626,7 +664,6 @@ fn a_transcript_callback_receives_each_devin_runs_export_failed_runs_included() 
     setup(tmp, &[retryable, answered]);
     let (home, bin) = (tmp.join("home"), tmp.join("bin"));
     let mut judge = CliJudge::new(Provider::Devin);
-    judge.paths = Paths::under(&home);
     judge.timeout = 30.0;
     judge.retry_base_delay = Duration::ZERO;
     judge.source_env = source_env(
@@ -690,7 +727,6 @@ fn with_a_transcript_callback_claude_cursor_and_codex_stream_and_still_answer() 
         std::fs::create_dir_all(home.join(".cursor")).unwrap();
         std::fs::write(home.join(".cursor/cli-config.json"), r#"{"version": 1}"#).unwrap();
         let mut judge = CliJudge::new(provider);
-        judge.paths = Paths::under(&home);
         judge.timeout = 30.0;
         judge.retry_base_delay = Duration::ZERO;
         judge.source_env = source_env(
@@ -718,6 +754,17 @@ fn with_a_transcript_callback_claude_cursor_and_codex_stream_and_still_answer() 
         let transcripts = transcripts.into_inner().unwrap();
         assert_eq!(transcripts.len(), 1, "{name}");
         assert_eq!(transcripts[0]["schema_version"], "ATIF-v1.7", "{name}");
+        // The trajectory Golem's own converter gave for this call before eevee built them.
+        let before = match provider {
+            Provider::Claude => include_str!("fixtures/atif/claude.json"),
+            Provider::Cursor => include_str!("fixtures/atif/cursor.json"),
+            _ => include_str!("fixtures/atif/codex.json"),
+        };
+        assert_eq!(
+            transcripts[0],
+            serde_json::from_str::<Value>(before).unwrap(),
+            "{name}: trajectory"
+        );
         let steps = transcripts[0]["steps"].as_array().unwrap();
         assert!(
             steps.iter().any(|s| s["tool_calls"].is_array()),
