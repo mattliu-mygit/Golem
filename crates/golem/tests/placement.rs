@@ -561,15 +561,8 @@ fn resuming_after_the_config_moves_tool_calls_from_smol_to_a_provider_is_refused
         ("SMOLMACHINES_RUNTIME", runtime),
     ];
 
-    // The estimate keeps the tool-using calls on Smol and says the resume will fail.
+    // The estimate keeps the tool-using calls on Smol and warns of the daemon's refusal.
     let summary = resume_summary(&world, &env);
-    assert!(
-        summary.contains(
-            "Tool-using calls run where the experiment started, on Smol on this Mac; the config \
-             now places them on provider fake, so the resume fails until it's restored."
-        ),
-        "{summary}"
-    );
     assert!(!summary.contains("tool-using calls on fake"), "{summary}");
 
     resume_with(&world, &env);
@@ -580,6 +573,10 @@ fn resuming_after_the_config_moves_tool_calls_from_smol_to_a_provider_is_refused
         "The tool-using calls' placement changed since the experiment started, from Smol on \
          this Mac to provider fake; they must run where the experiment started: restore the \
          eevee config, or start a new experiment"
+    );
+    assert!(
+        summary.ends_with(&format!(" The resume will fail: {error}.")),
+        "{summary}"
     );
 }
 
@@ -605,23 +602,62 @@ fn resuming_after_the_config_moves_tool_calls_from_a_provider_to_smol_is_refused
     let env = [("SMOLMACHINES_RUNTIME", runtime)];
 
     let summary = resume_summary(&world, &env);
-    assert!(
-        summary.contains(
-            "Tool-using calls run where the experiment started, on provider fake; the config \
-             now places them on Smol on this Mac, so the resume fails until it's restored."
-        ),
-        "{summary}"
-    );
 
     resume_with(&world, &env);
     assert_eq!(world.column("status"), "failed");
+    let error = world.column("error");
     assert_eq!(
-        world.column("error"),
+        error,
         "The tool-using calls' placement changed since the experiment started, from provider \
          fake to Smol on this Mac; they must run where the experiment started: restore the \
          eevee config, or start a new experiment"
     );
+    assert!(
+        summary.ends_with(&format!(" The resume will fail: {error}.")),
+        "{summary}"
+    );
     // Nothing ran on Smol.
     let smol = std::fs::read_to_string(world.bin.join("smol.log")).unwrap_or_default();
     assert!(!smol.contains("machine create"), "{smol}");
+}
+
+#[test]
+fn resuming_after_the_config_changes_the_tool_calls_image_on_their_provider_is_refused() {
+    let world = World::new();
+    let config = |image: &str| {
+        world.config(&format!(
+            "[providers.fake]\ncommand = {:?}\n\n[golem]\ntool_calls = \"fake\"\n\
+             tools_image = \"{image}\"\n",
+            fake_provider()
+        ))
+    };
+    let first = config("registry.example/tools:1");
+    // On the provider, which holds no Devin secret, so the experiment fails.
+    world.run(
+        &world.tool_plan(),
+        &[("EEVEE_CONFIG", first.to_str().unwrap())],
+    );
+    assert_eq!(world.column("status"), "failed");
+    let pinned: Value = serde_json::from_str(&world.column("pinned_plan")).unwrap();
+    assert_eq!(pinned["tools_image"], "registry.example/tools:1");
+    let second = config("registry.example/tools:2");
+    let env = [("EEVEE_CONFIG", second.to_str().unwrap())];
+
+    let summary = resume_summary(&world, &env);
+
+    resume_with(&world, &env);
+    assert_eq!(world.column("status"), "failed");
+    let error = world.column("error");
+    assert_eq!(
+        error,
+        "The tool-using calls' image on provider fake changed since the experiment started, \
+         from registry.example/tools:1 to registry.example/tools:2; they must run where the \
+         experiment started: restore [golem] tools_image in the eevee config, or start a new \
+         experiment"
+    );
+    // The preview warned of the same refusal.
+    assert!(
+        summary.ends_with(&format!(" The resume will fail: {error}.")),
+        "{summary}"
+    );
 }

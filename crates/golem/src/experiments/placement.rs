@@ -157,7 +157,7 @@ impl ToolsPlace {
     }
 
     /// How messages name the place of tool-using calls on `provider`, or on Smol.
-    pub fn named(provider: Option<&str>) -> String {
+    fn named(provider: Option<&str>) -> String {
         provider.map_or("Smol on this Mac".into(), |name| format!("provider {name}"))
     }
 
@@ -385,6 +385,31 @@ pub fn where_kinds_run(plan: &Plan) -> Result<BTreeMap<Kind, Option<String>>, St
         .into_iter()
         .map(|kind| Ok((kind, provider_for(&config, kind)?.map(|spec| spec.name))))
         .collect()
+}
+
+/// Where the config places tool-using calls now, read without starting a provider: on the
+/// provider it names, from `[golem] tools_image` (empty when unset, which the start refuses), or
+/// on Smol. The error names the unreadable config or setting.
+pub fn tools_place_now() -> Result<ToolsPlace, String> {
+    let config = Config::load()
+        .map_err(|error| format!("The eevee config can't be read: {}", error.message))?;
+    let Some(spec) = provider_for(&config, Kind::Tool)? else {
+        return Ok(ToolsPlace::Smol);
+    };
+    let image = config
+        .setting(PRODUCT, Kind::Tool.image_key())
+        .map_err(|error| {
+            format!(
+                "[{PRODUCT}] {} is unusable: {}",
+                Kind::Tool.image_key(),
+                error.message
+            )
+        })?
+        .unwrap_or_default();
+    Ok(ToolsPlace::Provider {
+        name: spec.name,
+        image,
+    })
 }
 
 /// Every provider the config names for any kind of Golem call, each once, read without starting

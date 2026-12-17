@@ -733,7 +733,8 @@ pub fn resume(path: &Path, id: &str, flags: &confirm::Flags) -> Result<Option<Va
             }
             let mut remaining = cost::remaining(&started, &done);
             // Drafts and judges left run where the config places them now; tool-using calls
-            // where they started, and the daemon refuses the resume if the config moved them.
+            // where they started, and when the config moved them the preview warns with the
+            // daemon's own refusal (`ToolsPlace::moved_to`).
             let plan = match &found.pinned_plan {
                 None => &found.plan,
                 Some(pinned) => &pinned["plan"],
@@ -748,18 +749,14 @@ pub fn resume(path: &Path, id: &str, flags: &confirm::Flags) -> Result<Option<Va
                         .as_ref()
                         .and_then(placement::ToolsPlace::pinned),
                 ) {
-                    let started_on = started.provider().map(str::to_string);
-                    if let Some(now) = places.insert(placement::Kind::Tool, started_on.clone())
-                        && now != started_on
-                    {
-                        moved = Some(format!(
-                            " Tool-using calls run where the experiment started, on {}; the \
-                             config now places them on {}, so the resume fails until it's \
-                             restored.",
-                            placement::ToolsPlace::named(started_on.as_deref()),
-                            placement::ToolsPlace::named(now.as_deref())
-                        ));
-                    }
+                    places.insert(
+                        placement::Kind::Tool,
+                        started.provider().map(str::to_string),
+                    );
+                    moved = placement::tools_place_now()
+                        .ok()
+                        .and_then(|now| started.moved_to(&now))
+                        .map(|refusal| format!(" The resume will fail: {refusal}."));
                 }
                 cost::name_places(&mut remaining, &plan, &places);
                 remaining.summary.extend(moved);
