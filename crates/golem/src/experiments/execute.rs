@@ -13,16 +13,16 @@
 //! ```
 //!
 //! Every call is recorded in `experiment_calls` as it ends, and a call that succeeded before is
-//! reused, never repeated, so an experiment a stopped or killed daemon left resumes where it
-//! was. Tool-free calls go through the confined CLI judge client, so Devin keeps its deny-all
-//! configuration and its sessions are deleted; a kind of call the eevee config
-//! places on a provider runs each of its calls in an environment there (`placement`, through eevee). A step with `"tools": true` runs each call in its
-//! own branch of a warm Smol machine from the sandbox runtime's image (`vm`), whose digest the
-//! experiment pins; a draft's warm machine shares the arm's skill folder as the experiment copied
-//! it at its start, and the warm machines are deleted when the experiment's run ends. When the
-//! config places tool-using calls on a provider, each runs through eevee in an environment of its
-//! own there instead (`vm::Sandbox::from_placement`), with the Smol runtime ignored and no Smol
-//! image pinned.
+//! reused, never repeated, so an experiment a stopped or killed daemon left resumes where it was.
+//! Tool-free calls go through the confined CLI judge client, so Devin keeps its deny-all
+//! configuration and its sessions are deleted; a kind of call the eevee config places on a provider
+//! runs each of its calls in an environment there (`placement`, through eevee). A step with
+//! `"tools": true` runs each call in its own branch of a warm Smol machine from the sandbox
+//! runtime's image (`vm`), whose digest the experiment pins; a draft's warm machine shares the
+//! arm's skill folder as the experiment copied it at its start, and the warm machines are deleted
+//! when the experiment's run ends. When the config places tool-using calls on a provider, each runs
+//! through eevee in an environment of its own there instead (`vm::Sandbox::from_placement`), with
+//! the Smol runtime ignored and no Smol image pinned.
 //!
 //! The experiment's events let a reader follow it: the pinned plan, the pilot and full run
 //! starting and ending, each call's start, retries, and end (with its step, item, arm or judge,
@@ -581,7 +581,8 @@ impl Transcripts {
     }
 
     /// A transcript that can't be written never fails the call. A name an earlier run left, as a
-    /// call the daemon restarted during does, is skipped, so no run's transcript replaces another's.
+    /// call the daemon restarted during does, is skipped, so no run's transcript replaces
+    /// another's.
     fn save(&self, atif: Value) {
         let path = loop {
             let run = self.runs.fetch_add(1, Ordering::SeqCst) + 1;
@@ -1125,7 +1126,8 @@ impl<'a> Work<'a> {
 
     /// Asks the step's model until `read` accepts the answer, at most MAX_VALIDATION_ATTEMPTS
     /// times, recording each retry; a provider error ends the call at once (the client already
-    /// retried it, a CLI's transport failure or an execution provider's passing one alike). Adds the usage each try's answer reported to the attempt's.
+    /// retried it, a CLI's transport failure or an execution provider's passing one alike). Adds
+    /// the usage each try's answer reported to the attempt's.
     fn ask<T>(
         &self,
         at: &Attempt,

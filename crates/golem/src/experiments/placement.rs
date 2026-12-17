@@ -369,13 +369,6 @@ fn wanted(
     Ok(wanted)
 }
 
-/// Whether the config names a provider for `kind`, read without starting it; tool-using steps
-/// placed on a provider need no Smol runtime. The error names the unreadable config or setting.
-pub fn places(kind: Kind) -> Result<bool, String> {
-    let config = load()?;
-    Ok(provider_for(&config, kind)?.is_some())
-}
-
 /// Where each kind of call `plan` uses runs, read without starting a provider: the name of the
 /// provider the config names for it, or `None` on this Mac. The error names the unreadable config
 /// or setting.

@@ -49,16 +49,16 @@ pub fn check(value: &Value) -> Result<Checked, Vec<Problem>> {
 }
 
 /// `check`, given whether the plan's tool-using calls run on a provider (`tools_placed`), as a
-/// run's placements say; `None` reads the eevee config for it.
+/// run's placements say; `None` reads the eevee config for it, for every plan, since an
+/// experiment's start reads it for every plan too: a config that can't be read, or a setting of
+/// a kind of call the plan uses that can't be, is a problem before the user confirms the start.
 pub fn check_placed(value: &Value, tools_placed: Option<bool>) -> Result<Checked, Vec<Problem>> {
     let plan = Plan::parse(value).map_err(|found| vec![found])?;
     let mut problems = plan.check();
     let placed = match tools_placed {
         Some(placed) => Ok(placed),
-        None if plan.steps.iter().any(|step| step.tools) => {
-            placement::places(placement::Kind::Tool)
-        }
-        None => Ok(false),
+        None => placement::where_kinds_run(&plan)
+            .map(|kinds| matches!(kinds.get(&placement::Kind::Tool), Some(Some(_)))),
     };
     match placed {
         // Tool-using calls on a provider don't use the Smol runtime.

@@ -587,3 +587,48 @@ fn experiment_compare_checks_the_metrics_the_goal_picks() {
             .exists()
     );
 }
+
+#[test]
+fn an_unreadable_eevee_config_is_a_problem_for_a_plan_with_no_tool_using_steps() {
+    // The start reads the config for every experiment, so the check does too: a config eevee
+    // can't read, such as one left at the old path, is named before the user confirms.
+    let plugin = Plugin::bare();
+    let created = plugin
+        .run(&["experiment-new", "--question", "Do labeled examples help?"])
+        .json();
+    let id = created["experiment_id"].as_str().unwrap().to_string();
+    fill(&PathBuf::from(created["folder"].as_str().unwrap()));
+    let leftover = plugin
+        .folder
+        .path()
+        .join("home/.config/execution-providers/config.toml");
+    write(leftover.clone(), "default = \"local\"\n");
+    let planned = plugin
+        .run(&[
+            "experiment-plan",
+            "--item",
+            &id,
+            "--revision",
+            "1",
+            &plan("reasoning"),
+        ])
+        .json();
+    assert_eq!(codes(&planned), ["invalid_eevee_config"], "{planned}");
+
+    // With no config file at all, every call runs locally and the plan is valid.
+    std::fs::remove_file(&leftover).unwrap();
+    let planned = plugin
+        .run(&[
+            "experiment-plan",
+            "--item",
+            &id,
+            "--revision",
+            "2",
+            &plan("reasoning"),
+        ])
+        .json();
+    assert_eq!(
+        (&planned["valid"], &planned["problems"]),
+        (&json!(true), &json!([]))
+    );
+}

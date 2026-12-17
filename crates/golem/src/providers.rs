@@ -2,14 +2,15 @@
 //! in, checked without calling a model (`plugin/providers.py`), and the last check and sign-in as
 //! `providers` prints them and `status` turns into blockers.
 //!
-//! Each local CLI's version is checked first, as eevee checks it before every call: one older
-//! than eevee's minimum, or whose version eevee can't read, is `outdated`, with eevee's message,
-//! since every call would refuse it. Then each runs its own status command in the environment a judge call's CLI gets from
-//! eevee (the user's home for Claude, else an isolated home linking only the stored login and
-//! holding level `none`'s files, removed after the check), so the check sees the same stored
-//! login and settings a judge call would. `claude auth status` and `devin models` ask the
-//! provider; `codex login status` only reads Codex's saved file, so an expired Codex login still
-//! reads as signed in. Cursor's `agent status` is assumed to ask Cursor; it was not checked live.
+//! Each local CLI's version is checked first, as eevee checks it before every call: one older than
+//! eevee's minimum, or whose version eevee can't read, is `outdated`, with eevee's message, since
+//! every call would refuse it. Then each runs its own status command in the environment a judge
+//! call's CLI gets from eevee (the user's home for Claude, else an isolated home linking only the
+//! stored login and holding level `none`'s files, removed after the check), so the check sees the
+//! same stored login and settings a judge call would. `claude auth status` and `devin models` ask
+//! the provider; `codex login status` only reads Codex's saved file, so an expired Codex login
+//! still reads as signed in. Cursor's `agent status` is assumed to ask Cursor; it was not checked
+//! live.
 //! The result goes to `<state folder>/providers.json`.
 
 use std::collections::BTreeMap;
