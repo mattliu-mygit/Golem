@@ -71,13 +71,11 @@ impl Kind {
 }
 
 /// Where one kind of call runs when the config names a provider for it: the running provider,
-/// shared with the other kinds naming it, and the image its environments start from.
-#[expect(
-    dead_code,
-    reason = "calls run on placements once the provider runners exist"
-)]
+/// shared with the other kinds naming it, its name in the config, and the image its environments
+/// start from.
 pub struct Placement {
     pub provider: Arc<Provider>,
+    pub name: String,
     pub image: String,
 }
 
@@ -128,7 +126,14 @@ pub fn placements(plan: &Plan) -> Result<BTreeMap<Kind, Placement>, String> {
                 provider
             }
         };
-        placements.insert(kind, Placement { provider, image });
+        placements.insert(
+            kind,
+            Placement {
+                provider,
+                name: spec.name.clone(),
+                image,
+            },
+        );
     }
     Ok(placements)
 }

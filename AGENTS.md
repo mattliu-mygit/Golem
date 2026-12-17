@@ -201,6 +201,10 @@ Commands exit 2 on a configuration error and 1 on any other error.
   loads plugins its account's team manages and offers tools the deny rules can't name, such as
   `skill` and `ask_user_question`, so the config also turns subagents and personal plugins off
   and a `PreToolUse` hook rejects every tool call.
+  A draft or judge call placed on an execution provider (`experiments/remote_calls.rs`) runs the
+  same command line in an environment of its own that reaches only its CLI's hosts, with no
+  stored login from the Mac: its login is a provider secret, which the command line writes first
+  (`cli::login_preamble`).
   Cursor's `agent`, for experiment steps only, runs `agent -p` in read-only ask
   mode with auto-update off and a `HOME` and empty workspace of the call's own: the home links only
   Cursor's stored login and holds the user's `cli-config.json` with permissions

@@ -9,7 +9,8 @@
 //! `compare` block says (`compare`), and carries Ditto chart views built from that ranking or
 //! attached by an agent (`views`). An ended experiment is packed with its draft transcripts into
 //! one archive (`archive`). The execution-providers config says whether each kind of call runs on
-//! the Mac or on a provider (`placement`).
+//! the Mac or on a provider (`placement`); draft and judge calls placed on a provider run there
+//! (`remote_calls`).
 
 use std::collections::BTreeMap;
 
@@ -26,6 +27,7 @@ pub mod install;
 pub mod placement;
 pub mod plan;
 pub mod prompts;
+pub mod remote_calls;
 pub mod snapshot;
 pub mod store;
 pub mod views;

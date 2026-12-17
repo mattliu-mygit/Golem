@@ -60,7 +60,7 @@ const RUNTIME_SETTING: &str = "SMOLMACHINES_RUNTIME";
 /// Devin's executable, which the runtime image must provide.
 const DEVIN: &str = "devin";
 /// Devin's stored login, under the host's home and the guest's.
-const DEVIN_LOGIN: &str = ".local/share/devin/credentials.toml";
+pub(crate) const DEVIN_LOGIN: &str = ".local/share/devin/credentials.toml";
 /// The guest variable carrying Devin's login, given only to the command that writes it.
 const LOGIN_ENV: &str = "DEVIN_CREDS";
 const LOGIN_SCRIPT: &str = "set -e; umask 077; mkdir -p \"$HOME/.local/share/devin\" /workspace; \
@@ -299,7 +299,7 @@ const LOGIN_SERVER_KEYS: [&str; 3] = ["api_server_url", "devin_webapp_host", "de
 
 /// The hosts a machine may reach: the provider's own, then each server the stored login names
 /// in a LOGIN_SERVER_KEYS value.
-fn allowed_hosts(own: &[&str], login: &str) -> Vec<String> {
+pub(crate) fn allowed_hosts(own: &[&str], login: &str) -> Vec<String> {
     let mut hosts: Vec<String> = own.iter().map(|host| host.to_string()).collect();
     for line in login.lines() {
         let Some((key, value)) = line.split_once('=') else {

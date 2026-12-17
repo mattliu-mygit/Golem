@@ -14,7 +14,8 @@
 //! Every call is recorded in `experiment_calls` as it ends, and a call that succeeded before is
 //! reused, never repeated, so an experiment a stopped or killed daemon left resumes where it
 //! was. Tool-free calls go through the confined CLI judge client, so Devin keeps its deny-all
-//! configuration and its sessions are deleted. A step with `"tools": true` runs each call in its
+//! configuration and its sessions are deleted; a kind of call the execution-providers config
+//! places on a provider runs each of its calls in an environment there (`remote_calls`). A step with `"tools": true` runs each call in its
 //! own branch of a warm Smol machine from the sandbox runtime's image (`vm`), whose digest the
 //! experiment pins; a draft's warm machine shares the arm's skill folder as the experiment copied
 //! it at its start, and the warm machines are deleted when the experiment's run ends.
@@ -29,8 +30,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::path::PathBuf;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use golem_eval::hillclimb::{ArmDiff, Clears, accepts, compare, verdict};
@@ -43,9 +44,12 @@ use super::plan::{Plan, Problem, Step, placeholders};
 use super::snapshot::{self, Snapshots};
 use super::store::{CallRow, ExperimentStore};
 use super::vm::{self, Sandbox, VmError};
-use super::{Checked, archive, cost, placement, prompts};
+use super::{Checked, archive, cost, placement, prompts, remote_calls};
 use crate::db::StoreError;
 use crate::smol::runtime::SandboxRuntime;
+
+/// The tool-free calls' clients, by kind of call and CLI name.
+type Clients = BTreeMap<(placement::Kind, &'static str), CliJudge>;
 
 /// Model calls an experiment runs at once.
 const MAX_CALLS: usize = 4;
@@ -307,17 +311,29 @@ fn execute(store: &ExperimentStore, id: &str, cancel: &AtomicBool) -> Result<(),
         );
     }
     // The providers the config names for the plan's kinds of call stay up until the run ends.
-    let _placements = placement::placements(&checked.plan).map_err(Stop::Failed)?;
+    let placements = placement::placements(&checked.plan).map_err(Stop::Failed)?;
     let sandbox = runtime.as_ref().map(Sandbox::from_runtime);
-    let mut clients: BTreeMap<&'static str, CliJudge> = BTreeMap::new();
+    // One client per kind of call and CLI: a kind placed on a provider runs its calls there.
+    let mut clients: Clients = BTreeMap::new();
     for step in &checked.plan.steps {
         if step.tools {
             continue;
         }
+        let kind = placement::Kind::of(step);
         if let Some(provider) = Provider::parse(&step.provider) {
             clients
-                .entry(provider.name())
-                .or_insert_with(|| CliJudge::new(provider));
+                .entry((kind, provider.name()))
+                .or_insert_with(|| match placements.get(&kind) {
+                    Some(placed) => CliJudge::with_runner(
+                        provider,
+                        Arc::new(remote_calls::ProviderRunner::new(
+                            placed,
+                            provider,
+                            remote_calls::labels(id, kind),
+                        )),
+                    ),
+                    None => CliJudge::new(provider),
+                });
         }
     }
     let work = Work {
@@ -555,7 +571,7 @@ struct Work<'a> {
     store: &'a ExperimentStore,
     id: &'a str,
     checked: &'a Checked,
-    clients: &'a BTreeMap<&'static str, CliJudge>,
+    clients: &'a Clients,
     /// Where tool-using calls run; none when no step uses tools.
     sandbox: Option<&'a Sandbox>,
     /// The digests of the experiment's copies of the arms' skill folders, by arm.
@@ -1088,7 +1104,9 @@ impl<'a> Work<'a> {
         read: impl Fn(&Map<String, Value>) -> Result<T, String>,
     ) -> Result<Asked<T>, CallError> {
         let step = at.job.step;
-        let client = Provider::parse(&step.provider).and_then(|p| self.clients.get(p.name()));
+        let kind = placement::Kind::of(step);
+        let client =
+            Provider::parse(&step.provider).and_then(|p| self.clients.get(&(kind, p.name())));
         let Some(client) = client else {
             return Err(CallError::Failed(format!(
                 "no client for provider {}",

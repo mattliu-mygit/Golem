@@ -140,8 +140,9 @@ pub fn own_machines_for(db: &Path) {
     let _ = OWNER.set(owner_tag(db));
 }
 
-/// This process's owner tag: its run database's, else its state folder's.
-fn owner() -> &'static str {
+/// This process's owner tag: its run database's, else its state folder's. Provider
+/// environments carry it as their `owner` label.
+pub(crate) fn owner() -> &'static str {
     OWNER.get_or_init(|| owner_tag(&crate::state::state_dir()))
 }
 

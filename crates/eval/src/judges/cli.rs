@@ -12,14 +12,22 @@
 //! links only Cursor's stored login and holds a `cli-config.json` whose permissions deny every
 //! tool, and the whole folder, with whatever chat the CLI saved in it, is deleted when the call
 //! ends.
+//!
+//! Where the CLI runs is the judge's [`Runner`]: [`LocalRunner`] runs it on the Mac, and a runner
+//! whose CLIs sign in from secrets (`logins_by_secret`), such as one running each call in an
+//! execution provider's environment, gets the same command line with no stored login: each call
+//! has a folder of its own, `/tmp/golem-calls/<random>`, at the same path on the Mac and where
+//! the CLI runs, holding every file the command reads, and the command line first writes the
+//! CLI's login from its secret ([`login_preamble`]).
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
+use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use crate::canonical_json::{Style, dumps};
@@ -191,9 +199,11 @@ impl Paths {
 }
 
 /// Fills `home` as Cursor's isolated home: a link to the stored login under the user's home
-/// `real`, and the judge settings.
-fn cursor_home(real: &Path, home: &Path) -> std::io::Result<()> {
-    link_credential(&real.join(CURSOR_LOGIN), &home.join(CURSOR_LOGIN))?;
+/// `real`, unless the login is a secret where the call runs, and the judge settings.
+fn cursor_home(real: &Path, home: &Path, secret_logins: bool) -> std::io::Result<()> {
+    if !secret_logins {
+        link_credential(&real.join(CURSOR_LOGIN), &home.join(CURSOR_LOGIN))?;
+    }
     let user = std::fs::read_to_string(real.join(CURSOR_CONFIG))
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
@@ -245,6 +255,25 @@ pub fn prepare_env(
     provider: Provider,
     source: &BTreeMap<String, String>,
 ) -> std::io::Result<BTreeMap<String, String>> {
+    prepare(paths, provider, source, false)
+}
+
+/// The variables a call signed in from secrets takes from the Mac: only its locale. Its `PATH`
+/// and temporary folder are the environment's own, and its login is a secret there.
+const SECRET_LOGIN_ENV_KEYS: [&str; 3] = ["LANG", "LC_ALL", "LC_CTYPE"];
+
+/// `prepare_env`; with `secret_logins`, for a CLI that signs in from secrets where it runs: no
+/// stored login is linked, and the child environment holds no path or login of the Mac's.
+fn prepare(
+    paths: &Paths,
+    provider: Provider,
+    source: &BTreeMap<String, String>,
+    secret_logins: bool,
+) -> std::io::Result<BTreeMap<String, String>> {
+    let link_credential = |real: &Path, isolated: &Path| match secret_logins {
+        true => Ok(()),
+        false => link_credential(real, isolated),
+    };
     std::fs::create_dir_all(&paths.cwd)?;
     let mut child_home = paths.home.clone();
     match provider {
@@ -271,11 +300,15 @@ pub fn prepare_env(
         Provider::Cursor => {
             // The home `providers` checks the sign-in in; each call gets one of its own (attempt).
             child_home = paths.cursor_root.join("home");
-            cursor_home(&paths.home, &child_home)?;
+            cursor_home(&paths.home, &child_home, secret_logins)?;
         }
         Provider::Claude => {}
     }
-    let mut env: BTreeMap<String, String> = PASSTHROUGH_ENV_KEYS
+    let passed: &[&str] = match secret_logins {
+        true => &SECRET_LOGIN_ENV_KEYS,
+        false => &PASSTHROUGH_ENV_KEYS,
+    };
+    let mut env: BTreeMap<String, String> = passed
         .iter()
         .filter_map(|k| {
             source
@@ -284,8 +317,10 @@ pub fn prepare_env(
                 .map(|v| (k.to_string(), v.clone()))
         })
         .collect();
-    env.entry("PATH".into())
-        .or_insert_with(|| "/bin:/usr/bin".into());
+    if !secret_logins {
+        env.entry("PATH".into())
+            .or_insert_with(|| "/bin:/usr/bin".into());
+    }
     env.insert("HOME".into(), child_home.display().to_string());
     env.insert("WEAVE_AGENT_ADAPTER_DISABLE".into(), "1".into());
     env.insert("WANDB_MODE".into(), "disabled".into());
@@ -293,6 +328,8 @@ pub fn prepare_env(
         Provider::Codex => {
             env.insert("CODEX_HOME".into(), paths.codex_home.display().to_string());
         }
+        // Claude's and Cursor's logins are secrets where the call runs.
+        Provider::Claude | Provider::Cursor if secret_logins => {}
         Provider::Claude => {
             if let Some(dir) = source.get("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty()) {
                 env.insert("CLAUDE_CONFIG_DIR".into(), dir.clone());
@@ -312,6 +349,11 @@ pub fn prepare_env(
 
 /// One call's inputs, which every attempt reuses.
 struct Call {
+    /// Where the call keeps its CLI's state: the judge's, or the call's own folder when its CLI
+    /// signs in from secrets.
+    paths: Paths,
+    /// The CLI signs in from secrets where it runs, so its command line writes its login first.
+    secret_logins: bool,
     model: String,
     system: String,
     user: String,
@@ -360,6 +402,137 @@ struct Attempt {
     devin: Option<(PathBuf, PathBuf)>,
     /// Cursor's call folder, holding the call's home and workspace.
     cursor: Option<PathBuf>,
+}
+
+impl Attempt {
+    /// What the runner runs: the attempt's command line, first writing the CLI's login from its
+    /// secret when the call signs in that way, in the call's folder, and the files read after it.
+    fn spec(&self, call: &Call, provider: Provider) -> AttemptSpec {
+        let mut argv = self.argv.clone();
+        if call.secret_logins
+            && let Some(preamble) = login_preamble(provider)
+        {
+            let script = format!("{preamble}; exec \"$@\"");
+            argv.splice(
+                0..0,
+                ["sh".to_string(), "-c".to_string(), script, "sh".to_string()],
+            );
+        }
+        AttemptSpec {
+            argv,
+            stdin: self.stdin.clone(),
+            cwd: self.cwd.clone(),
+            env: self.env.clone(),
+            root: call.paths.home.clone(),
+            outputs: self
+                .devin
+                .iter()
+                .map(|(_, export)| export.clone())
+                .collect(),
+        }
+    }
+}
+
+/// The shell lines that write a CLI's login from the secret carrying it, for a call whose CLI
+/// signs in from secrets; none for Claude and Cursor, which read `CLAUDE_CODE_OAUTH_TOKEN` and
+/// `CURSOR_API_KEY` themselves. Codex's is the text of its `auth.json` (`CODEX_AUTH_JSON`) and
+/// Devin's the text of its `credentials.toml` (`DEVIN_CREDS`); each file is written only for the
+/// user to read.
+pub fn login_preamble(provider: Provider) -> Option<&'static str> {
+    match provider {
+        Provider::Codex => Some(
+            "set -e; umask 077; mkdir -p \"$CODEX_HOME\"; \
+             printf %s \"$CODEX_AUTH_JSON\" > \"$CODEX_HOME/auth.json\"",
+        ),
+        Provider::Devin => Some(
+            "set -e; umask 077; mkdir -p \"$HOME/.local/share/devin\"; \
+             printf %s \"$DEVIN_CREDS\" > \"$HOME/.local/share/devin/credentials.toml\"",
+        ),
+        Provider::Claude | Provider::Cursor => None,
+    }
+}
+
+/// One run of a CLI as a [`Runner`] gets it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AttemptSpec {
+    pub argv: Vec<String>,
+    pub stdin: String,
+    pub cwd: PathBuf,
+    pub env: BTreeMap<String, String>,
+    /// The call's own folder: every file the command reads is under it. [`LocalRunner`] ignores
+    /// it.
+    pub root: PathBuf,
+    /// The files under `root` the caller reads after the run, such as Devin's export; a runner
+    /// that runs the command elsewhere brings each back to the same path, when it exists there.
+    pub outputs: Vec<PathBuf>,
+}
+
+/// Where a judge's CLI runs.
+pub trait Runner: Send + Sync {
+    /// Runs one CLI to its end, its timeout, or `cancel`, and returns its stdout, stderr, and exit
+    /// code. A run past `timeout` seconds answers as [`LocalRunner`]'s does, with exit code -9
+    /// and [`timed_out_stderr`]; a cancelled one fails with [`CliError::Cancelled`].
+    fn run(
+        &self,
+        spec: &AttemptSpec,
+        timeout: f64,
+        cancel: &AtomicBool,
+    ) -> Result<(String, String, i32), CliError>;
+
+    /// Whether CLIs sign in from secrets where they run rather than from the Mac's stored logins.
+    fn logins_by_secret(&self) -> bool;
+}
+
+/// Runs each CLI on the Mac, in a process group of its own (`run_process`).
+pub struct LocalRunner;
+
+impl Runner for LocalRunner {
+    fn run(
+        &self,
+        spec: &AttemptSpec,
+        timeout: f64,
+        cancel: &AtomicBool,
+    ) -> Result<(String, String, i32), CliError> {
+        run_process(
+            &spec.argv,
+            &spec.stdin,
+            &spec.env,
+            &spec.cwd,
+            timeout,
+            cancel,
+        )
+    }
+
+    fn logins_by_secret(&self) -> bool {
+        false
+    }
+}
+
+/// A call's own folder, `/tmp/golem-calls/<random>`, for a CLI that signs in from secrets: the
+/// same absolute path on the Mac and where the CLI runs. Removed when dropped.
+struct CallRoot(PathBuf);
+
+/// Where calls signing in from secrets keep their folders.
+const CALL_ROOTS: &str = "/tmp/golem-calls";
+
+impl CallRoot {
+    fn new() -> std::io::Result<CallRoot> {
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(CALL_ROOTS)?;
+        let folder = tempfile::Builder::new()
+            .prefix("call-")
+            .tempdir_in(CALL_ROOTS)?
+            .keep();
+        Ok(CallRoot(folder))
+    }
+}
+
+impl Drop for CallRoot {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 fn strings(items: &[&str]) -> Vec<String> {
@@ -515,7 +688,7 @@ fn attempt(paths: &Paths, provider: Provider, call: &Call) -> std::io::Result<At
                 .keep();
             let (home, workspace) = (folder.join("home"), folder.join("workspace"));
             std::fs::create_dir_all(&workspace)?;
-            cursor_home(&paths.home, &home)?;
+            cursor_home(&paths.home, &home, call.secret_logins)?;
             let mut env = call.env.clone();
             env.insert("HOME".into(), home.display().to_string());
             // The legacy Cursor CLI (`cursor-agent update --channel cursor`): Grok Build's CLI refuses
@@ -549,12 +722,15 @@ fn attempt(paths: &Paths, provider: Provider, call: &Call) -> std::io::Result<At
 }
 
 /// Cleans up after a call: Cursor's call folder (finish_devin for Devin). A failed cleanup never
-/// fails the call.
-fn finish_attempt(attempt: &Attempt) {
+/// fails the call. A call signed in from secrets ran elsewhere, whose sessions went with where it
+/// ran, and its folder is removed with the call.
+fn finish_attempt(attempt: &Attempt, secret_logins: bool) {
     if let Some(folder) = &attempt.cursor {
         let _ = std::fs::remove_dir_all(folder);
     }
-    finish_devin(attempt);
+    if !secret_logins {
+        finish_devin(attempt);
+    }
 }
 
 /// Removes Devin's prompt file and its workspace, and deletes the call's session, named by its
@@ -929,6 +1105,16 @@ fn exited(pid: u32) -> std::io::Result<bool> {
     Ok(info.si_signo != 0)
 }
 
+/// A timed-out run's stderr: what it wrote, then that it timed out after `timeout` seconds, which
+/// the judge never retries.
+pub fn timed_out_stderr(stderr: &str, timeout: f64) -> String {
+    py::strip(&format!(
+        "{stderr}\nprocess timed out after {}s",
+        g(timeout)
+    ))
+    .to_string()
+}
+
 /// Runs one CLI to its end, its timeout, or cancellation; returns stdout, stderr, and the exit
 /// code. The CLI runs in its own process group, which cancellation TERMs, then KILLs once the CLI
 /// exits or 5 s pass, and which is KILLed when the CLI exits, so nothing it started outlives it.
@@ -1003,11 +1189,7 @@ fn run_process(
     let stdout = out.join().unwrap_or_default();
     let mut stderr = err.join().unwrap_or_default();
     if timed_out {
-        stderr = py::strip(&format!(
-            "{stderr}\nprocess timed out after {}s",
-            g(timeout)
-        ))
-        .to_string();
+        stderr = timed_out_stderr(&stderr, timeout);
     }
     let code = std::os::unix::process::ExitStatusExt::signal(&status)
         .map_or_else(|| status.code().unwrap_or(-1), |signal| -signal);
@@ -1092,6 +1274,24 @@ fn reported_usage(provider: Provider, stdout: &str) -> Map<String, Value> {
     usage
 }
 
+/// Writes Codex's output schema inside the confined workspace, as its strict mode takes it
+/// (codex_strict_schema); removed when the call ends.
+fn write_schema_file(paths: &Paths, spec: &JsonSchemaSpec) -> std::io::Result<PathBuf> {
+    let file = tempfile::Builder::new()
+        .prefix(".judge-output-schema-")
+        .suffix(".json")
+        .tempfile_in(&paths.cwd)?;
+    let (mut stream, path) = file.keep().map_err(|e| e.error)?;
+    stream.write_all(
+        dumps(
+            &super::inference::codex_strict_schema(&spec.schema),
+            &PY_DUMPS,
+        )
+        .as_bytes(),
+    )?;
+    Ok(path)
+}
+
 /// A judge client over one confined local CLI (`CliJudgeClient`).
 pub struct CliJudge {
     pub provider: Provider,
@@ -1102,10 +1302,17 @@ pub struct CliJudge {
     pub cancel: AtomicBool,
     /// The first retry waits this long, doubling after.
     pub retry_base_delay: Duration,
+    /// Where the CLI runs.
+    pub runner: Arc<dyn Runner>,
 }
 
 impl CliJudge {
     pub fn new(provider: Provider) -> CliJudge {
+        CliJudge::with_runner(provider, Arc::new(LocalRunner))
+    }
+
+    /// A judge whose CLI runs where `runner` runs it.
+    pub fn with_runner(provider: Provider, runner: Arc<dyn Runner>) -> CliJudge {
         CliJudge {
             provider,
             paths: Paths::from_env(),
@@ -1113,6 +1320,7 @@ impl CliJudge {
             source_env: std::env::vars().collect(),
             cancel: AtomicBool::new(false),
             retry_base_delay: Duration::from_secs(5),
+            runner,
         }
     }
 
@@ -1136,12 +1344,21 @@ impl CliJudge {
                 .collect::<Vec<_>>()
                 .join("\n\n")
         };
-        let env = prepare_env(&self.paths, self.provider, &self.source_env)?;
+        let secret_logins = self.runner.logins_by_secret();
+        // Removes the call's own folder when the call ends.
+        let call_root = secret_logins.then(CallRoot::new).transpose()?;
+        let paths = match &call_root {
+            Some(root) => Paths::under(&root.0),
+            None => self.paths.clone(),
+        };
+        let env = prepare(&paths, self.provider, &self.source_env, secret_logins)?;
         let schema_path = match schema {
-            Some(spec) if self.provider.schema_file() => Some(self.write_schema_file(spec)?),
+            Some(spec) if self.provider.schema_file() => Some(write_schema_file(&paths, spec)?),
             _ => None,
         };
         let call = Call {
+            paths,
+            secret_logins,
             model: model.into(),
             system: join("system"),
             user: join("user"),
@@ -1217,24 +1434,6 @@ impl CliJudge {
         ))
     }
 
-    /// Writes Codex's output schema inside the confined workspace, as its strict mode takes it
-    /// (codex_strict_schema); removed when the call ends.
-    fn write_schema_file(&self, spec: &JsonSchemaSpec) -> std::io::Result<PathBuf> {
-        let file = tempfile::Builder::new()
-            .prefix(".judge-output-schema-")
-            .suffix(".json")
-            .tempfile_in(&self.paths.cwd)?;
-        let (mut stream, path) = file.keep().map_err(|e| e.error)?;
-        stream.write_all(
-            dumps(
-                &super::inference::codex_strict_schema(&spec.schema),
-                &PY_DUMPS,
-            )
-            .as_bytes(),
-        )?;
-        Ok(path)
-    }
-
     fn invoke(
         &self,
         call: &Call,
@@ -1290,12 +1489,9 @@ impl CliJudge {
         let mut last: Option<CliError> = None;
         for index in 0..=MAX_CLI_RETRIES {
             let started = Instant::now();
-            let attempt = attempt(&self.paths, self.provider, call)?;
-            let ran = run_process(
-                &attempt.argv,
-                &attempt.stdin,
-                &attempt.env,
-                &attempt.cwd,
+            let attempt = attempt(&call.paths, self.provider, call)?;
+            let ran = self.runner.run(
+                &attempt.spec(call, self.provider),
                 self.timeout,
                 &self.cancel,
             );
@@ -1304,7 +1500,7 @@ impl CliJudge {
             {
                 send(atif);
             }
-            finish_attempt(&attempt);
+            finish_attempt(&attempt, call.secret_logins);
             let (stdout, stderr, code) = ran?;
             let stdout = match call.stream {
                 true => streamed_output(self.provider, &stdout),

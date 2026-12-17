@@ -1,0 +1,456 @@
+//! Draft and judge calls on a provider: with `[golem] draft_calls` and `judge_calls` naming
+//! `golem-fake-provider`, each call runs in an environment made from its CLI's warm snapshot,
+//! gets its folder by `put`, and sends Devin's export back by `get`; every environment and
+//! snapshot is deleted by the end. The fake runs commands on the Mac with the Mac's absolute paths
+//! and maps only `cwd`, `put`, and `get` into the environment's root, so the stand-in `devin`
+//! reads and writes under `$FAKE_PROVIDER_ROOT`.
+
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::process::Child;
+use std::time::{Duration, Instant};
+
+use common::Plugin;
+use rusqlite::Connection;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+/// A stand-in for `devin -p` that runs only in a fake provider's environment. It checks the
+/// login the call's first command line wrote from the `DEVIN_CREDS` secret, reads the prompt the
+/// call `put` into the environment, copies the environment's `meta.json` beside it, and answers:
+/// a judge prompt ("Real answer:") gets scores for labels A and B, a draft writes its export
+/// (`export-bytes` beside it, when present, pads it to that many bytes of message) and gets a
+/// reply. A draft finding `kill-once` beside it removes it and kills the provider instead.
+const FAKE_DEVIN: &str = r#"#!/bin/sh
+dir=$(cd "$(dirname "$0")" && pwd)
+case "$1" in
+  rm|list) echo "$1" >>"$dir/local.log"; exit 1 ;;
+esac
+root="${FAKE_PROVIDER_ROOT:?runs only in a fake provider environment}"
+login="$HOME/.local/share/devin/credentials.toml"
+if [ "$(cat "$login")" != "$DEVIN_CREDS" ]; then echo "no login at $login" >&2; exit 3; fi
+prev=""
+for arg in "$@"; do
+  case "$prev" in
+    --prompt-file) prompt="$root$arg" ;;
+    --export) export="$root$arg" ;;
+  esac
+  prev="$arg"
+done
+cp "$root/../meta.json" "$dir/meta-$$.json"
+if grep -q 'Real answer:' "$prompt"; then
+  echo judge >>"$dir/calls.log"
+  echo '{"A": {"reasoning": 3}, "B": {"reasoning": 4}}'
+  exit 0
+fi
+if [ -e "$dir/kill-once" ]; then
+  rm -f "$dir/kill-once"
+  kill -9 "$PPID"
+  sleep 2
+  exit 1
+fi
+if [ -e "$dir/export-bytes" ]; then
+  printf '{"session_id":"s","steps":[{"message":"' >"$export"
+  head -c "$(cat "$dir/export-bytes")" /dev/zero | tr '\0' x >>"$export"
+  printf '"}]}' >>"$export"
+else
+  printf '{"session_id":"s","steps":[]}' >"$export"
+fi
+echo draft >>"$dir/calls.log"
+echo '{"reply": "a draft"}'
+"#;
+
+const ID: &str = "exp-remote";
+const IMAGE: &str = "registry.example/golem-calls:1";
+const SECRET: &str = "devin-login-from-the-secret";
+
+struct World {
+    plugin: Plugin,
+    path: String,
+    bin: PathBuf,
+    daemons: std::cell::RefCell<Vec<u32>>,
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        for pid in self.daemons.borrow().iter() {
+            // SAFETY: signals a daemon this test started; one already stopped ignores it.
+            unsafe { libc::kill(*pid as i32, libc::SIGKILL) };
+        }
+    }
+}
+
+fn write(path: PathBuf, value: &Value) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, value.to_string()).unwrap();
+}
+
+impl World {
+    /// One item in a fixed tune split, the base and labeled arms' skills, and a config placing
+    /// draft and judge calls on the fake provider.
+    fn new() -> World {
+        let plugin = Plugin::bare();
+        let root = plugin.folder.path().to_path_buf();
+        for arm in ["base", "labeled"] {
+            let skill = root.join("skills").join(arm);
+            std::fs::create_dir_all(&skill).unwrap();
+            std::fs::write(skill.join("SKILL.md"), format!("{arm}: write plainly.\n")).unwrap();
+        }
+        write(
+            root.join("data/items/i1.json"),
+            &json!({"id": "i1", "source": "slack", "at": "2026-11-01T12:00:00Z",
+                    "situation": "Should we ship?"}),
+        );
+        write(
+            root.join("data/answers/i1.json"),
+            &json!({"id": "i1", "real": "The real reply"}),
+        );
+        let lists = r#"{"dev":[],"test":[],"tune":["i1"]}"#;
+        let mut split: Value = serde_json::from_str(lists).unwrap();
+        split["sha256"] = json!(hex::encode(Sha256::digest(lists.as_bytes())));
+        split["fixed_at"] = json!("2026-12-01T00:00:00Z");
+        write(root.join("data/split.json"), &split);
+        let path = common::fake_bin(&root, &[("devin", FAKE_DEVIN)]);
+        std::fs::write(
+            root.join("execution-providers.toml"),
+            format!(
+                "[providers.fake]\ncommand = {:?}\n\n[golem]\ndraft_calls = \"fake\"\n\
+                 judge_calls = \"fake\"\ncalls_image = {IMAGE:?}\n",
+                env!("CARGO_BIN_EXE_golem-fake-provider")
+            ),
+        )
+        .unwrap();
+        World {
+            plugin,
+            path,
+            bin: root.join("bin"),
+            daemons: Default::default(),
+        }
+    }
+
+    fn root(&self) -> &Path {
+        self.plugin.folder.path()
+    }
+
+    /// A Devin draft step and a Devin judge step.
+    fn plan(&self) -> Value {
+        let skill = |arm: &str| self.root().join("skills").join(arm).display().to_string();
+        json!({
+            "question": "Do labeled examples help?",
+            "dataset": self.root().join("data").display().to_string(),
+            "split": "tune",
+            "arms": [{"id": "base", "skill_dir": skill("base")},
+                     {"id": "labeled", "skill_dir": skill("labeled")}],
+            "steps": [
+                {"name": "draft", "type": "draft", "provider": "devin", "model": "m"},
+                {"name": "judge", "type": "judge", "provider": "devin", "model": "m",
+                 "judges": 1, "metrics": ["reasoning"]},
+            ],
+            "primary_metric": "reasoning",
+            "pilot_items": 1,
+        })
+    }
+
+    fn provider_state(&self) -> PathBuf {
+        self.root().join("fake-provider")
+    }
+
+    fn env(&self) -> Vec<(String, String)> {
+        let config = self.root().join("execution-providers.toml");
+        vec![
+            ("PATH".into(), self.path.clone()),
+            (
+                "FAKE_PROVIDER_STATE".into(),
+                self.provider_state().display().to_string(),
+            ),
+            ("FAKE_PROVIDER_SECRET_DEVIN_CREDS".into(), SECRET.into()),
+            (
+                "EXECUTION_PROVIDERS_CONFIG".into(),
+                config.display().to_string(),
+            ),
+        ]
+    }
+
+    fn daemon(&self) -> Child {
+        let env = self.env();
+        let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        let child = self
+            .plugin
+            .command(&["daemon"], &env)
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        self.daemons.borrow_mut().push(child.id());
+        child
+    }
+
+    fn wait_for(&self, what: &str, condition: impl Fn() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(120);
+        while !condition() {
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    fn db(&self) -> Connection {
+        Connection::open(self.plugin.db()).unwrap()
+    }
+
+    /// Hands the plan to the running daemon as `experiment-start` does: pilot, unclaimed.
+    fn start(&self) {
+        self.wait_for("the experiment tables", || {
+            Connection::open(self.plugin.db()).is_ok_and(|db| {
+                db.query_row(
+                    "SELECT 1 FROM sqlite_master WHERE name = 'experiment_events'",
+                    [],
+                    |_| Ok(()),
+                )
+                .is_ok()
+            })
+        });
+        self.db()
+            .execute(
+                "INSERT INTO experiments (experiment_id, status, created_at, plan, plan_revision) \
+                 VALUES (?, 'pilot', '2026-12-04T00:00:00+00:00', ?, 1)",
+                (ID, self.plan().to_string()),
+            )
+            .unwrap();
+    }
+
+    fn column(&self, column: &str) -> String {
+        self.db()
+            .query_row(
+                &format!("SELECT {column} FROM experiments WHERE experiment_id = ?"),
+                [ID],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .unwrap()
+            .unwrap_or_default()
+    }
+
+    fn phases(&self) -> Vec<String> {
+        let db = self.db();
+        let mut statement = db
+            .prepare(
+                "SELECT phase FROM experiment_events WHERE experiment_id = ? ORDER BY sequence",
+            )
+            .unwrap();
+        statement
+            .query_map([ID], |row| row.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    }
+
+    /// Ended and archived (or failed to archive), the last thing an ended experiment records.
+    fn finished(&self) -> bool {
+        matches!(
+            self.column("status").as_str(),
+            "done" | "failed" | "cancelled"
+        ) && self
+            .phases()
+            .last()
+            .is_some_and(|phase| phase == "archived" || phase == "archive_failed")
+    }
+
+    /// The model calls the stand-in `devin` answered, sorted.
+    fn calls(&self) -> Vec<String> {
+        let mut calls: Vec<String> = std::fs::read_to_string(self.bin.join("calls.log"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect();
+        calls.sort();
+        calls
+    }
+
+    /// Each recorded call's ID, status, and error.
+    fn recorded_calls(&self) -> Vec<(String, String, String)> {
+        let db = self.db();
+        let mut statement = db
+            .prepare(
+                "SELECT call_id, status, result_json FROM experiment_calls WHERE experiment_id = ? \
+                 ORDER BY call_id",
+            )
+            .unwrap();
+        statement
+            .query_map([ID], |row| {
+                let result: String = row.get(2)?;
+                let result: Value = serde_json::from_str(&result).unwrap_or_default();
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    result["error"].as_str().unwrap_or_default().to_string(),
+                ))
+            })
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    }
+
+    /// The `meta.json` of every environment a stand-in ran in.
+    fn environments_used(&self) -> Vec<Value> {
+        std::fs::read_dir(&self.bin)
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with("meta-"))
+            .map(|entry| serde_json::from_slice(&std::fs::read(entry.path()).unwrap()).unwrap())
+            .collect()
+    }
+
+    /// The fake's environments and snapshots that still exist.
+    fn leftovers(&self) -> Vec<String> {
+        ["envs", "snapshots"]
+            .iter()
+            .flat_map(|kind| {
+                std::fs::read_dir(self.provider_state().join(kind))
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .map(move |entry| format!("{kind}/{}", entry.file_name().to_string_lossy()))
+            })
+            .collect()
+    }
+
+    /// The archived transcript of `arm`'s draft of i1.
+    fn transcript(&self, arm: &str) -> Vec<u8> {
+        let archive = self
+            .plugin
+            .state()
+            .join("archives")
+            .join(format!("{ID}.tar.xz"));
+        let output = std::process::Command::new("/usr/bin/tar")
+            .arg("-xOJf")
+            .arg(&archive)
+            .arg(format!("./transcripts/draft/i1/{arm}/a1-1.json"))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        output.stdout
+    }
+}
+
+fn stop(mut child: Child) {
+    // SAFETY: signals the daemon this test started.
+    unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
+    let _ = child.wait();
+}
+
+#[test]
+fn a_draft_and_a_judge_run_in_fake_provider_environments_and_leave_none() {
+    let world = World::new();
+    let daemon = world.daemon();
+    world.start();
+    world.wait_for("the experiment to finish", || world.finished());
+    stop(daemon);
+
+    assert_eq!(world.column("status"), "done", "{}", world.column("error"));
+    assert_eq!(world.calls(), ["draft", "draft", "judge"]);
+    let transcript: Value = serde_json::from_slice(&world.transcript("base")).unwrap();
+    assert_eq!(
+        transcript["session_id"], "s",
+        "Devin's export came back by get"
+    );
+    assert!(
+        !world.bin.join("local.log").exists(),
+        "no Devin command ran on the Mac"
+    );
+    assert_eq!(world.leftovers(), Vec::<String>::new());
+
+    let used = world.environments_used();
+    assert_eq!(used.len(), 3, "one environment per call");
+    let mut kinds: Vec<&str> = used
+        .iter()
+        .map(|meta| meta["labels"]["kind"].as_str().unwrap())
+        .collect();
+    kinds.sort();
+    assert_eq!(kinds, ["draft", "draft", "judge"]);
+    for meta in &used {
+        let labels = &meta["labels"];
+        assert_eq!(labels["product"], "golem");
+        assert_eq!(labels["experiment"], ID);
+        let owner = labels["owner"].as_str().unwrap();
+        assert!(
+            owner.len() == 8 && owner.bytes().all(|b| b.is_ascii_hexdigit()),
+            "{labels}"
+        );
+        let definition = &meta["definition"];
+        assert_eq!(definition["image"], IMAGE);
+        assert_eq!(definition["secrets"], json!(["DEVIN_CREDS"]));
+        assert_eq!(
+            definition["network"],
+            json!({"mode": "allow", "hosts": ["api.devin.ai", "app.devin.ai"]})
+        );
+        assert_eq!(
+            definition["lifetime_seconds"],
+            360 + 300,
+            "the call's timeout plus 5 minutes"
+        );
+    }
+}
+
+#[test]
+fn a_provider_that_dies_mid_call_fails_the_call_retryably_and_resume_reruns_it() {
+    let world = World::new();
+    std::fs::write(world.bin.join("kill-once"), "").unwrap();
+    let daemon = world.daemon();
+    world.start();
+    world.wait_for("the pilot to fail", || world.finished());
+
+    assert_eq!(world.column("status"), "failed");
+    let failed: Vec<(String, String, String)> = world
+        .recorded_calls()
+        .into_iter()
+        .filter(|(_, status, _)| status == "failed")
+        .collect();
+    assert!(!failed.is_empty(), "{:?}", world.recorded_calls());
+    let (call, _, error) = failed
+        .iter()
+        .find(|(call, _, _)| call.starts_with("draft/"))
+        .expect("a draft failed");
+    assert!(
+        error.contains("error_category=retryable_process_error"),
+        "{call}: {error}"
+    );
+    assert!(error.contains("provider fake"), "{call}: {error}");
+    assert!(error.contains("no_response"), "{call}: {error}");
+
+    let env = world.env();
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let resume = |tail: &[&str]| {
+        let mut args = vec!["experiment-resume", "--item", ID];
+        args.extend(tail);
+        world.plugin.run_with(&args, &env)
+    };
+    let fingerprint = resume(&["--print"]).fingerprint();
+    let resumed = resume(&["--expect", &fingerprint]).json();
+    assert_eq!(resumed["status"], "pilot");
+    world.wait_for("the resumed experiment to finish", || world.finished());
+    stop(daemon);
+
+    assert_eq!(world.column("status"), "done", "{}", world.column("error"));
+    assert!(world.calls().contains(&"judge".to_string()));
+}
+
+#[test]
+fn a_large_devin_export_comes_back_whole() {
+    let world = World::new();
+    let bytes = 20 * 1024 * 1024;
+    std::fs::write(world.bin.join("export-bytes"), bytes.to_string()).unwrap();
+    let daemon = world.daemon();
+    world.start();
+    world.wait_for("the experiment to finish", || world.finished());
+    stop(daemon);
+
+    assert_eq!(world.column("status"), "done", "{}", world.column("error"));
+    let expected = r#"{"session_id":"s","steps":[{"message":""}]}"#.len() + bytes;
+    for arm in ["base", "labeled"] {
+        assert_eq!(world.transcript(arm).len(), expected, "{arm}");
+    }
+    assert_eq!(world.leftovers(), Vec::<String>::new());
+}

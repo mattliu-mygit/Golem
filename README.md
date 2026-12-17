@@ -183,6 +183,35 @@ A judge's prompt holds the arms' drafts and the item's real answer, and a draft'
 skill, so send them only to a backend you trust with your dataset. Calls that ran while it was off
 have no recorded prompt, so their spans carry only the answer.
 
+### Run draft and judge calls on an execution provider
+
+The execution-providers config (`~/.config/execution-providers/config.toml`, or
+`$EXECUTION_PROVIDERS_CONFIG`) can run an experiment's draft and judge calls in a provider's
+environments instead of on the Mac:
+
+```toml
+[golem]
+draft_calls = "coreweave"
+judge_calls = "coreweave"
+calls_image = "<registry>/golem-calls:<tag>"
+```
+
+Each CLI gets one warm environment from `calls_image`, which may reach only that CLI's API hosts,
+and each call runs in a copy of it, deleted when the call ends. Logins come from the provider's
+secrets, never from the Mac: `CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_AUTH_JSON` (the text of Codex's
+`auth.json`), `DEVIN_CREDS` (the text of Devin's `credentials.toml`), and `CURSOR_API_KEY`.
+
+`sandbox/calls.Dockerfile` builds the image, with each CLI at a pinned version. Build it for the
+provider's architecture and push it to a registry the provider can pull from:
+
+```sh
+docker buildx build --platform linux/amd64 -f sandbox/calls.Dockerfile \
+  -t <registry>/golem-calls:<tag> --push sandbox
+```
+
+Change a CLI's version with `--build-arg`, such as `--build-arg CODEX_VERSION=<version>`, and give
+the new image a new tag, so experiments already running keep theirs.
+
 ## Releases
 
 A release is `golem-<version>.tar.gz` and its SHA-256, attached to the GitHub release of the tag

@@ -621,6 +621,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tar",
  "tempfile",
  "ts-rs",
  "ureq",
