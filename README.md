@@ -226,10 +226,11 @@ tool_calls = "coreweave"
 tools_image = "<registry>/golem-tools:<tag>"
 ```
 
-They then ignore the Smol runtime, set or not. Each call runs in an environment of its own made
-from `tools_image`, which may reach only Devin's hosts (and the servers the Mac's Devin login
-names), with the skill read-only at `/skill` and only its item's files at `/in`, and is deleted
-when the call ends. Each call may run 30 minutes with 4 GiB of memory, in the image's own
+They then ignore the Smol runtime, set or not. Each call runs through eevee, as Devin at level
+`full` in an environment of its own made from `tools_image`, which may reach only Devin's hosts
+(and the servers the Mac's Devin login names), with the skill read-only at `/skill`, only its
+item's files, read-only, at `/in`, and an empty `/out` for its answer, and is deleted when the
+call ends. Each call may run 30 minutes with 4 GiB of memory, in the image's own
 environment. Devin's login is the provider secret `DEVIN_CREDS`. Golem gets a call's transcript, answer,
 and agent output, or a draft's Devin export, only as perl in the environment prints them
 without that login, so it never leaves the environment; both images have perl.

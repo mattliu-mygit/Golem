@@ -18,9 +18,9 @@ use rusqlite::Connection;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-/// A stand-in for `devin`. Tool-free judge calls run on the Mac (`--prompt-file`) and score
-/// labels A and B. A tool-using call (`-p`) runs only in a fake provider environment: it checks
-/// the login the call wrote from the `DEVIN_CREDS` secret, records the item it found, every file
+/// A stand-in for `devin`. Tool-free judge calls run on the Mac (no `FAKE_PROVIDER_ROOT`) and
+/// score labels A and B. A tool-using call runs only in a fake provider environment: it checks
+/// the login eevee wrote from the `DEVIN_CREDS` secret, which eevee unsets for Devin, records the item it found, every file
 /// under /in, the skill's text, and whether the skill file or folder is writable, copies the
 /// environment's `meta.json` beside it, writes a transcript that prints its environment and the
 /// login file, as an agent with a shell could, and answers in /out/answer.json, with the login's
@@ -44,15 +44,17 @@ for arg in "$@"; do
   esac
   prev="$arg"
 done
-if [ -n "$prompt" ]; then
+if [ -z "$FAKE_PROVIDER_ROOT" ]; then
   [ -n "$export" ] && printf '{"session_id": "judge", "steps": []}' >"$export"
   echo judge >>"$dir/calls.log"
   echo '{"A": {"reasoning": 3}, "B": {"reasoning": 4}}'
   exit 0
 fi
 root="${FAKE_PROVIDER_ROOT:?runs only in a fake provider environment}"
-login="$HOME/.local/share/devin/credentials.toml"
-if [ "$(cat "$login")" != "$DEVIN_CREDS" ]; then echo "no login at $login" >&2; exit 3; fi
+login="$root$HOME/.local/share/devin/credentials.toml"
+if [ -n "$DEVIN_CREDS" ] || [ "$(cat "$login")" != 'windsurf_api_key = "env-token-from-the-secret"' ]; then
+  echo "no login at $login, or DEVIN_CREDS still set" >&2; exit 3
+fi
 token=$(sed -n 's/.*"\(.*\)".*/\1/p' "$login")
 if [ -e "$dir/fail-loud" ]; then
   echo "out: $DEVIN_CREDS $token"

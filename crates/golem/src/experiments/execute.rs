@@ -19,8 +19,9 @@
 //! own branch of a warm Smol machine from the sandbox runtime's image (`vm`), whose digest the
 //! experiment pins; a draft's warm machine shares the arm's skill folder as the experiment copied
 //! it at its start, and the warm machines are deleted when the experiment's run ends. When the
-//! config places tool-using calls on a provider, the same calls run in its environments instead
-//! (`remote_machine`), with the Smol runtime ignored and no Smol image pinned.
+//! config places tool-using calls on a provider, each runs through eevee in an environment of its
+//! own there instead (`vm::Sandbox::from_placement`), with the Smol runtime ignored and no Smol
+//! image pinned.
 //!
 //! The experiment's events let a reader follow it: the pinned plan, the pilot and full run
 //! starting and ending, each call's start, retries, and end (with its step, item, arm or judge,

@@ -25,7 +25,8 @@ use sha2::{Digest, Sha256};
 /// a judge prompt ("Real answer:") gets scores for labels A and B, a draft writes its export
 /// (`export-bytes` beside it, when present, pads it to that many bytes of message) and gets a
 /// reply. A draft finding `kill-once` beside it removes it and kills the provider instead; one
-/// finding `leak` writes the login into its export, as an agent reading its login file could.
+/// finding `leak` writes the login into its export, as an agent reading its login file could;
+/// one finding `export-link` makes its export a link to the login.
 const FAKE_DEVIN: &str = r#"#!/bin/sh
 dir=$(cd "$(dirname "$0")" && pwd)
 case "$1" in
@@ -58,6 +59,8 @@ if [ -e "$dir/export-bytes" ]; then
   printf '{"session_id":"s","steps":[{"message":"' >"$export"
   head -c "$(cat "$dir/export-bytes")" /dev/zero | tr '\0' x >>"$export"
   printf '"}]}' >>"$export"
+elif [ -e "$dir/export-link" ]; then
+  ln -s "$login" "$export"
 elif [ -e "$dir/leak" ]; then
   printf '{"session_id":"s","steps":[{"message":"login %s"}]}' "$(cat "$login")" >"$export"
 else
@@ -462,6 +465,34 @@ fn a_provider_that_dies_mid_call_fails_the_call_retryably_and_resume_reruns_it()
 
     assert_eq!(world.column("status"), "done", "{}", world.column("error"));
     assert!(world.calls().contains(&"judge".to_string()));
+}
+
+#[test]
+fn an_export_eevee_cant_read_back_fails_the_call_as_a_process_error() {
+    let world = World::new();
+    std::fs::write(world.bin.join("export-link"), "").unwrap();
+    let daemon = world.daemon();
+    world.start();
+    world.wait_for("the pilot to fail", || world.finished());
+    stop(daemon);
+
+    assert_eq!(world.column("status"), "failed");
+    let (call, _, error) = world
+        .recorded_calls()
+        .into_iter()
+        .find(|(call, status, _)| call.starts_with("draft/") && status == "failed")
+        .expect("a draft failed");
+    // Not a CLI that exited without a result: eevee couldn't read its output back.
+    assert!(
+        error.contains("error_category=process_error") && error.contains("error=unreadable"),
+        "{call}: {error}"
+    );
+    assert!(
+        error.contains("couldn't be read without its login"),
+        "{call}: {error}"
+    );
+    assert!(!error.contains(SECRET), "{call}: {error}");
+    assert_eq!(world.leftovers(), Vec::<String>::new());
 }
 
 #[test]

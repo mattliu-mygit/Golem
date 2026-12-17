@@ -215,15 +215,14 @@ Commands exit 2 on a configuration error and 1 on any other error.
   of its own that reaches only its CLI's hosts, with no stored login from the Mac, signed in from
   a provider secret, its output read back only through eevee's redaction; the call's timeout
   covers creating the environment, the login, and the `put` as well as the CLI. A tool-using
-  call placed there (`experiments/remote_machine.rs`) runs in an environment of its own made
-  from `tools_image`, with the skill put read-only at
-  `/skill`; its files go in by `put`, and Devin's login is the environment's secret, never a
-  command's environment. Golem never sees a secret's value: what it reads back from an
+  call placed there runs through eevee too (`experiments/vm.rs`, `Sandbox::from_placement`):
+  Devin at level `full` in an environment of its own made from `tools_image`, with the skill
+  folder and the item's files mounted read-only at `/skill` and `/in`, an empty `/out`, and
+  `/out/answer.json` its answer file. Golem never sees a secret's value: what comes back from an
   environment (a Devin export, a tool call's transcript, answer, and output, which goes to
-  files there rather than streaming) it gets only from the output of a command there
-  (`remote_calls::REDACT_SCRIPT`, perl) that reads each file once and prints it without the
-  login, never by `get`, and a path holding anything but a plain file fails the call. Golem
-  makes no snapshot on a provider.
+  files there rather than streaming) comes only through eevee's redaction there, which reads
+  each file once and prints it without the login, never by `get`, and a path holding anything
+  but a plain file fails the call. Golem makes no snapshot on a provider.
   Cursor's `agent`, for experiment steps only, runs `agent -p` in read-only ask
   mode with auto-update off and a `HOME` and empty workspace of the call's own: the home links only
   Cursor's stored login and holds the user's `cli-config.json` with permissions

@@ -28,25 +28,41 @@
 //! API, and the agent's sessions vanish with the branch. Branches copy the warm machine on
 //! write, so nothing one call writes reaches the warm machine or another call.
 //!
-//! When the eevee config places tool-using calls on a provider
-//! (`Sandbox::from_placement`), the machines are its environments (`remote_machine`): the call's
-//! files go in by `write_file`, Devin's login is the environment's secret rather than a command's
-//! environment variable, and the transcript, the answer, and the agent's output (which goes to
-//! files there) come back only as a command there prints them without that login
-//! (`remote_calls::REDACT_SCRIPT`), so its value never leaves the environment. The Smol runtime
-//! plays no part there.
+//! When the eevee config places tool-using calls on a provider (`Sandbox::from_placement`), each
+//! call is one eevee run at level `full` there instead (`on_provider`):
+//!
+//! ```text
+//! each call:   eevee run_once: an environment of the call's own from tools_image, reaching only
+//!              Devin's hosts, signed in from the provider's secret DEVIN_CREDS; mounts /skill
+//!              (the arm's skill folder) and /in (the item's files) read-only, and an empty /out;
+//!              devin -p --permission-mode dangerous …, with the prompt in a file
+//!              eevee: the agent's output, its export, and /out/answer.json come back only
+//!                     through the redaction in the environment, which removes the login
+//!              eevee: the environment is deleted on every path
+//! ```
+//!
+//! The Smol runtime plays no part there: the timeout is 30 minutes, the memory 4 GiB, and the
+//! environment the image's own.
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
+use eevee::error::Kind as EeveeKind;
+use eevee::events::Event;
+use eevee::once::{Outcome, Transcript};
+use eevee::spec::{
+    Additions, Agent, DevinOptions, Level, Login as EeveeLogin, Mount, Placement as EeveePlacement,
+    Profile, ProviderPlacement, RunSpec, Settings,
+};
 use golem_eval::judges::cli::Provider;
 use serde_json::{Map, Value, json};
 
 use super::dataset::Item;
 use super::placement::Placement;
 use super::plan::{Plan, Problem, problem};
-use super::{remote_calls, remote_machine};
 use crate::smol::machine::{
     Cancelled, CliMachine, ExecError, ExecOptions, ExecResult, MIN_TOOLS_SMOL_VERSION, Machine,
     MachineSpec, machine_name, smol_executable_at_least,
@@ -75,24 +91,16 @@ pub(crate) const DEVIN_LOGIN: &str = ".local/share/devin/credentials.toml";
 const LOGIN_ENV: &str = "DEVIN_CREDS";
 const LOGIN_SCRIPT: &str = "set -e; umask 077; mkdir -p \"$HOME/.local/share/devin\" /workspace; \
 printf %s \"$DEVIN_CREDS\" > \"$HOME/.local/share/devin/credentials.toml\"";
-/// LOGIN_SCRIPT for a provider's environment, whose `DEVIN_CREDS` is the environment's secret,
-/// never the command's environment, and whose workdir the provider makes.
-const SECRET_LOGIN_SCRIPT: &str = "set -e; umask 077; mkdir -p \"$HOME/.local/share/devin\"; \
-printf %s \"$DEVIN_CREDS\" > \"$HOME/.local/share/devin/credentials.toml\"";
-/// Makes /out, and /tmp for the agent's output, in a provider's environment, from `/`: relative
-/// paths, so a provider that runs commands outside the environment's own `/` (the fake) makes
-/// them in the environment too.
-const OUT_SCRIPT: &str = "mkdir -p out tmp";
-/// Where the agent's output goes in a provider's environment, so it reaches Golem only by `get`,
-/// after the environment's login is redacted from it, rather than streaming as it is printed.
-const AGENT_STDOUT: &str = "/tmp/golem-agent.stdout";
-const AGENT_STDERR: &str = "/tmp/golem-agent.stderr";
-/// Runs the agent (`$3` on) with its output in the files `$1` and `$2`.
-const AGENT_SCRIPT: &str = "out=\"$1\"; err=\"$2\"; shift 2; exec \"$@\" >\"$out\" 2>\"$err\"";
 /// A tool-using call's timeout on a provider.
 const DEFAULT_PROVIDER_TIMEOUT_SECONDS: u64 = 1800;
 /// A tool-using call's memory on a provider.
 const DEFAULT_PROVIDER_MEMORY_MIB: u64 = 4096;
+/// A tool-using call's CPU on a provider.
+const PROVIDER_CPU: &str = "2";
+/// Where the call's own files are mounted in a provider's environment: the item's files
+/// (read-only) and the folder the agent writes its answer in.
+const INPUTS: &str = "/in";
+const OUTPUTS: &str = "/out";
 /// The guest's PATH when the runtime sets none; Devin's installer puts it in `~/.local/bin`.
 const GUEST_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 const SKILL: &str = "/skill";
@@ -225,13 +233,11 @@ pub struct Sandbox {
     pub env: BTreeMap<String, String>,
     pub factory: Factory,
     /// The Mac's stored login, read for the hosts a machine may reach and to redact transcripts;
-    /// it reaches the machine only when `login_by_secret` is false.
+    /// it reaches a Smol machine, never a provider's environment.
     pub login: Login,
-    /// The machines are a provider's environments holding Devin's login as the secret
-    /// `DEVIN_CREDS`, so the command writing it gets no login in its environment. The call's files
-    /// go in by `write_file`, and what the agent leaves (transcript, answer, output) comes back
-    /// only through a command there that prints it without that login (`redact_in_machine`).
-    pub login_by_secret: bool,
+    /// Where calls run instead of Smol machines, when the eevee config places them on a
+    /// provider: each call is an eevee run there (`on_provider`), and `factory` is never used.
+    pub on_provider: Option<OnProvider>,
     warm: Mutex<BTreeMap<(&'static str, Option<PathBuf>), Slot>>,
 }
 
@@ -278,24 +284,39 @@ impl Sandbox {
                 )?) as Box<dyn Source>)
             }),
             login: Box::new(stored_login),
-            login_by_secret: false,
+            on_provider: None,
             warm: Mutex::default(),
         }
     }
 
-    /// Environments on `placement`'s provider from its `tools_image`, labelled `labels`. The Smol
+    /// eevee runs on `placement`'s provider from its `tools_image`, labelled `labels`. The Smol
     /// runtime plays no part: the timeout is 30 minutes, the memory 4 GiB, and the guest
-    /// environment the image's own. The Mac's stored login still gives the hosts and part of what
-    /// transcripts redact, but the login itself is the provider's secret.
+    /// environment the image's own. The Mac's stored login still gives eevee the hosts and is
+    /// redacted from transcripts, but the login itself is the provider's secret.
     pub fn from_placement(placement: &Placement, labels: BTreeMap<String, String>) -> Sandbox {
+        let memory_mib = DEFAULT_PROVIDER_MEMORY_MIB;
         Sandbox {
             image: placement.image.clone(),
-            memory_mib: DEFAULT_PROVIDER_MEMORY_MIB,
+            memory_mib,
             timeout_seconds: DEFAULT_PROVIDER_TIMEOUT_SECONDS,
             env: BTreeMap::new(),
-            factory: remote_machine::factory(placement, labels, DEFAULT_PROVIDER_TIMEOUT_SECONDS),
+            factory: Box::new(|_, _, _| {
+                Err("tool-using calls on a provider run through eevee, not machines".into())
+            }),
             login: Box::new(stored_login),
-            login_by_secret: true,
+            on_provider: Some(OnProvider {
+                name: placement.name.clone(),
+                placement: ProviderPlacement {
+                    provider: placement.provider.clone(),
+                    image: placement.image.clone(),
+                    labels,
+                    cpu: PROVIDER_CPU.into(),
+                    memory: format!("{memory_mib}Mi"),
+                    read_only: Vec::new(),
+                    mounts: Vec::new(),
+                    outputs: Vec::new(),
+                },
+            }),
             warm: Mutex::default(),
         }
     }
@@ -336,8 +357,7 @@ impl Sandbox {
         let warm = warm.clone().map_err(|error| {
             VmError::Failed(format!("the warm Smol machine didn't start: {error}"))
         })?;
-        // A provider's source creates nothing: each call's environment comes from the image.
-        if created && !self.login_by_secret {
+        if created {
             log(
                 "vm_warm_created",
                 format!("Warm machine {} created", warm.name),
@@ -463,9 +483,12 @@ fn input_files(item: &Item) -> Result<Vec<(String, String)>, String> {
 /// whether or not the try succeeded.
 pub type Tried = (Result<Map<String, Value>, VmError>, Option<Value>);
 
-/// Runs one call in a fresh branch of its warm machine and returns the JSON object it wrote to
-/// /out/answer.json, with its transcript.
+/// Runs one call in a fresh branch of its warm machine, or on a provider through eevee, and
+/// returns the JSON object it wrote to /out/answer.json, with its transcript.
 pub fn run(sandbox: &Sandbox, call: &Call) -> Tried {
+    if let Some(on) = &sandbox.on_provider {
+        return on_provider(sandbox, on, call);
+    }
     match branch_and_work(sandbox, call) {
         Ok(found) => found,
         Err(error) => (Err(error), None),
@@ -619,42 +642,20 @@ fn prepare(
     let setup = |command: Vec<String>, env: BTreeMap<String, String>, what: &str| {
         setup(machine, call, command, env, what)
     };
-    if sandbox.login_by_secret {
-        // Each file goes to its place in /in, whose folders the provider makes.
-        for (path, content) in input_files(call.item).map_err(VmError::Failed)? {
-            machine
-                .write_file(
-                    &format!("/in/{path}"),
-                    content.as_bytes(),
-                    Some(0o644),
-                    call.cancelled,
-                )
-                .map_err(|failure| transfer_failure(failure, "copying the call's files in"))?;
-        }
-        let made = setup(shell(OUT_SCRIPT, &[]), sandbox.env.clone(), "making /out")?;
-        if made.exit_code != 0 {
-            return Err(VmError::Failed(format!(
-                "/out could not be made in the machine (exit {}): {}",
-                made.exit_code,
-                tail(&made)
-            )));
-        }
-    } else {
-        machine
-            .write_file(INPUT_ARCHIVE, inputs, Some(0o600), call.cancelled)
-            .map_err(|failure| transfer_failure(failure, "copying the call's files in"))?;
-        let unpacked = setup(
-            shell(UNPACK_SCRIPT, &[INPUT_ARCHIVE]),
-            sandbox.env.clone(),
-            "unpacking the call's files",
-        )?;
-        if unpacked.exit_code != 0 {
-            return Err(VmError::Failed(format!(
-                "the call's files could not be unpacked in the machine (exit {}): {}",
-                unpacked.exit_code,
-                tail(&unpacked)
-            )));
-        }
+    machine
+        .write_file(INPUT_ARCHIVE, inputs, Some(0o600), call.cancelled)
+        .map_err(|failure| transfer_failure(failure, "copying the call's files in"))?;
+    let unpacked = setup(
+        shell(UNPACK_SCRIPT, &[INPUT_ARCHIVE]),
+        sandbox.env.clone(),
+        "unpacking the call's files",
+    )?;
+    if unpacked.exit_code != 0 {
+        return Err(VmError::Failed(format!(
+            "the call's files could not be unpacked in the machine (exit {}): {}",
+            unpacked.exit_code,
+            tail(&unpacked)
+        )));
     }
     let found = setup(
         shell("command -v \"$1\" >/dev/null", &[DEVIN]),
@@ -667,18 +668,9 @@ fn prepare(
              list it in the runtime's executables"
         )));
     }
-    let signed_in = if sandbox.login_by_secret {
-        // The environment holds the login as its secret; no command's environment carries it.
-        setup(
-            shell(SECRET_LOGIN_SCRIPT, &[]),
-            sandbox.env.clone(),
-            "writing Devin's login",
-        )?
-    } else {
-        let mut env = sandbox.env.clone();
-        env.insert(LOGIN_ENV.into(), login.into());
-        setup(shell(LOGIN_SCRIPT, &[]), env, "writing Devin's login")?
-    };
+    let mut env = sandbox.env.clone();
+    env.insert(LOGIN_ENV.into(), login.into());
+    let signed_in = setup(shell(LOGIN_SCRIPT, &[]), env, "writing Devin's login")?;
     if signed_in.exit_code != 0 {
         return Err(VmError::Failed(format!(
             "Devin's login could not be written in the machine (exit {}): {}",
@@ -718,66 +710,8 @@ fn exited(
     )))
 }
 
-/// What a provider's environment gave back after the agent ran, each without the environment's
-/// login: the transcript, the answer, and the agent's stdout and stderr, each `None` when missing.
-struct Redacted {
-    transcript: Option<Vec<u8>>,
-    answer: Option<Vec<u8>>,
-    stdout: Option<Vec<u8>>,
-    stderr: Option<Vec<u8>>,
-}
-
-/// In a provider's environment, after the agent ran: reads the transcript, the answer, and the
-/// agent's output there, each once and without the environment's login
-/// (`remote_calls::REDACT_SCRIPT`), and returns them from the command's output. Golem never
-/// `get`s them, so nothing the agent or a child it left running writes afterwards reaches Golem,
-/// and never sees the login: the command reads it from the secret and the login file.
-fn redact_in_machine(
-    sandbox: &Sandbox,
-    call: &Call,
-    machine: &dyn Machine,
-) -> Result<Redacted, VmError> {
-    let files = [TRANSCRIPT, ANSWER, AGENT_STDOUT, AGENT_STDERR];
-    let command = remote_calls::redact_command(LOGIN_ENV, DEVIN_LOGIN, &files);
-    let what = "reading the call's files without Devin's login";
-    let redacted = machine
-        .exec(
-            &command,
-            Some(&options(
-                sandbox.env.clone(),
-                "/",
-                SETUP_TIMEOUT_SECONDS,
-                call.cancelled,
-            )),
-        )
-        .map_err(|error| exec_failure(error, what, SETUP_TIMEOUT_SECONDS))?;
-    let failed = |why: String| {
-        VmError::Failed(format!(
-            "the call's files could not be read without Devin's login: {why}"
-        ))
-    };
-    if redacted.exit_code != 0 {
-        return Err(failed(format!(
-            "the redaction exited {}; each of {} must be a plain file or missing",
-            redacted.exit_code,
-            files.join(", ")
-        )));
-    }
-    let mut found = remote_calls::redacted_files(&redacted.stdout, files.len())
-        .map_err(failed)?
-        .into_iter();
-    let mut next = || found.next().flatten();
-    Ok(Redacted {
-        transcript: next(),
-        answer: next(),
-        stdout: next(),
-        stderr: next(),
-    })
-}
-
 /// In the machine `name`: runs the agent, reads its transcript after any exit but a cancel,
-/// then reads its answer. In a provider's environment both are first redacted there of the
-/// environment's login; on the Mac the transcript is redacted of the Mac's `login`.
+/// redacted of the Mac's `login`, then reads its answer.
 fn agent(sandbox: &Sandbox, call: &Call, machine: &dyn Machine, name: &str, login: &str) -> Tried {
     let command: Vec<String> = [
         DEVIN,
@@ -796,17 +730,6 @@ fn agent(sandbox: &Sandbox, call: &Call, machine: &dyn Machine, name: &str, logi
     .into_iter()
     .map(String::from)
     .collect();
-    // In a provider's environment the agent's output goes to files, relative to WORKDIR, a
-    // folder below `/`, which are redacted before Golem reads them.
-    let command = match sandbox.login_by_secret {
-        true => {
-            let (out, err) = (format!("..{AGENT_STDOUT}"), format!("..{AGENT_STDERR}"));
-            let mut args = vec![out.as_str(), err.as_str()];
-            args.extend(command.iter().map(String::as_str));
-            shell(AGENT_SCRIPT, &args)
-        }
-        false => command,
-    };
     let timeout = sandbox.timeout_seconds;
     let ran = machine.exec(
         &command,
@@ -817,70 +740,25 @@ fn agent(sandbox: &Sandbox, call: &Call, machine: &dyn Machine, name: &str, logi
             call.cancelled,
         )),
     );
-    if !sandbox.login_by_secret {
-        let transcript = match ran {
-            Err(ExecError::Cancelled) => None,
-            _ => read_transcript(sandbox, call, machine, login),
-        };
-        let done = match ran {
-            Ok(done) => done,
-            Err(error) => return (Err(exec_failure(error, DEVIN, timeout)), transcript),
-        };
-        if let Some(failed) = exited(call, name, &done, None) {
-            return (Err(failed), transcript);
-        }
-        let answer = setup(
-            machine,
-            call,
-            shell(FILE_CHECK, &[ANSWER]),
-            sandbox.env.clone(),
-            "checking /out/answer.json",
-        )
-        .and_then(|checked| read_answer(machine, checked.stdout.trim(), call.cancelled));
-        return (answer, transcript);
-    }
-    // In a provider's environment everything the agent left comes back through the redaction;
-    // when it fails, nothing does.
-    let redacted = match ran {
-        Err(ExecError::Cancelled) => return (Err(VmError::Cancelled), None),
-        _ => redact_in_machine(sandbox, call, machine),
+    let transcript = match ran {
+        Err(ExecError::Cancelled) => None,
+        _ => read_transcript(sandbox, call, machine, login),
     };
-    let transcript = redacted
-        .as_ref()
-        .ok()
-        .and_then(|found| found.transcript.as_deref())
-        .and_then(|bytes| parse_transcript(bytes, login));
     let done = match ran {
         Ok(done) => done,
         Err(error) => return (Err(exec_failure(error, DEVIN, timeout)), transcript),
     };
-    let found = match redacted {
-        Ok(found) => found,
-        Err(VmError::Cancelled) => return (Err(VmError::Cancelled), None),
-        Err(error) => {
-            // The agent's own failure comes first, with why its output is missing.
-            let failed = exited(call, name, &done, Some(&error)).unwrap_or(error);
-            return (Err(failed), None);
-        }
-    };
-    let text =
-        |bytes: Option<Vec<u8>>| String::from_utf8_lossy(&bytes.unwrap_or_default()).into_owned();
-    let done = ExecResult {
-        stdout: text(found.stdout),
-        stderr: text(found.stderr),
-        ..done
-    };
     if let Some(failed) = exited(call, name, &done, None) {
         return (Err(failed), transcript);
     }
-    let unusable = |why: &str| VmError::Unusable(why.to_string());
-    let answer = match found.answer {
-        None => Err(unusable("the agent wrote no /out/answer.json")),
-        Some(bytes) if bytes.len() as u64 > MAX_ANSWER_BYTES => {
-            Err(unusable("/out/answer.json is over 1 MiB"))
-        }
-        Some(bytes) => parse_answer(&bytes),
-    };
+    let answer = setup(
+        machine,
+        call,
+        shell(FILE_CHECK, &[ANSWER]),
+        sandbox.env.clone(),
+        "checking /out/answer.json",
+    )
+    .and_then(|checked| read_answer(machine, checked.stdout.trim(), call.cancelled));
     (answer, transcript)
 }
 
@@ -1007,6 +885,277 @@ fn parse_answer(bytes: &[u8]) -> Result<Map<String, Value>, VmError> {
     }
 }
 
+/// Where tool-using calls run when the eevee config places them on a provider: the provider's
+/// name in the config, and the placement each call's eevee run starts from, whose mounts and
+/// outputs are the call's own.
+pub struct OnProvider {
+    pub name: String,
+    pub placement: ProviderPlacement,
+}
+
+/// How often a call on a provider passes Golem's cancel on to its eevee run.
+const CANCEL_POLL: Duration = Duration::from_millis(50);
+
+/// The call's own files on the Mac for its eevee run, removed when dropped: an empty workdir,
+/// the item's files to mount at /in, an empty folder to mount at /out, and the run's transcripts.
+struct CallFolder {
+    dir: tempfile::TempDir,
+}
+
+impl CallFolder {
+    fn new(item: &Item) -> Result<CallFolder, String> {
+        let failed =
+            |error: std::io::Error| format!("the call's files couldn't be written: {error}");
+        let dir = tempfile::Builder::new()
+            .prefix("golem-tools-")
+            .tempdir()
+            .map_err(failed)?;
+        let folder = CallFolder { dir };
+        for name in ["work", "in", "out", "transcripts"] {
+            std::fs::create_dir(folder.path(name)).map_err(failed)?;
+        }
+        for (path, content) in input_files(item)? {
+            let file = folder.path("in").join(path);
+            if let Some(parent) = file.parent() {
+                std::fs::create_dir_all(parent).map_err(failed)?;
+            }
+            std::fs::write(&file, content).map_err(failed)?;
+        }
+        // Writable by whichever user the environment's agent runs as, whoever owns it there.
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(folder.path("out"), std::fs::Permissions::from_mode(0o777))
+            .map_err(failed)?;
+        Ok(folder)
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.dir.path().join(name)
+    }
+}
+
+/// One call as an eevee run at level `full` in an environment of its own on the provider: Devin
+/// in dangerous mode, the arm's skill at /skill and the item's files at /in read-only, /out
+/// writable, and /out/answer.json Devin's answer file, which comes back, as its export and
+/// output do, only through eevee's redaction there. Golem's cancel reaches the run, which
+/// deletes the environment on every path.
+fn on_provider(sandbox: &Sandbox, on: &OnProvider, call: &Call) -> Tried {
+    if hosts(call.provider).is_none() {
+        return (
+            Err(VmError::Failed(format!(
+                "tool-using steps can't run {} yet; use devin",
+                call.provider.name()
+            ))),
+            None,
+        );
+    }
+    if (call.cancelled)() {
+        return (Err(VmError::Cancelled), None);
+    }
+    let prepared = (|| {
+        let login = (sandbox.login)(call.provider)?;
+        let skill = call
+            .skill_dir
+            .map(|dir| {
+                dir.canonicalize().map_err(|error| {
+                    format!(
+                        "the skill folder {} can't be shared: {error}",
+                        dir.display()
+                    )
+                })
+            })
+            .transpose()?;
+        Ok::<_, String>((login, skill, CallFolder::new(call.item)?))
+    })();
+    let (login, skill, folder) = match prepared {
+        Ok(prepared) => prepared,
+        Err(error) => return (Err(VmError::Failed(error)), None),
+    };
+    let spec = provider_spec(sandbox, on, call, skill, &folder);
+    let name = machine_name("hillclimb");
+    (call.log)(
+        "vm_created",
+        format!("Machine {name} starting on provider {}", on.name),
+        json!({"machine": name, "image": sandbox.image, "provider": on.name}),
+    );
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let cancel = AtomicBool::new(false);
+    let ended = AtomicBool::new(false);
+    let result = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !ended.load(Ordering::SeqCst) {
+                if (call.cancelled)() {
+                    cancel.store(true, Ordering::SeqCst);
+                }
+                std::thread::sleep(CANCEL_POLL);
+            }
+        });
+        let result = eevee::once::run_once(&spec, call.prompt, &cancel, Some(&sender));
+        ended.store(true, Ordering::SeqCst);
+        result
+    });
+    drop(sender);
+    // eevee deletes the environment on every path, and says so when the provider couldn't.
+    let undeleted = receiver.try_iter().find_map(|event| match event {
+        Event::Status { text } if text.starts_with("couldn't delete environment") => Some(text),
+        _ => None,
+    });
+    let tried = provider_tried(
+        call,
+        &name,
+        &on.name,
+        sandbox.timeout_seconds,
+        &login,
+        result,
+    );
+    match undeleted {
+        None => (call.log)(
+            "vm_deleted",
+            format!("Machine {name} deleted"),
+            json!({"machine": name}),
+        ),
+        Some(error) => {
+            eprintln!("golem: {error}");
+            (call.log)(
+                "vm_delete_failed",
+                format!("Machine {name} could not be deleted"),
+                json!({"machine": name, "error": safe_error(&error)}),
+            );
+        }
+    }
+    tried
+}
+
+/// The eevee run of `call` on `on`'s provider, with its files in `folder`.
+fn provider_spec(
+    sandbox: &Sandbox,
+    on: &OnProvider,
+    call: &Call,
+    skill: Option<PathBuf>,
+    folder: &CallFolder,
+) -> RunSpec {
+    let mount = |local: PathBuf, at: &str, read_only: bool| Mount {
+        local,
+        at: PathBuf::from(at),
+        read_only,
+    };
+    let mut mounts: Vec<Mount> = skill
+        .into_iter()
+        .map(|dir| mount(dir, SKILL, true))
+        .collect();
+    mounts.push(mount(folder.path("in"), INPUTS, true));
+    mounts.push(mount(folder.path("out"), OUTPUTS, false));
+    let placement = ProviderPlacement {
+        mounts,
+        outputs: vec![PathBuf::from(ANSWER)],
+        ..on.placement.clone()
+    };
+    RunSpec {
+        agent: Agent::Devin {
+            model: Some(call.model.to_string()),
+            options: DevinOptions {
+                answer_file: Some(PathBuf::from(ANSWER)),
+                ..DevinOptions::default()
+            },
+        },
+        profile: Profile {
+            level: Level::Full,
+            settings: Settings::None,
+            folders: Vec::new(),
+            network: true,
+            web: true,
+            effort: None,
+            keep_session: false,
+        },
+        workdir: folder.path("work"),
+        placement: EeveePlacement::Provider(placement),
+        login: EeveeLogin::Secret,
+        additions: Additions::default(),
+        system_prompt: None,
+        answer_schema: None,
+        resume: None,
+        timeout: Duration::from_secs(sandbox.timeout_seconds),
+        transcript_dir: folder.path("transcripts"),
+        allow_full_locally: false,
+        parent_env: None,
+    }
+}
+
+/// What an eevee run of `call` on provider `provider` gave, as the try `run` returns: the
+/// answer the agent left in /out/answer.json or why there is none, and its export, redacted of
+/// the Mac's `login` too, whenever it came back. Errors read as the Smol machines' do: the
+/// agent's non-zero exit with the tail of its output, or with why its output is unknown when
+/// eevee couldn't read it back (`unreadable`); a timeout; a provider's or eevee's failure.
+fn provider_tried(
+    call: &Call,
+    name: &str,
+    provider: &str,
+    timeout: u64,
+    login: &str,
+    result: Result<Outcome, eevee::error::Error>,
+) -> Tried {
+    let export = |transcript: Option<&Transcript>| {
+        transcript
+            .and_then(|transcript| transcript.export.as_ref())
+            .and_then(|path| std::fs::read(path).ok())
+            .and_then(|bytes| parse_transcript(&bytes, login))
+    };
+    let outcome = match result {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            let failed = match error.kind {
+                EeveeKind::Cancelled => return (Err(VmError::Cancelled), None),
+                EeveeKind::Timeout => {
+                    VmError::Failed(format!("{DEVIN} reached the {timeout}-second timeout"))
+                }
+                // Nothing came back: the redaction couldn't read what the agent left.
+                EeveeKind::Unreadable => {
+                    let why = error
+                        .message
+                        .split_once("without its login: ")
+                        .map_or(error.message.as_str(), |(_, why)| why);
+                    let unknown = VmError::Failed(format!(
+                        "the call's files could not be read without Devin's login: {}",
+                        safe_error(why)
+                    ));
+                    let done = ExecResult {
+                        exit_code: error.exit_code.unwrap_or(-1),
+                        stdout: String::new(),
+                        stderr: String::new(),
+                    };
+                    let failed = exited(call, name, &done, Some(&unknown)).unwrap_or(unknown);
+                    return (Err(failed), None);
+                }
+                _ => VmError::Failed(format!(
+                    "provider {provider}: {}",
+                    safe_error(error.message.lines().next().unwrap_or_default())
+                )),
+            };
+            return (Err(failed), export(error.transcript.as_deref()));
+        }
+    };
+    let transcript = export(Some(&outcome.transcript));
+    let text = |path: &Path| {
+        String::from_utf8_lossy(&std::fs::read(path).unwrap_or_default()).into_owned()
+    };
+    let done = ExecResult {
+        exit_code: outcome.exit_code.unwrap_or(-1),
+        stdout: text(&outcome.transcript.raw),
+        stderr: text(&outcome.transcript.stderr),
+    };
+    if let Some(failed) = exited(call, name, &done, None) {
+        return (Err(failed), transcript);
+    }
+    let unusable = |why: &str| VmError::Unusable(why.to_string());
+    let answer = match outcome.outputs.get(Path::new(ANSWER)) {
+        None => Err(unusable("the agent wrote no /out/answer.json")),
+        Some(bytes) if bytes.len() as u64 > MAX_ANSWER_BYTES => {
+            Err(unusable("/out/answer.json is over 1 MiB"))
+        }
+        Some(bytes) => parse_answer(bytes),
+    };
+    (answer, transcript)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1022,8 +1171,6 @@ mod tests {
                          devin_webapp_host = \"app.example.com\"\n\
                          devin_api_url = \"https://api.example.com/v1\"\n";
     const GUEST_LOGIN: &str = "/root/.local/share/devin/credentials.toml";
-    /// The login a provider's environment holds as its secret, which differs from the Mac's.
-    const ENV_LOGIN: &str = "windsurf_api_key = \"env-only-token\"\n";
 
     #[test]
     fn only_the_logins_known_server_keys_add_hosts() {
@@ -1118,13 +1265,6 @@ mod tests {
                 return (self.shared.behavior)(&mut guest, command.last().unwrap());
             }
             let script = command[2].as_str();
-            if script == AGENT_SCRIPT {
-                // The agent, with its output in files; `..` is from WORKDIR, a folder below `/`.
-                let done = (self.shared.behavior)(&mut guest, command.last().unwrap())?;
-                guest.write(&command[4][2..], &done.stdout);
-                guest.write(&command[5][2..], &done.stderr);
-                return Ok(exited(done.exit_code, ""));
-            }
             if script == UNPACK_SCRIPT {
                 let archive = guest.files.remove(INPUT_ARCHIVE).unwrap();
                 let limits = tar::Limits {
@@ -1143,32 +1283,6 @@ mod tests {
                 Ok(exited(if found { 0 } else { 1 }, ""))
             } else if script == LOGIN_SCRIPT {
                 guest.write(GUEST_LOGIN, &env[LOGIN_ENV]);
-                Ok(exited(0, ""))
-            } else if script == SECRET_LOGIN_SCRIPT {
-                // A provider's environment holds the login as its own secret.
-                guest.write(GUEST_LOGIN, ENV_LOGIN);
-                Ok(exited(0, ""))
-            } else if script == remote_calls::REDACT_SCRIPT {
-                // Stands in for the redaction in a provider's environment: the login it was given
-                // reaches the command only through its environment, never its argv.
-                // It prints each file redacted, or `missing`, and changes none.
-                use base64::Engine;
-                if guest.files.contains_key("/fail-redaction") {
-                    return Ok(exited(1, ""));
-                }
-                let mut printed = String::new();
-                for path in &command[6..] {
-                    match guest.text(&format!("/{path}")) {
-                        Some(text) => {
-                            let text = text.replace("env-only-token", "[redacted]");
-                            let encoded = base64::engine::general_purpose::STANDARD.encode(text);
-                            printed.push_str(&format!("file {encoded}\n"));
-                        }
-                        None => printed.push_str("missing\n"),
-                    }
-                }
-                Ok(exited(0, &printed))
-            } else if script == OUT_SCRIPT {
                 Ok(exited(0, ""))
             } else if script == FILE_CHECK {
                 let path = &command[4];
@@ -1272,7 +1386,7 @@ mod tests {
             .collect(),
             factory,
             login: Box::new(|_| Ok(LOGIN.to_string())),
-            login_by_secret: false,
+            on_provider: None,
             warm: Mutex::default(),
         };
         World {
@@ -1346,158 +1460,169 @@ mod tests {
         log.iter().filter(|line| line.ends_with(" delete")).count()
     }
 
-    #[test]
-    fn on_a_provider_no_command_gets_the_login_and_files_move_by_transfer_alone() {
-        let fixture = fixture();
-        let mut world = world(&[], |guest: &mut Guest, _: &str| {
-            assert_eq!(guest.text(GUEST_LOGIN).unwrap(), ENV_LOGIN);
-            assert!(
-                guest
-                    .text("/in/items/i1.json")
-                    .unwrap()
-                    .contains("Should we ship?")
-            );
-            assert_eq!(
-                guest.text("/in/context/thread.txt").unwrap(),
-                "Earlier messages"
-            );
-            // The agent printed both logins' tokens, and the environment's whole login file.
-            let printed = json!({"steps": ["s3cret-login", "env-only-token", ENV_LOGIN]});
-            guest.write(TRANSCRIPT, &printed.to_string());
-            guest.write(ANSWER, r#"{"reply": "Ship it, env-only-token."}"#);
-            Ok(exited(0, ""))
-        });
-        world.sandbox.login_by_secret = true;
-        let never = || false;
-        let (answer, transcript) = run(&world.sandbox, &call(&fixture, &never));
-        // The answer and transcript were redacted in the machine of the environment's login, and
-        // the transcript on the Mac of the Mac's.
-        assert_eq!(answer.unwrap()["reply"], "Ship it, [redacted].");
-        assert_eq!(
-            transcript.unwrap(),
-            json!({"steps": [
-                "[redacted]",
-                "[redacted]",
-                "windsurf_api_key = \"[redacted]\"\n"
-            ]})
-        );
-        let execs = world.execs.lock().unwrap();
-        for (command, env) in execs.iter() {
-            assert!(!env.contains_key(LOGIN_ENV), "{command:?}");
-            assert!(
-                !command
-                    .iter()
-                    .any(|arg| arg == UNPACK_SCRIPT || arg == FILE_CHECK),
-                "{command:?}"
-            );
+    /// An eevee outcome on a provider: the agent's exit, its stdout and stderr, its export, and
+    /// what it left in /out/answer.json, in `dir`.
+    fn outcome(
+        dir: &Path,
+        exit_code: i32,
+        stderr: &str,
+        export: Option<&str>,
+        answer: Option<&str>,
+    ) -> Outcome {
+        let file = |name: &str, text: &str| {
+            let path = dir.join(name);
+            std::fs::write(&path, text).unwrap();
+            path
+        };
+        Outcome {
+            answer: String::new(),
+            structured: None,
+            session_id: None,
+            transcript: Transcript {
+                raw: file("raw", ""),
+                events: file("events", ""),
+                stderr: file("stderr", stderr),
+                export: export.map(|text| file("export.json", text)),
+            },
+            usage: None,
+            end: eevee::events::EndReason::Completed,
+            error: None,
+            exit_code: Some(exit_code),
+            outputs: answer
+                .map(|text| (PathBuf::from(ANSWER), text.as_bytes().to_vec()))
+                .into_iter()
+                .collect(),
         }
-        let scripts: Vec<&str> = execs
-            .iter()
-            .filter(|(command, _)| command[0] == "/bin/sh")
-            .map(|(command, _)| command[2].as_str())
-            .collect();
-        assert!(scripts.contains(&SECRET_LOGIN_SCRIPT), "{scripts:?}");
-        assert!(scripts.contains(&OUT_SCRIPT), "{scripts:?}");
-        let redaction = execs
-            .iter()
-            .find(|(command, _)| command[0] == "perl")
-            .expect("the redaction ran");
-        assert_eq!(
-            redaction.0[3..],
-            [
-                "--",
-                "DEVIN_CREDS",
-                ".local/share/devin/credentials.toml",
-                "tmp/golem-transcript.json",
-                "out/answer.json",
-                "tmp/golem-agent.stdout",
-                "tmp/golem-agent.stderr"
-            ]
-        );
     }
 
     #[test]
-    fn on_a_provider_the_agents_output_comes_from_its_redacted_files() {
+    fn on_a_provider_the_answer_is_its_file_and_the_export_loses_the_macs_login_too() {
         let fixture = fixture();
-        let mut world = world(&[], failing(3, "the login is env-only-token"));
-        world.sandbox.login_by_secret = true;
         let never = || false;
-        let (answer, _) = run(&world.sandbox, &call(&fixture, &never));
+        let call = call(&fixture, &never);
+        let dir = tempfile::tempdir().unwrap();
+        // eevee redacted the environment's login there; the Mac's is redacted here.
+        let export = json!({"steps": ["s3cret-login", "[redacted]"]}).to_string();
+        let ran = outcome(
+            dir.path(),
+            0,
+            "",
+            Some(&export),
+            Some(r#"{"reply": "Ship it."}"#),
+        );
+        let (answer, transcript) = provider_tried(&call, "m", "fake", 600, LOGIN, Ok(ran));
+        assert_eq!(answer.unwrap()["reply"], "Ship it.");
+        assert_eq!(
+            transcript.unwrap(),
+            json!({"steps": ["[redacted]", "[redacted]"]})
+        );
+
+        // No answer file, one over 1 MiB, and one that isn't an object: each may help asking
+        // again.
+        let big = format!("{{\"reply\": \"{}\"}}", "x".repeat(1024 * 1024));
+        for (answer, why) in [
+            (None, "the agent wrote no /out/answer.json"),
+            (Some(big.as_str()), "/out/answer.json is over 1 MiB"),
+            (Some("[1]"), "/out/answer.json is not one JSON object"),
+        ] {
+            let ran = outcome(dir.path(), 0, "", None, answer);
+            let (answer, transcript) = provider_tried(&call, "m", "fake", 600, LOGIN, Ok(ran));
+            assert_eq!(answer, Err(VmError::Unusable(why.into())));
+            assert_eq!(transcript, None);
+        }
+    }
+
+    #[test]
+    fn on_a_provider_a_failing_agent_fails_with_the_tail_of_its_output_and_keeps_its_export() {
+        let fixture = fixture();
+        let never = || false;
+        let call = call(&fixture, &never);
+        let dir = tempfile::tempdir().unwrap();
+        let ran = outcome(
+            dir.path(),
+            3,
+            "the login is [redacted]\n",
+            Some(r#"{"steps": []}"#),
+            Some(r#"{"reply": "Ship it."}"#),
+        );
+        let (answer, transcript) = provider_tried(&call, "m", "fake", 600, LOGIN, Ok(ran));
         assert_eq!(
             answer,
             Err(VmError::Failed(
                 "devin exited 3: the login is [redacted]".into()
             ))
         );
-        let execs = world.execs.lock().unwrap();
-        let agent = execs
-            .iter()
-            .find(|(command, _)| command.get(2).is_some_and(|script| script == AGENT_SCRIPT))
-            .unwrap();
-        assert_eq!(agent.0[6], DEVIN);
-        assert_eq!(
-            agent.0[..6],
-            [
-                "/bin/sh",
-                "-c",
-                AGENT_SCRIPT,
-                "sh",
-                "../tmp/golem-agent.stdout",
-                "../tmp/golem-agent.stderr"
-            ]
-        );
+        assert_eq!(transcript, Some(json!({"steps": []})));
     }
 
     #[test]
-    fn on_a_provider_a_failing_agent_whose_output_cant_be_read_says_why() {
+    fn on_a_provider_output_eevee_cant_read_back_says_why_after_the_agents_exit() {
         let fixture = fixture();
-        let world = world(&[], |guest: &mut Guest, _: &str| {
-            guest.write("/fail-redaction", "");
-            Ok(ExecResult {
-                exit_code: 3,
-                stdout: String::new(),
-                stderr: String::new(),
-            })
-        });
-        let mut world = world;
-        world.sandbox.login_by_secret = true;
         let never = || false;
-        let (answer, transcript) = run(&world.sandbox, &call(&fixture, &never));
-        let Err(VmError::Failed(error)) = answer else {
-            panic!("{answer:?}");
+        let call = call(&fixture, &never);
+        let why = "the redaction exited 1; each of /out/answer.json must be a plain file or \
+                   missing";
+        let unreadable = |exit_code: i32, message: String| {
+            Err(eevee::error::Error::new(EeveeKind::Unreadable, message)
+                .with_exit_code(Some(exit_code)))
         };
-        assert!(
-            error.starts_with(
-                "devin exited 3: its output is unknown: the call's files could not be read \
-                 without Devin's login: the redaction exited 1"
+        let failing = unreadable(
+            3,
+            format!(
+                "devin exited (exit status: 3); devin's output couldn't be read without its login: {why}"
             ),
-            "{error}"
         );
-        assert_eq!(transcript, None);
-    }
-
-    #[test]
-    fn on_a_provider_a_failed_redaction_reads_neither_the_transcript_nor_the_answer() {
-        let fixture = fixture();
-        let mut world = world(&[], |guest: &mut Guest, _: &str| {
-            guest.write("/fail-redaction", "");
-            guest.write(TRANSCRIPT, r#"{"steps": []}"#);
-            guest.write(ANSWER, r#"{"reply": "Ship it."}"#);
-            Ok(exited(0, ""))
-        });
-        world.sandbox.login_by_secret = true;
-        let never = || false;
-        let (answer, transcript) = run(&world.sandbox, &call(&fixture, &never));
+        let (answer, transcript) = provider_tried(&call, "m", "fake", 600, LOGIN, failing);
         assert_eq!(
             answer,
+            Err(VmError::Failed(format!(
+                "devin exited 3: its output is unknown: the call's files could not be read \
+                 without Devin's login: {why}"
+            )))
+        );
+        assert_eq!(transcript, None);
+        let exited_0 = unreadable(
+            0,
+            format!("devin's output couldn't be read without its login: {why}"),
+        );
+        let (answer, _) = provider_tried(&call, "m", "fake", 600, LOGIN, exited_0);
+        assert_eq!(
+            answer,
+            Err(VmError::Failed(format!(
+                "the call's files could not be read without Devin's login: {why}"
+            )))
+        );
+    }
+
+    #[test]
+    fn on_a_provider_a_timeout_a_cancel_and_a_providers_error_end_the_call() {
+        let fixture = fixture();
+        let never = || false;
+        let call = call(&fixture, &never);
+        let error =
+            |kind: EeveeKind, message: &str| Err(eevee::error::Error::new(kind, message.into()));
+        let tried = |result| provider_tried(&call, "m", "fake", 600, LOGIN, result).0;
+        assert_eq!(
+            tried(error(EeveeKind::Timeout, "devin timed out after 600s")),
             Err(VmError::Failed(
-                "the call's files could not be read without Devin's login: the redaction exited \
-                 1; each of /tmp/golem-transcript.json, /out/answer.json, \
-                 /tmp/golem-agent.stdout, /tmp/golem-agent.stderr must be a plain file or missing"
+                "devin reached the 600-second timeout".into()
+            ))
+        );
+        assert_eq!(
+            tried(error(EeveeKind::Cancelled, "devin was cancelled")),
+            Err(VmError::Cancelled)
+        );
+        assert_eq!(
+            tried(error(
+                EeveeKind::Sandbox(eevee_sandbox::error::ErrorKind::Quota),
+                "devin couldn't create the run's environment on the provider: quota: full\nmore"
+            )),
+            Err(VmError::Failed(
+                "provider fake: devin couldn't create the run's environment on the provider: \
+                 quota: full"
                     .into()
             ))
         );
-        assert_eq!(transcript, None);
     }
 
     #[test]

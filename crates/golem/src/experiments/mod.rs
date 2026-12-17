@@ -11,7 +11,7 @@
 //! one archive (`archive`). The eevee config says whether each kind of call runs on
 //! the Mac or on a provider (`placement`); draft and judge calls placed on a provider run there
 //! through eevee, and so do tool-using calls, each in an environment of their own instead of a
-//! Smol machine (`remote_machine`, with the provider plumbing in `remote_calls`).
+//! Smol machine (`vm::Sandbox::from_placement`).
 
 use std::collections::BTreeMap;
 
@@ -28,8 +28,6 @@ pub mod install;
 pub mod placement;
 pub mod plan;
 pub mod prompts;
-pub mod remote_calls;
-pub mod remote_machine;
 pub mod snapshot;
 pub mod store;
 pub mod views;

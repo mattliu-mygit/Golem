@@ -824,6 +824,10 @@ impl CliJudge {
                 {
                     exited(error.exit_code.unwrap_or(-1))
                 }
+                // On a provider the CLI exited, but eevee couldn't read its output back through the
+                // redaction: a process error, as Golem's own runner failed it, never a CLI that
+                // exited without a result.
+                Kind::Unreadable => self.failed(error.kind, &error.message),
                 Kind::CliMissing => {
                     return Err(CliError::Io("FileNotFoundError", error.message));
                 }
