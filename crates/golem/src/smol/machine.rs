@@ -143,7 +143,7 @@ pub fn own_machines_for(db: &Path) {
 /// This process's owner tag: its run database's, else its state folder's. Smol machines' names
 /// carry it; provider environments carry the install's random id instead
 /// (`experiments::placement::provider_owner`).
-pub(crate) fn owner() -> &'static str {
+fn owner() -> &'static str {
     OWNER.get_or_init(|| owner_tag(&crate::state::state_dir()))
 }
 

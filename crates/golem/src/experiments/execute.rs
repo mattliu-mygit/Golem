@@ -1,8 +1,9 @@
 //! Running a claimed experiment to its end in the daemon:
 //!
 //! ```text
-//! pin the plan, its skills, a copy of each arm's skill folder, and its dataset's digest (a
-//!     resumed experiment checks the digest and that the copies are there)
+//! pin the plan, its skills, a copy of each arm's skill folder, its dataset's digest, and where
+//!     its tool-using calls run (a resumed experiment checks the digest, that the copies are
+//!     there, and that the config still places its tool-using calls there)
 //! pilot: the first pilot_items items through every step and arm; any failed call fails the
 //!        experiment before the full run (an unparsable answer, a schema mismatch, a provider
 //!        error such as a spend cap, judge labels that don't match)
@@ -305,10 +306,10 @@ fn execute(store: &ExperimentStore, id: &str, cancel: &AtomicBool) -> Result<(),
         Ok(plan) => placement::placements(&plan).map_err(Stop::Failed)?,
         Err(_) => BTreeMap::new(),
     };
-    let tools_placed = placements.contains_key(&placement::Kind::Tool);
+    let tools = placements.get(&placement::Kind::Tool);
     let (checked, runtime, snapshots) = match &experiment.pinned_plan {
-        None => pin(store, id, &experiment.plan, tools_placed)?,
-        Some(pinned) => resume(id, pinned, tools_placed)?,
+        None => pin(store, id, &experiment.plan, tools)?,
+        Some(pinned) => resume(id, pinned, tools)?,
     };
     if experiment.pinned_plan.is_some() {
         let (succeeded, failed) = store.call_counts(id)?;
@@ -403,17 +404,18 @@ fn sandbox_runtime(plan: &Plan, tools_placed: bool) -> Result<Option<SandboxRunt
 type Pinned = (Checked, Option<SandboxRuntime>, Snapshots);
 
 /// Checks the plan and pins it with its skills, a copy of each arm's skill folder, its dataset's
-/// digest, and the digest of the sandbox image its tool-using steps run in.
+/// digest, and where its tool-using steps run: the digest of the Smol image, or the provider
+/// `tools` places them on and its image.
 fn pin(
     store: &ExperimentStore,
     id: &str,
     plan: &Value,
-    tools_placed: bool,
+    tools: Option<&placement::Placement>,
 ) -> Result<Pinned, Stop> {
-    let checked = super::check_placed(plan, Some(tools_placed)).map_err(|problems| {
+    let checked = super::check_placed(plan, Some(tools.is_some())).map_err(|problems| {
         Stop::Failed(format!("The plan has problems: {}", listed(&problems)))
     })?;
-    let runtime = sandbox_runtime(&checked.plan, tools_placed)?;
+    let runtime = sandbox_runtime(&checked.plan, tools.is_some())?;
     let snapshots = snapshot::take(id, &checked.plan).map_err(Stop::Failed)?;
     let pinned = json!({
         "plan": plan,
@@ -421,6 +423,8 @@ fn pin(
         "skill_snapshots": snapshots,
         "dataset_sha256": checked.dataset.sha256,
         "sandbox_image_digest": runtime.as_ref().map(|found| found.image_digest.clone()),
+        "tools_provider": tools.map(|placed| &placed.name),
+        "tools_image": tools.map(|placed| &placed.image),
     });
     store.pin(id, &pinned)?;
     let exceptions = checked.plan.safeguards.exceptions.len();
@@ -483,8 +487,9 @@ fn pinned_details(
 }
 
 /// The pinned plan and skills, with the dataset and the sandbox runtime loaded again, which
-/// must still match, and the copies of the arms' skill folders, which must still be there.
-fn resume(id: &str, pinned: &Value, tools_placed: bool) -> Result<Pinned, Stop> {
+/// must still match, the copies of the arms' skill folders, which must still be there, and the
+/// tool-using calls still placed where they started (`tools` now).
+fn resume(id: &str, pinned: &Value, tools: Option<&placement::Placement>) -> Result<Pinned, Stop> {
     let plan = Plan::parse(&pinned["plan"]).map_err(|found| Stop::Failed(found.to_string()))?;
     let skills = serde_json::from_value(pinned["skills"].clone())
         .map_err(|error| Stop::Failed(format!("The pinned skills are unreadable: {error}")))?;
@@ -509,7 +514,12 @@ fn resume(id: &str, pinned: &Value, tools_placed: bool) -> Result<Pinned, Stop> 
             "The dataset changed since the experiment started; start a new experiment".into(),
         ));
     }
-    let runtime = sandbox_runtime(&plan, tools_placed)?;
+    if let Some(moved) = placement::ToolsPlace::pinned(pinned)
+        .and_then(|started| started.moved_to(&placement::ToolsPlace::now(tools)))
+    {
+        return Err(Stop::Failed(moved));
+    }
+    let runtime = sandbox_runtime(&plan, tools.is_some())?;
     let digest = runtime.as_ref().map(|found| found.image_digest.as_str());
     if pinned["sandbox_image_digest"].as_str() != digest {
         return Err(Stop::Failed(

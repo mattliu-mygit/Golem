@@ -454,8 +454,8 @@ pub fn estimate(checked: &Checked, past: &Past, prices: &Value) -> Estimate {
 /// Says in `estimate` where each kind of call `plan` uses runs, given `places` from
 /// [`placement::where_kinds_run`]: when any kind runs on a provider, the summary ends by naming
 /// each kind's place ("drafts and judges on coreweave") and that the providers' environment time
-/// isn't estimated, and a tool-using step's billing names where its agent runs, so a resume's
-/// estimate follows the config as it is now. With every call on this Mac it changes nothing; an
+/// isn't estimated, and a tool-using step's billing names where its agent runs. A resume's
+/// estimate passes where drafts and judges run now and where tool-using calls started. With every call on this Mac it changes nothing; an
 /// unreadable config is named instead.
 pub fn name_places(
     estimate: &mut Estimate,

@@ -478,3 +478,150 @@ fn a_config_naming_no_provider_for_golem_runs_every_call_locally() {
     world.run(&world.plan(), &[("EEVEE_CONFIG", config.to_str().unwrap())]);
     assert_ran_locally(&world);
 }
+
+/// A Smol runtime whose image has Devin, written beside the world, and its path.
+fn smol_runtime(world: &World) -> PathBuf {
+    let root = world.root();
+    let digest = format!("sha256:{}", "a".repeat(64));
+    let runtime = root.join("runtime.json");
+    write(
+        runtime.clone(),
+        &json!({"schema_version": "1", "workspace_root": root,
+                "image": format!("ghcr.io/x/r@{digest}"), "image_digest": digest,
+                "timeout_seconds": 60, "network_enabled": true,
+                "environment_overrides": {"HOME": "/root", "PWD": "/workspace"},
+                "executables": ["devin"]}),
+    );
+    runtime
+}
+
+/// The summary of `experiment-resume`'s estimate under `env`, after giving the ended experiment
+/// a start's estimate, which the preview takes what the calls left may spend from.
+fn resume_summary(world: &World, env: &[(&str, &str)]) -> String {
+    world
+        .db()
+        .execute(
+            "INSERT INTO experiment_events (experiment_id, sequence, at, phase, message, \
+         details_json) SELECT ?1, MAX(sequence) + 1, '2026-12-04T00:00:00+00:00', \
+         'cost_estimated', 'Estimated', ?2 FROM experiment_events WHERE experiment_id = ?1",
+            (
+                ID,
+                json!({"summary": "", "calls": 0, "tokens": null, "usd": null, "priced_calls": 0,
+                   "steps": [], "assumptions": []})
+                .to_string(),
+            ),
+        )
+        .unwrap();
+    let mut env = env.to_vec();
+    env.push(("PATH", world.path.as_str()));
+    let printed = world
+        .plugin
+        .run_with(&["experiment-resume", "--item", ID, "--print"], &env);
+    assert_eq!(printed.code, 0, "{}", printed.err);
+    let request =
+        std::fs::read_to_string(world.plugin.state().join("experiment-resume-request.json"))
+            .unwrap();
+    let request: Value = serde_json::from_str(&request).unwrap();
+    request["cost_estimate"]["summary"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+/// Hands the ended experiment back to a daemon under `env`, as a resume does.
+fn resume_with(world: &World, env: &[(&str, &str)]) {
+    world
+        .db()
+        .execute(
+            "UPDATE experiments SET status = 'pilot', stage_claim = NULL, error = NULL, \
+         result = NULL WHERE experiment_id = ?",
+            [ID],
+        )
+        .unwrap();
+    let daemon = world.daemon(env);
+    world.wait_for("the resumed experiment to finish", || world.finished());
+    stop(daemon);
+}
+
+#[test]
+fn resuming_after_the_config_moves_tool_calls_from_smol_to_a_provider_is_refused() {
+    let world = World::new();
+    let runtime = smol_runtime(&world);
+    let runtime = runtime.to_str().unwrap();
+    // On Smol, whose stand-in fails every machine, so the experiment fails.
+    world.run(&world.tool_plan(), &[("SMOLMACHINES_RUNTIME", runtime)]);
+    assert_eq!(world.column("status"), "failed");
+    let config = world.config(&format!(
+        "[providers.fake]\ncommand = {:?}\n\n[golem]\ntool_calls = \"fake\"\n\
+         tools_image = \"registry.example/tools:1\"\n",
+        fake_provider()
+    ));
+    let env = [
+        ("EEVEE_CONFIG", config.to_str().unwrap()),
+        ("SMOLMACHINES_RUNTIME", runtime),
+    ];
+
+    // The estimate keeps the tool-using calls on Smol and says the resume will fail.
+    let summary = resume_summary(&world, &env);
+    assert!(
+        summary.contains(
+            "Tool-using calls run where the experiment started, on Smol on this Mac; the config \
+             now places them on provider fake, so the resume fails until it's restored."
+        ),
+        "{summary}"
+    );
+    assert!(!summary.contains("tool-using calls on fake"), "{summary}");
+
+    resume_with(&world, &env);
+    assert_eq!(world.column("status"), "failed");
+    let error = world.column("error");
+    assert_eq!(
+        error,
+        "The tool-using calls' placement changed since the experiment started, from Smol on \
+         this Mac to provider fake; they must run where the experiment started: restore the \
+         eevee config, or start a new experiment"
+    );
+}
+
+#[test]
+fn resuming_after_the_config_moves_tool_calls_from_a_provider_to_smol_is_refused() {
+    let world = World::new();
+    let runtime = smol_runtime(&world);
+    let runtime = runtime.to_str().unwrap();
+    let config = world.config(&format!(
+        "[providers.fake]\ncommand = {:?}\n\n[golem]\ntool_calls = \"fake\"\n\
+         tools_image = \"registry.example/tools:1\"\n",
+        fake_provider()
+    ));
+    // On the provider, which holds no Devin secret, so the experiment fails.
+    world.run(
+        &world.tool_plan(),
+        &[("EEVEE_CONFIG", config.to_str().unwrap())],
+    );
+    assert_eq!(world.column("status"), "failed");
+    let pinned: Value = serde_json::from_str(&world.column("pinned_plan")).unwrap();
+    assert_eq!(pinned["tools_provider"], "fake");
+    assert_eq!(pinned["tools_image"], "registry.example/tools:1");
+    let env = [("SMOLMACHINES_RUNTIME", runtime)];
+
+    let summary = resume_summary(&world, &env);
+    assert!(
+        summary.contains(
+            "Tool-using calls run where the experiment started, on provider fake; the config \
+             now places them on Smol on this Mac, so the resume fails until it's restored."
+        ),
+        "{summary}"
+    );
+
+    resume_with(&world, &env);
+    assert_eq!(world.column("status"), "failed");
+    assert_eq!(
+        world.column("error"),
+        "The tool-using calls' placement changed since the experiment started, from provider \
+         fake to Smol on this Mac; they must run where the experiment started: restore the \
+         eevee config, or start a new experiment"
+    );
+    // Nothing ran on Smol.
+    let smol = std::fs::read_to_string(world.bin.join("smol.log")).unwrap_or_default();
+    assert!(!smol.contains("machine create"), "{smol}");
+}

@@ -86,7 +86,7 @@ const RUNTIME_SETTING: &str = "SMOLMACHINES_RUNTIME";
 /// Devin's executable, which the runtime image must provide.
 const DEVIN: &str = "devin";
 /// Devin's stored login, under the host's home and the guest's.
-pub(crate) const DEVIN_LOGIN: &str = ".local/share/devin/credentials.toml";
+const DEVIN_LOGIN: &str = ".local/share/devin/credentials.toml";
 /// The guest variable carrying Devin's login, given only to the command that writes it.
 const LOGIN_ENV: &str = "DEVIN_CREDS";
 const LOGIN_SCRIPT: &str = "set -e; umask 077; mkdir -p \"$HOME/.local/share/devin\" /workspace; \
@@ -233,7 +233,7 @@ pub struct Sandbox {
     pub env: BTreeMap<String, String>,
     pub factory: Factory,
     /// The Mac's stored login, read for the hosts a machine may reach and to redact transcripts;
-    /// it reaches a Smol machine, never a provider's environment.
+    /// it reaches a Smol machine, never a provider's environment, where a call needs none.
     pub login: Login,
     /// Where calls run instead of Smol machines, when the eevee config places them on a
     /// provider: each call is an eevee run there (`on_provider`), and `factory` is never used.
@@ -291,8 +291,8 @@ impl Sandbox {
 
     /// eevee runs on `placement`'s provider from its `tools_image`, labelled `labels`. The Smol
     /// runtime plays no part: the timeout is 30 minutes, the memory 4 GiB, and the guest
-    /// environment the image's own. The Mac's stored login still gives eevee the hosts and is
-    /// redacted from transcripts, but the login itself is the provider's secret.
+    /// environment the image's own. The login is the provider's secret; the Mac's stored login,
+    /// when there is one, is also redacted from transcripts.
     pub fn from_placement(placement: &Placement, labels: BTreeMap<String, String>) -> Sandbox {
         let memory_mib = DEFAULT_PROVIDER_MEMORY_MIB;
         Sandbox {
@@ -375,7 +375,7 @@ const LOGIN_SERVER_KEYS: [&str; 3] = ["api_server_url", "devin_webapp_host", "de
 
 /// The hosts a machine may reach: the provider's own, then each server the stored login names
 /// in a LOGIN_SERVER_KEYS value.
-pub(crate) fn allowed_hosts(own: &[&str], login: &str) -> Vec<String> {
+fn allowed_hosts(own: &[&str], login: &str) -> Vec<String> {
     let mut hosts: Vec<String> = own.iter().map(|host| host.to_string()).collect();
     for line in login.lines() {
         let Some((key, value)) = line.split_once('=') else {
@@ -944,7 +944,12 @@ fn on_provider(sandbox: &Sandbox, on: &OnProvider, call: &Call) -> Tried {
         return (Err(VmError::Cancelled), None);
     }
     let prepared = (|| {
-        let login = (sandbox.login)(call.provider)?;
+        // The Mac's login only adds a redaction of the export here, so a Mac without one (or
+        // whose login can't be read) skips that step. That's safe: the environment signs in from
+        // the provider's secret, never the Mac's login, and eevee redacts that secret in the
+        // environment before anything comes back; eevee reads Devin's extra hosts itself, and a
+        // missing login adds none.
+        let login = (sandbox.login)(call.provider).unwrap_or_default();
         let skill = call
             .skill_dir
             .map(|dir| {

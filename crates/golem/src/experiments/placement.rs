@@ -112,6 +112,82 @@ pub struct Placement {
     pub owner: String,
 }
 
+/// Where an experiment's tool-using calls run: in Smol machines on this Mac, or on a provider
+/// from an image. A pinned experiment's stay where they started, since its Smol image or provider
+/// image is part of what it tests; drafts and judges follow the config as it is now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ToolsPlace {
+    Smol,
+    Provider { name: String, image: String },
+}
+
+impl ToolsPlace {
+    /// Where `pinned`'s tool-using calls started: on the provider it names, else on Smol when it
+    /// pinned a Smol image. `None` when it has no tool-using calls, or an earlier build pinned it
+    /// on a provider without naming one.
+    pub fn pinned(pinned: &serde_json::Value) -> Option<ToolsPlace> {
+        match pinned["tools_provider"].as_str() {
+            Some(name) => Some(ToolsPlace::Provider {
+                name: name.to_string(),
+                image: pinned["tools_image"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+            }),
+            None => pinned["sandbox_image_digest"]
+                .is_string()
+                .then_some(ToolsPlace::Smol),
+        }
+    }
+
+    /// Where tool-using calls run now: on `placed`'s provider, else on Smol.
+    pub fn now(placed: Option<&Placement>) -> ToolsPlace {
+        placed.map_or(ToolsPlace::Smol, |placed| ToolsPlace::Provider {
+            name: placed.name.clone(),
+            image: placed.image.clone(),
+        })
+    }
+
+    /// The provider's name, or `None` on Smol, as [`where_kinds_run`] names places.
+    pub fn provider(&self) -> Option<&str> {
+        match self {
+            ToolsPlace::Smol => None,
+            ToolsPlace::Provider { name, .. } => Some(name),
+        }
+    }
+
+    /// How messages name the place of tool-using calls on `provider`, or on Smol.
+    pub fn named(provider: Option<&str>) -> String {
+        provider.map_or("Smol on this Mac".into(), |name| format!("provider {name}"))
+    }
+
+    /// Why a resume whose tool-using calls started here can't run them `now`, if it can't.
+    pub fn moved_to(&self, now: &ToolsPlace) -> Option<String> {
+        match (self, now) {
+            _ if self == now => None,
+            (
+                ToolsPlace::Provider { name, image },
+                ToolsPlace::Provider {
+                    name: now_name,
+                    image: now_image,
+                },
+            ) if name == now_name => Some(format!(
+                "The tool-using calls' image on provider {name} changed since the experiment \
+                 started, from {image} to {now_image}; they must run where the experiment \
+                 started: restore [{PRODUCT}] tools_image in the eevee config, or start a new \
+                 experiment"
+            )),
+            _ => Some(format!(
+                "The tool-using calls' placement changed since the experiment started, from {} \
+                 to {}; they must run where the experiment started: restore the eevee config, \
+                 or start a new experiment",
+                Self::named(self.provider()),
+                Self::named(now.provider())
+            )),
+        }
+    }
+}
+
 /// The file in Golem's state folder holding this install's provider owner id.
 const OWNER_FILE: &str = "provider-owner";
 
@@ -213,27 +289,7 @@ pub fn placements(plan: &Plan) -> Result<BTreeMap<Kind, Placement>, String> {
     let config = Config::load()
         .map_err(|error| format!("The eevee config can't be read: {}", error.message))?;
     // Every setting is checked before any provider starts.
-    let mut wanted = Vec::new();
-    for kind in kinds {
-        let setting = format!("[{PRODUCT}] {}", kind.config_key());
-        let Some(spec) = provider_for(&config, kind)? else {
-            continue;
-        };
-        let image_setting = format!("[{PRODUCT}] {}", kind.image_key());
-        let image = config
-            .setting(PRODUCT, kind.image_key())
-            .map_err(|error| format!("{image_setting} is unusable: {}", error.message))?
-            .filter(|image| !image.trim().is_empty())
-            .ok_or_else(|| {
-                format!(
-                    "{setting} names provider {}, whose environments need an image: set \
-                     {image_setting} in {} to a registry reference",
-                    spec.name,
-                    config.path().display()
-                )
-            })?;
-        wanted.push((kind, spec, image));
-    }
+    let wanted = wanted(&config, &kinds)?;
     // Draft and judge calls send Claude's, Codex's, and Cursor's prompt on stdin.
     let reads_stdin: BTreeSet<&str> = wanted
         .iter()
@@ -268,6 +324,44 @@ pub fn placements(plan: &Plan) -> Result<BTreeMap<Kind, Placement>, String> {
         );
     }
     Ok(placements)
+}
+
+/// The provider and image `config` names for each of `kinds` placed on a provider, read
+/// without starting any. The error names the setting the provider came from and the one that
+/// can't be used.
+fn wanted(
+    config: &Config,
+    kinds: &BTreeSet<Kind>,
+) -> Result<Vec<(Kind, ProviderSpec, String)>, String> {
+    let mut wanted = Vec::new();
+    for &kind in kinds {
+        let Some(spec) = provider_for(config, kind)? else {
+            continue;
+        };
+        let image_setting = format!("[{PRODUCT}] {}", kind.image_key());
+        let image = config
+            .setting(PRODUCT, kind.image_key())
+            .map_err(|error| format!("{image_setting} is unusable: {}", error.message))?
+            .filter(|image| !image.trim().is_empty())
+            .ok_or_else(|| {
+                let source = source(config, kind);
+                let mut error = format!(
+                    "{source} names provider {}, whose environments need an image: set \
+                     {image_setting} in {} to a registry reference",
+                    spec.name,
+                    config.path().display()
+                );
+                if source == TOP_LEVEL {
+                    error.push_str(&format!(
+                        ", or set [{PRODUCT}] default = \"local\" to keep Golem's calls on \
+                         this Mac; the top-level default applies to every product"
+                    ));
+                }
+                error
+            })?;
+        wanted.push((kind, spec, image));
+    }
+    Ok(wanted)
 }
 
 /// Whether the config names a provider for `kind`, read without starting it; tool-using steps
@@ -319,17 +413,25 @@ pub fn golem_providers() -> (Vec<ProviderSpec>, Vec<String>) {
     (providers, problems)
 }
 
-/// The provider `config` names for `kind`, or `None` when its calls run on this Mac.
+/// The provider `config` names for `kind`, or `None` when its calls run on this Mac. The error
+/// names the setting the provider came from ([`source`]).
 fn provider_for(config: &Config, kind: Kind) -> Result<Option<ProviderSpec>, String> {
     config
         .provider_for(PRODUCT, kind.config_key())
-        .map_err(|error| {
-            format!(
-                "[{PRODUCT}] {} is unusable: {}",
-                kind.config_key(),
-                error.message
-            )
-        })
+        .map_err(|error| format!("{} is unusable: {}", source(config, kind), error.message))
+}
+
+/// How errors name the config's top-level `default`.
+const TOP_LEVEL: &str = "The top-level default";
+
+/// The setting `config` places `kind` by, as eevee falls back: `[golem] <kind's key>`, else
+/// `[golem] default`, else the top-level `default`, which applies to every product's calls,
+/// Golem's included. A setting that is there but unusable is the one eevee read.
+fn source(config: &Config, kind: Kind) -> String {
+    [kind.config_key(), "default"]
+        .into_iter()
+        .find(|key| !matches!(config.setting(PRODUCT, key), Ok(None)))
+        .map_or(TOP_LEVEL.to_string(), |key| format!("[{PRODUCT}] {key}"))
 }
 
 /// Starts the provider `spec` names and checks it can run Golem's calls: a network
@@ -372,6 +474,89 @@ fn check_timeout() -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_resume_keeps_tool_calls_on_the_provider_and_image_they_started_on() {
+        let pinned = serde_json::json!({"sandbox_image_digest": null,
+            "tools_provider": "fake", "tools_image": "registry.example/tools:1"});
+        let started = ToolsPlace::pinned(&pinned).unwrap();
+        let on = |name: &str, image: &str| ToolsPlace::Provider {
+            name: name.into(),
+            image: image.into(),
+        };
+        assert_eq!(
+            started.moved_to(&on("fake", "registry.example/tools:1")),
+            None
+        );
+        let error = started
+            .moved_to(&on("fake", "registry.example/tools:2"))
+            .unwrap();
+        assert!(
+            error.starts_with(
+                "The tool-using calls' image on provider fake changed since the experiment \
+                 started, from registry.example/tools:1 to registry.example/tools:2;"
+            ),
+            "{error}"
+        );
+        let error = started
+            .moved_to(&on("other", "registry.example/tools:1"))
+            .unwrap();
+        assert!(
+            error.contains("from provider fake to provider other;"),
+            "{error}"
+        );
+        // A plan without tool-using calls pins neither.
+        let none = serde_json::json!({"sandbox_image_digest": null, "tools_provider": null});
+        assert_eq!(ToolsPlace::pinned(&none), None);
+    }
+
+    /// The eevee config holding `text`, kept in `dir`.
+    fn config(dir: &Path, text: &str) -> Config {
+        let path = dir.join("eevee.toml");
+        std::fs::write(&path, text).unwrap();
+        Config::load_from(&path).unwrap()
+    }
+
+    #[test]
+    fn a_setting_that_cant_be_used_is_named_by_where_the_provider_came_from() {
+        let dir = tempfile::tempdir().unwrap();
+        let provider = "[providers.elsewhere]\ncommand = \"/nonexistent/provider\"\n";
+        for (settings, source) in [
+            (
+                "[golem]\ndraft_calls = \"elsewhere\"\n",
+                "[golem] draft_calls",
+            ),
+            ("[golem]\ndefault = \"elsewhere\"\n", "[golem] default"),
+            ("default = \"elsewhere\"\n", "The top-level default"),
+        ] {
+            // A provider with no image setting.
+            let (top, golem) =
+                settings.split_at(settings.find("[golem]").unwrap_or(settings.len()));
+            let text = format!("{top}{provider}\n{golem}");
+            let error = wanted(&config(dir.path(), &text), &BTreeSet::from([Kind::Draft]))
+                .err()
+                .unwrap();
+            assert!(
+                error.starts_with(&format!(
+                    "{source} names provider elsewhere, whose environments need an image: set \
+                     [golem] calls_image in "
+                )),
+                "{error}"
+            );
+            assert_eq!(
+                error.contains("applies to every product"),
+                source == "The top-level default",
+                "{error}"
+            );
+            // A provider with no table.
+            let text = format!("{top}{golem}");
+            let error = provider_for(&config(dir.path(), &text), Kind::Draft).unwrap_err();
+            assert!(
+                error.starts_with(&format!("{source} is unusable: ")),
+                "{error}"
+            );
+        }
+    }
 
     #[test]
     fn an_owner_id_is_made_once_and_every_racing_process_reads_the_same_one() {

@@ -228,7 +228,7 @@ tools_image = "<registry>/golem-tools:<tag>"
 
 They then ignore the Smol runtime, set or not. Each call runs through eevee, as Devin at level
 `full` in an environment of its own made from `tools_image`, which may reach only Devin's hosts
-(and the servers the Mac's Devin login names), with the skill read-only at `/skill`, only its
+(and the servers the Mac's Devin login names, when the Mac has one), with the skill read-only at `/skill`, only its
 item's files, read-only, at `/in`, and an empty `/out` for its answer, and is deleted when the
 call ends. Each call may run 30 minutes, which covers creating the environment, signing in, and
 sending its files as well as Devin's run, with 4 GiB of memory, in the image's own environment.
@@ -244,7 +244,14 @@ docker buildx build --platform linux/amd64 -f sandbox/tools.Dockerfile \
   -t <registry>/golem-tools:<tag> --push sandbox
 ```
 
-A kind with no setting, or set to `local`, runs on the Mac. An experiment's cost estimate says
+A kind with no setting of its own follows `[golem] default`, then the config's top-level
+`default`, which applies to every product reading the config, so a top-level `default` that names
+a provider moves Golem's calls there too; set `[golem] default = "local"` to keep them on the Mac.
+A kind whose setting is `local`, or that nothing places, runs on the Mac. Errors name the setting
+the provider came from. A resumed experiment's tool-using calls run where they started: when the
+config has moved them since (between Smol and a provider, or to another provider or image), the
+resume fails until the config is restored. Drafts and judges follow the config as it is when the
+experiment resumes. An experiment's cost estimate says
 where each kind of call runs, such as "drafts and judges on coreweave, tool-using calls on this
 Mac", and gives no dollar figure for what the provider charges for its environments' time.
 

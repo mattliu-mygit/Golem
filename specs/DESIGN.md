@@ -55,9 +55,13 @@ Golem neither reads nor writes the CoreWeave Evaluations service.
   CLI, environment, and chat session through eevee (`github.com/mattliu-mygit/rust-eevee`). An
   experiment's estimate says where each kind runs and puts no price on a provider's environment
   time. Environments carry this install's random `owner` id (`<state>/provider-owner`) and
-  `product=golem`, so the daemon's start deletes the ones an earlier daemon's dead calls left, and
-  only those, before it claims any experiment; another Mac sharing the provider account, even
-  with the same run database path, is never touched.
+  `product=golem`, so the daemon's start lists the ones an earlier daemon's dead calls left, and
+  only those, before it claims any experiment, then deletes them while experiments run; another
+  Mac sharing the provider account, even with the same run database path, is never touched. A
+  kind with no `[golem]` setting follows the config's top-level `default`, which applies to every
+  product. A resumed experiment's tool-using calls stay where it pinned them (Smol and its image,
+  or a provider and its image), since that is part of what it tests; drafts and judges follow the
+  config as it is now.
 - **Chats** are ACP sessions with the agent the `chat_harness` setting names; the agent drives
   experiments with the `hill-climb` skill, and `experiment-new` links the experiments it creates to
   the chat.

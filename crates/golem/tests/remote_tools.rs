@@ -671,6 +671,26 @@ fn a_transcript_is_redacted_of_the_login_the_environment_holds() {
 }
 
 #[test]
+fn a_tool_call_on_a_provider_needs_no_devin_login_on_the_mac() {
+    // The environment signs Devin in from the provider's secret.
+    let world = World::new();
+    std::fs::remove_file(
+        world
+            .root()
+            .join("home/.local/share/devin/credentials.toml"),
+    )
+    .unwrap();
+    world.run();
+
+    assert_eq!(world.column("status"), "done", "{}", world.column("error"));
+    assert_eq!(world.tool_calls().len(), 4);
+    // The export still comes back redacted, in the environment, of the login it held.
+    let text = String::from_utf8(world.transcript_bytes("i1", "base")).unwrap();
+    assert!(text.contains("[redacted]"), "{text}");
+    assert!(!text.contains(SECRET_TOKEN), "{text}");
+}
+
+#[test]
 fn a_broken_smol_runtime_doesnt_touch_tool_calls_on_a_provider() {
     let world = World::new();
     let runtime = world.root().join("runtime.json");
