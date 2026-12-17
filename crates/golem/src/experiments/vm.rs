@@ -57,7 +57,7 @@ use eevee::spec::{
     Additions, Agent, DevinOptions, Level, Login as EeveeLogin, Mount, Placement as EeveePlacement,
     Profile, ProviderPlacement, RunSpec, Settings,
 };
-use golem_eval::judges::cli::Provider;
+use golem_eval::judges::cli::{OnProvider, Provider};
 use serde_json::{Map, Value, json};
 
 use super::dataset::Item;
@@ -885,14 +885,6 @@ fn parse_answer(bytes: &[u8]) -> Result<Map<String, Value>, VmError> {
     }
 }
 
-/// Where tool-using calls run when the eevee config places them on a provider: the provider's
-/// name in the config, and the placement each call's eevee run starts from, whose mounts and
-/// outputs are the call's own.
-pub struct OnProvider {
-    pub name: String,
-    pub placement: ProviderPlacement,
-}
-
 /// How often a call on a provider passes Golem's cancel on to its eevee run.
 const CANCEL_POLL: Duration = Duration::from_millis(50);
 
@@ -978,27 +970,11 @@ fn on_provider(sandbox: &Sandbox, on: &OnProvider, call: &Call) -> Tried {
         json!({"machine": name, "image": sandbox.image, "provider": on.name}),
     );
     let (sender, receiver) = std::sync::mpsc::channel();
-    let cancel = AtomicBool::new(false);
-    let ended = AtomicBool::new(false);
-    let result = std::thread::scope(|scope| {
-        scope.spawn(|| {
-            while !ended.load(Ordering::SeqCst) {
-                if (call.cancelled)() {
-                    cancel.store(true, Ordering::SeqCst);
-                }
-                std::thread::sleep(CANCEL_POLL);
-            }
-        });
-        let result = eevee::once::run_once(&spec, call.prompt, &cancel, Some(&sender));
-        ended.store(true, Ordering::SeqCst);
-        result
+    let result = with_cancel(call.cancelled, |cancel| {
+        eevee::once::run_once(&spec, call.prompt, cancel, Some(&sender))
     });
     drop(sender);
-    // eevee deletes the environment on every path, and says so when the provider couldn't.
-    let undeleted = receiver.try_iter().find_map(|event| match event {
-        Event::Status { text } if text.starts_with("couldn't delete environment") => Some(text),
-        _ => None,
-    });
+    let events: Vec<Event> = receiver.try_iter().collect();
     let tried = provider_tried(
         call,
         &name,
@@ -1007,22 +983,68 @@ fn on_provider(sandbox: &Sandbox, on: &OnProvider, call: &Call) -> Tried {
         &login,
         result,
     );
-    match undeleted {
-        None => (call.log)(
+    log_deletes(call, &name, &events);
+    tried
+}
+
+/// Logs how the call's environments ended, from its eevee run's `events`: eevee deletes each
+/// one it made (up to one per attempt) on every path, and says so for each the provider couldn't
+/// delete, which lives to its lifetime. Each of those goes to the daemon's log and is one
+/// `vm_delete_failed`; with none, the machine was deleted.
+fn log_deletes(call: &Call, name: &str, events: &[Event]) {
+    let undeleted: Vec<&str> = events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Status { text } if text.starts_with("couldn't delete environment") => {
+                Some(text.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    if undeleted.is_empty() {
+        (call.log)(
             "vm_deleted",
             format!("Machine {name} deleted"),
             json!({"machine": name}),
-        ),
-        Some(error) => {
-            eprintln!("golem: {error}");
-            (call.log)(
-                "vm_delete_failed",
-                format!("Machine {name} could not be deleted"),
-                json!({"machine": name, "error": safe_error(&error)}),
-            );
-        }
+        );
     }
-    tried
+    for error in undeleted {
+        eprintln!("golem: {error}");
+        (call.log)(
+            "vm_delete_failed",
+            format!("Machine {name} could not be deleted"),
+            json!({"machine": name, "error": safe_error(error)}),
+        );
+    }
+}
+
+/// Runs `run` with a cancel flag that a poller sets once `cancelled` says so, and ends the
+/// poller however `run` ends, a panic included: the scope passes a panic on only once the poller
+/// has ended.
+fn with_cancel<T>(cancelled: Cancelled, run: impl FnOnce(&AtomicBool) -> T) -> T {
+    let cancel = AtomicBool::new(false);
+    let ended = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !ended.load(Ordering::SeqCst) {
+                if cancelled() {
+                    cancel.store(true, Ordering::SeqCst);
+                }
+                std::thread::sleep(CANCEL_POLL);
+            }
+        });
+        let _ended = Ended(&ended);
+        run(&cancel)
+    })
+}
+
+/// Sets its flag when dropped.
+struct Ended<'a>(&'a AtomicBool);
+
+impl Drop for Ended<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
 }
 
 /// The eevee run of `call` on `on`'s provider, with its files in `folder`.
@@ -1107,18 +1129,15 @@ fn provider_tried(
                 EeveeKind::Timeout => {
                     VmError::Failed(format!("{DEVIN} reached the {timeout}-second timeout"))
                 }
-                // Nothing came back: the redaction couldn't read what the agent left.
+                // Nothing came back: the redaction couldn't read what the agent left. The kind
+                // says so; eevee's whole message says why.
                 EeveeKind::Unreadable => {
-                    let why = error
-                        .message
-                        .split_once("without its login: ")
-                        .map_or(error.message.as_str(), |(_, why)| why);
                     let unknown = VmError::Failed(format!(
                         "the call's files could not be read without Devin's login: {}",
-                        safe_error(why)
+                        safe_error(&error.message)
                     ));
                     let done = ExecResult {
-                        exit_code: error.exit_code.unwrap_or(-1),
+                        exit_code: provider_exit_code(error.exit_code, error.signal),
                         stdout: String::new(),
                         stderr: String::new(),
                     };
@@ -1138,7 +1157,7 @@ fn provider_tried(
         String::from_utf8_lossy(&std::fs::read(path).unwrap_or_default()).into_owned()
     };
     let done = ExecResult {
-        exit_code: outcome.exit_code.unwrap_or(-1),
+        exit_code: provider_exit_code(outcome.exit_code, outcome.signal),
         stdout: text(&outcome.transcript.raw),
         stderr: text(&outcome.transcript.stderr),
     };
@@ -1154,6 +1173,14 @@ fn provider_tried(
         Some(bytes) => parse_answer(bytes),
     };
     (answer, transcript)
+}
+
+/// The agent's exit code on a provider: its exit status, or for one a signal ended, `128 +` the
+/// signal, the status the provider reported for its command. -1 when eevee gave neither.
+fn provider_exit_code(exit_code: Option<i32>, signal: Option<i32>) -> i32 {
+    exit_code
+        .or(signal.map(|signal| 128 + signal))
+        .unwrap_or(-1)
 }
 
 #[cfg(test)]
@@ -1488,6 +1515,7 @@ mod tests {
             end: eevee::events::EndReason::Completed,
             error: None,
             exit_code: Some(exit_code),
+            signal: None,
             outputs: answer
                 .map(|text| (PathBuf::from(ANSWER), text.as_bytes().to_vec()))
                 .into_iter()
@@ -1577,20 +1605,113 @@ mod tests {
             answer,
             Err(VmError::Failed(format!(
                 "devin exited 3: its output is unknown: the call's files could not be read \
-                 without Devin's login: {why}"
+                 without Devin's login: devin exited (exit status: 3); devin's output couldn't \
+                 be read without its login: {why}"
             )))
         );
         assert_eq!(transcript, None);
-        let exited_0 = unreadable(
-            0,
-            format!("devin's output couldn't be read without its login: {why}"),
-        );
+        // The kind decides, whatever eevee's message says.
+        let exited_0 = unreadable(0, format!("output unreadable: {why}"));
         let (answer, _) = provider_tried(&call, "m", "fake", 600, LOGIN, exited_0);
         assert_eq!(
             answer,
             Err(VmError::Failed(format!(
-                "the call's files could not be read without Devin's login: {why}"
+                "the call's files could not be read without Devin's login: output unreadable: \
+                 {why}"
             )))
+        );
+        // A signal ended the agent: 128 + the signal, as the provider reported it.
+        let killed = Err(eevee::error::Error::new(
+            EeveeKind::Unreadable,
+            format!("devin was killed: {why}"),
+        )
+        .with_signal(Some(9)));
+        let (answer, _) = provider_tried(&call, "m", "fake", 600, LOGIN, killed);
+        assert_eq!(
+            answer,
+            Err(VmError::Failed(format!(
+                "devin exited 137: its output is unknown: the call's files could not be read \
+                 without Devin's login: devin was killed: {why}"
+            )))
+        );
+    }
+
+    #[test]
+    fn a_run_that_panics_ends_its_cancel_poller_and_passes_the_panic_on() {
+        let never = || false;
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let panicked = std::panic::catch_unwind(|| {
+                with_cancel(&never, |_| -> () { panic!("eevee panicked") })
+            });
+            let _ = done.send(panicked.is_err());
+        });
+        assert_eq!(finished.recv_timeout(Duration::from_secs(5)), Ok(true));
+
+        let asked = AtomicBool::new(false);
+        let cancelled = || asked.load(Ordering::SeqCst);
+        let saw_cancel = with_cancel(&cancelled, |cancel| {
+            asked.store(true, Ordering::SeqCst);
+            while !cancel.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            true
+        });
+        assert!(saw_cancel);
+    }
+
+    #[test]
+    fn on_a_provider_each_environment_eevee_couldnt_delete_is_logged() {
+        let fixture = fixture();
+        let never = || false;
+        let seen: Mutex<Vec<(String, Value)>> = Mutex::new(Vec::new());
+        let log = |phase: &str, _: String, fields: Value| {
+            seen.lock().unwrap().push((phase.to_string(), fields));
+        };
+        let call = Call {
+            log: &log,
+            ..call(&fixture, &never)
+        };
+        let status = |text: &str| Event::Status { text: text.into() };
+        log_deletes(
+            &call,
+            "m",
+            &[
+                status("retrying: no_response: devin couldn't run on the provider"),
+                status("couldn't delete environment env-1: no_response"),
+                status("couldn't delete environment env-2: provider"),
+            ],
+        );
+        log_deletes(&call, "n", &[status("retrying: quota")]);
+        assert_eq!(
+            seen.into_inner().unwrap(),
+            vec![
+                (
+                    "vm_delete_failed".to_string(),
+                    json!({"machine": "m", "error": "couldn't delete environment env-1: no_response"})
+                ),
+                (
+                    "vm_delete_failed".to_string(),
+                    json!({"machine": "m", "error": "couldn't delete environment env-2: provider"})
+                ),
+                ("vm_deleted".to_string(), json!({"machine": "n"})),
+            ]
+        );
+    }
+
+    #[test]
+    fn on_a_provider_an_agent_a_signal_ended_exits_128_plus_the_signal() {
+        let fixture = fixture();
+        let never = || false;
+        let call = call(&fixture, &never);
+        let dir = tempfile::tempdir().unwrap();
+        let mut ran = outcome(dir.path(), 0, "Killed\n", None, None);
+        ran.exit_code = None;
+        ran.signal = Some(15);
+        let (answer, _) = provider_tried(&call, "m", "fake", 600, LOGIN, Ok(ran));
+        assert_eq!(
+            answer,
+            Err(VmError::Failed("devin exited 143: Killed".into()))
         );
     }
 

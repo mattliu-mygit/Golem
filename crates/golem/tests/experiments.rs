@@ -26,6 +26,7 @@ use sha2::{Digest, Sha256};
 const FAKE_DEVIN: &str = r#"#!/bin/sh
 dir=$(cd "$(dirname "$0")" && pwd)
 case "$1" in
+  --version) echo 'devin 3000.11.234 (0a1b2c3)'; exit 0 ;;
   rm) exit 0 ;;
   list) echo '[]'; exit 0 ;;
 esac
@@ -70,6 +71,7 @@ fi
 /// `--system-prompt` and the situation on stdin, and answers in Claude's envelope with the usage
 /// and cost Claude reports; with unfit-draft-<item>-<arm> beside it, the answer lacks `reply`.
 const FAKE_CLAUDE: &str = r#"#!/bin/sh
+[ "$1" = --version ] && echo '2.1.314 (Claude Code)' && exit 0
 dir=$(cd "$(dirname "$0")" && pwd)
 prev=""
 system=""

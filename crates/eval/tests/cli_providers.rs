@@ -329,7 +329,7 @@ fn cancelling_stops_the_cli_and_its_children_at_once() {
     write_executable(
         &bin.join("claude"),
         &format!(
-            "#!/bin/sh\nsleep 30 &\necho $! > {}\nsleep 30\n",
+            "#!/bin/sh\n[ \"$1\" = --version ] && echo '2.1.314 (Claude Code)' && exit 0\nsleep 30 &\necho $! > {}\nsleep 30\n",
             folder.path().join("child").display()
         ),
     );
@@ -387,7 +387,7 @@ fn cancelling_kills_a_child_that_ignores_term() {
     write_executable(
         &bin.join("claude"),
         &format!(
-            "#!/bin/sh\n(trap '' TERM; exec sleep 30) </dev/null >/dev/null 2>&1 &\necho $! > {}\nsleep 30\n",
+            "#!/bin/sh\n[ \"$1\" = --version ] && echo '2.1.314 (Claude Code)' && exit 0\n(trap '' TERM; exec sleep 30) </dev/null >/dev/null 2>&1 &\necho $! > {}\nsleep 30\n",
             folder.path().join("child").display()
         ),
     );
@@ -443,7 +443,7 @@ fn a_cli_that_exits_leaves_no_background_child_running() {
     write_executable(
         &bin.join("claude"),
         &format!(
-            "#!/bin/sh\nsleep 30 </dev/null >/dev/null 2>&1 &\necho $! >> {}\n",
+            "#!/bin/sh\n[ \"$1\" = --version ] && echo '2.1.314 (Claude Code)' && exit 0\nsleep 30 </dev/null >/dev/null 2>&1 &\necho $! >> {}\n",
             children.display()
         ),
     );
@@ -473,6 +473,40 @@ fn a_cli_that_exits_leaves_no_background_child_running() {
             .success();
         assert!(!alive, "background child {child} outlived the CLI");
     }
+}
+
+/// A CLI a signal ended here reports minus the signal, as Golem's own runner did.
+#[test]
+fn a_cli_a_signal_ended_reports_minus_the_signal() {
+    let folder = tempfile::tempdir().unwrap();
+    let (home, bin) = (folder.path().join("home"), folder.path().join("bin"));
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&bin).unwrap();
+    write_executable(
+        &bin.join("claude"),
+        "#!/bin/sh\n[ \"$1\" = --version ] && echo '2.1.314 (Claude Code)' && exit 0\n\
+         echo 'terminated' >&2\nkill -TERM $$\nsleep 5\n",
+    );
+    let mut judge = CliJudge::new(Provider::Claude);
+    judge.retry_base_delay = Duration::ZERO;
+    judge.source_env = source_env(
+        "/tmp",
+        &home.display().to_string(),
+        &bin.display().to_string(),
+    );
+
+    let found = judge.chat_json(
+        "claude-opus-5",
+        &[Message::new("user", "hi")],
+        None,
+        &|_| {},
+        None,
+    );
+
+    let error = found
+        .expect_err("a CLI a signal ended gives no answer")
+        .to_string();
+    assert!(error.contains("claude judge exited -15:"), "{error}");
 }
 
 /// Not in the Python record, which predates Cursor: the same stand-in CLI, installed as `agent`.
@@ -618,7 +652,7 @@ fn a_devin_call_killed_before_its_export_still_deletes_its_session_and_workspace
     write_executable(
         &bin.join("devin"),
         &format!(
-            "#!/bin/sh\ncase \"$1\" in\n  list) printf '[{{\"id\": \"mine\", \"working_directory\": \"%s\"}}, {{\"id\": \"other\", \"working_directory\": \"%s/workspace/call-other\"}}]' \"$(pwd -P)\" \"$HOME/..\" ;;\n  rm) echo \"$2\" >> {rm} ;;\n  *) exec sleep 30 ;;\nesac\n",
+            "#!/bin/sh\ncase \"$1\" in\n  --version) echo 'devin 3000.11.234 (0a1b2c3)' ;;\n  list) printf '[{{\"id\": \"mine\", \"working_directory\": \"%s\"}}, {{\"id\": \"other\", \"working_directory\": \"%s/workspace/call-other\"}}]' \"$(pwd -P)\" \"$HOME/..\" ;;\n  rm) echo \"$2\" >> {rm} ;;\n  *) exec sleep 30 ;;\nesac\n",
             rm = tmp.join("removed").display()
         ),
     );
@@ -760,11 +794,16 @@ fn with_a_transcript_callback_claude_cursor_and_codex_stream_and_still_answer() 
             Provider::Cursor => include_str!("fixtures/atif/cursor.json"),
             _ => include_str!("fixtures/atif/codex.json"),
         };
-        assert_eq!(
-            transcripts[0],
-            serde_json::from_str::<Value>(before).unwrap(),
-            "{name}: trajectory"
-        );
+        let mut before = serde_json::from_str::<Value>(before).unwrap();
+        // Cursor's and Codex's streams don't say their version, so the trajectory now carries
+        // the one eevee read from `--version` before the run, where Golem's converter said
+        // "unknown"; Claude's says its own.
+        match provider {
+            Provider::Cursor => before["agent"]["version"] = json!("2026.12.04-0a1b2c3"),
+            Provider::Codex => before["agent"]["version"] = json!("0.162.1"),
+            _ => {}
+        }
+        assert_eq!(transcripts[0], before, "{name}: trajectory");
         let steps = transcripts[0]["steps"].as_array().unwrap();
         assert!(
             steps.iter().any(|s| s["tool_calls"].is_array()),

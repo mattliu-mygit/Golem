@@ -17,8 +17,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use eevee::home::RunHome;
-use eevee::once::write_none_home;
-use eevee::spec::Additions;
+use eevee::once::status_env;
 use golem_eval::canonical_json::{INDENTED_ASCII, dumps};
 use golem_eval::judges::cli::{ADDED_ENV, Provider};
 use jiff::{SignedDuration, Timestamp};
@@ -72,47 +71,27 @@ pub fn which(name: &str, path: &str) -> Option<PathBuf> {
         .find(|candidate| executable(candidate))
 }
 
-/// The parent environment a child's essentials come from.
-pub fn parent_env() -> BTreeMap<String, String> {
-    std::env::vars().collect()
-}
-
 /// Where `provider`'s check runs: the home a judge call's CLI gets (kept until the check ends,
 /// when an isolated one is removed), an empty folder of its own to start in, and the
-/// environment.
+/// environment, with the variables Golem adds to every call.
 fn check_env(
     provider: Provider,
 ) -> Result<(RunHome, tempfile::TempDir, BTreeMap<String, String>), String> {
-    let parent = parent_env();
-    let user_home = PathBuf::from(
-        parent
-            .get("HOME")
-            .filter(|home| !home.is_empty())
-            .map_or("/", String::as_str),
-    );
     let folder = tempfile::Builder::new()
         .prefix("golem-check-")
         .tempdir()
         .map_err(|error| error.to_string())?;
-    let home = match provider {
-        Provider::Claude => RunHome::user_at(&user_home),
-        _ => {
-            let home = RunHome::isolated_from(&user_home, provider.cli(), folder.path())
-                .map_err(|error| error.message)?;
-            // The files a call's level none run puts there: Devin's config, which keeps its
-            // first-run banner off stdout, and Cursor's settings, which may hold its sign-in.
-            write_none_home(provider.cli(), &home, &user_home).map_err(|error| error.message)?;
-            home
-        }
-    };
-    let additions = Additions {
-        env: ADDED_ENV
+    // The user's home for Claude; else an isolated one with the files a call's level none run
+    // puts there: Devin's config, which keeps its first-run banner off stdout, and Cursor's
+    // settings, which may hold its sign-in.
+    let (home, mut env) =
+        status_env(provider.cli(), &eevee::env::process_env()).map_err(|error| error.message)?;
+    // A call's additions come last, as eevee adds them.
+    env.extend(
+        ADDED_ENV
             .iter()
-            .map(|(key, value)| (key.to_string(), value.to_string()))
-            .collect(),
-        ..Additions::default()
-    };
-    let env = eevee::env::run_env_from(&home, provider.cli(), &additions, &parent);
+            .map(|(key, value)| (key.to_string(), value.to_string())),
+    );
     Ok((home, folder, env))
 }
 

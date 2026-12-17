@@ -184,7 +184,7 @@ fn read_transcript(transcript: Option<&Transcript>) -> (String, String) {
     }
 }
 
-pub const MAX_CLI_RETRIES: u32 = 2;
+const MAX_CLI_RETRIES: u32 = 2;
 const DIAGNOSTIC_TAIL: usize = 16_000;
 const RETRYABLE_PATTERNS: [&str; 17] = [
     "error_max_structured_output_retries",
@@ -408,7 +408,7 @@ static WHOLE_FENCE: LazyLock<regex::Regex> = LazyLock::new(|| {
 
 /// A judge JSON object pulled out of CLI text: a fenced object first, else the first valid
 /// object at any `{`, preferring one with a `score` (`_extract_json`).
-pub fn extract_json(text: &str) -> Map<String, Value> {
+fn extract_json(text: &str) -> Map<String, Value> {
     for found in FENCED_OBJECT.captures_iter(text) {
         if let Ok(Value::Object(map)) = serde_json::from_str(&found[1]) {
             return map;
@@ -487,7 +487,7 @@ impl From<std::io::Error> for CliError {
 
 /// A timed-out run's stderr: what it wrote, then that it timed out after `timeout` seconds, which
 /// the judge never retries.
-pub fn timed_out_stderr(stderr: &str, timeout: f64) -> String {
+fn timed_out_stderr(stderr: &str, timeout: f64) -> String {
     py::strip(&format!(
         "{stderr}\nprocess timed out after {}s",
         g(timeout)
@@ -804,8 +804,7 @@ impl CliJudge {
             code,
         };
         let ended = match result {
-            // A CLI a signal ended on this machine has no exit status.
-            Ok(outcome) => exited(outcome.exit_code.unwrap_or(-1)),
+            Ok(outcome) => exited(self.exit_code(outcome.exit_code, outcome.signal)),
             Err(error) => match error.kind {
                 Kind::Cancelled => return Err(CliError::Cancelled),
                 Kind::Timeout => Ended::Exited {
@@ -815,14 +814,13 @@ impl CliJudge {
                 },
                 // eevee found the answer doesn't fit the schema; Golem reads it as it always has,
                 // and its callers check it.
-                Kind::AnswerInvalid => exited(error.exit_code.unwrap_or(0)),
-                // The CLI exited, and gave no answer eevee could read; locally, also one a
-                // signal ended, which has no exit status.
-                Kind::Failed
-                    if error.transcript.is_some()
-                        && (self.on_provider.is_none() || error.exit_code.is_some()) =>
-                {
-                    exited(error.exit_code.unwrap_or(-1))
+                Kind::AnswerInvalid => exited(match (error.exit_code, error.signal) {
+                    (None, None) => 0,
+                    (code, signal) => self.exit_code(code, signal),
+                }),
+                // The CLI ran, exiting or ended by a signal, and gave no answer eevee could read.
+                Kind::Failed if error.exit_code.is_some() || error.signal.is_some() => {
+                    exited(self.exit_code(error.exit_code, error.signal))
                 }
                 // On a provider the CLI exited, but eevee couldn't read its output back through the
                 // redaction: a process error, as Golem's own runner failed it, never a CLI that
@@ -831,7 +829,8 @@ impl CliJudge {
                 Kind::CliMissing => {
                     return Err(CliError::Io("FileNotFoundError", error.message));
                 }
-                Kind::Failed if error.transcript.is_none() && self.on_provider.is_none() => {
+                // The CLI never ran here: it couldn't start, or eevee couldn't wait for it.
+                Kind::Failed if self.on_provider.is_none() => {
                     return Err(CliError::Io("OSError", error.message));
                 }
                 kind => self.failed(kind, &error.message),
@@ -851,6 +850,11 @@ impl CliJudge {
             (true, Ended::Failed { .. }) => None,
         };
         Ok((ended, atif))
+    }
+
+    /// The exit code a call reports for a CLI that ran ([`reported_exit_code`]).
+    fn exit_code(&self, exit_code: Option<i32>, signal: Option<i32>) -> i32 {
+        reported_exit_code(self.on_provider.is_some(), exit_code, signal)
     }
 
     /// A failure of where the CLI runs, as the call's error: a provider's `no_response` or
@@ -1116,9 +1120,31 @@ impl CliJudge {
     }
 }
 
+/// The exit code a call reports for a CLI that ran: its exit status, or for one a signal ended,
+/// minus the signal on this machine, as Golem always reported it, and `128 +` the signal on a
+/// provider (`on_provider`), the status the provider reported for its command. -1 when eevee
+/// gave neither.
+fn reported_exit_code(on_provider: bool, exit_code: Option<i32>, signal: Option<i32>) -> i32 {
+    match (exit_code, signal) {
+        (Some(code), _) => code,
+        (None, Some(signal)) if on_provider => 128 + signal,
+        (None, Some(signal)) => -signal,
+        (None, None) => -1,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cli_a_signal_ended_reports_minus_it_here_and_128_plus_it_on_a_provider() {
+        assert_eq!(reported_exit_code(false, Some(3), None), 3);
+        assert_eq!(reported_exit_code(true, Some(3), None), 3);
+        assert_eq!(reported_exit_code(false, None, Some(9)), -9);
+        assert_eq!(reported_exit_code(true, None, Some(9)), 137);
+        assert_eq!(reported_exit_code(false, None, None), -1);
+    }
 
     #[test]
     fn a_codex_turn_that_failed_after_a_message_keeps_its_error() {

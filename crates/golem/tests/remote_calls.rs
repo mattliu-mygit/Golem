@@ -30,6 +30,7 @@ use sha2::{Digest, Sha256};
 const FAKE_DEVIN: &str = r#"#!/bin/sh
 dir=$(cd "$(dirname "$0")" && pwd)
 case "$1" in
+  --version) echo 'devin 3000.11.234 (0a1b2c3)'; exit 0 ;;
   rm|list) echo "$1" >>"$dir/local.log"; exit 1 ;;
 esac
 root="${FAKE_PROVIDER_ROOT:?runs only in a fake provider environment}"

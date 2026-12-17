@@ -139,8 +139,8 @@ fn preamble() -> String {
 /// without Devin Desktop's and HOME (eevee's own), then the harness's own, Devin's data folder
 /// for the devin preset, and the chat's ID.
 fn harness_env(harness: &Harness, id: &str) -> Result<BTreeMap<String, String>, String> {
-    let mut env: BTreeMap<String, String> = std::env::vars_os()
-        .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
+    let mut env: BTreeMap<String, String> = eevee::env::process_env()
+        .into_iter()
         .filter(|(key, _)| !WITHHELD.contains(&key.as_str()))
         .collect();
     env.extend(harness.env.clone());

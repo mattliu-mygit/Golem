@@ -5,7 +5,17 @@
 # stdin, the files its flags name (and, for agent, its HOME's .cursor/cli-config.json as config),
 # and its HOME's tree; then it answers with answers/<k>.out, .err, and .code, k counting the calls
 # that aren't `devin rm`. A `--export` file gets a minimal ATIF document with a session ID, as
-# Devin writes one.
+# Devin writes one. `--version`, which eevee asks before each run, answers each CLI's tested
+# version in its own format and isn't recorded or counted.
+if [ "$#" = 1 ] && [ "$1" = --version ]; then
+  case "$(basename "$0")" in
+    claude) echo '2.1.314 (Claude Code)' ;;
+    codex) echo 'codex-cli 0.162.1' ;;
+    devin) echo 'devin 3000.11.234 (0a1b2c3)' ;;
+    agent) echo '2026.12.04-0a1b2c3' ;;
+  esac
+  exit 0
+fi
 dir=$(cd "$(dirname "$0")" && pwd)
 n=$(($(cat "$dir/calls" 2>/dev/null || echo 0) + 1))
 echo "$n" >"$dir/calls"

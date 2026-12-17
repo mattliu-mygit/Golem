@@ -185,6 +185,9 @@ Commands exit 2 on a configuration error and 1 on any other error.
   temporary folder whose provider command is `golem-fake-provider` (`src/bin`, eevee-sandbox's
   fake provider, feature `fake`), with its state in `FAKE_PROVIDER_STATE`; never a real provider.
   Their `PATH` holds only stand-in CLIs and `/usr/bin:/bin`.
+- eevee runs `<cli> --version` before each local call and refuses a version below its minimum
+  (`eevee::registry::Cli::minimum_version`), so a stand-in CLI answers `--version` with the
+  CLI's last tested version in its real format, without recording it as a call.
 
 ## Code conventions
 
@@ -194,12 +197,13 @@ Commands exit 2 on a configuration error and 1 on any other error.
   command line, isolated home, minimal environment, Devin's session cleanup, and the
   transcript; Golem adds `WANDB_MODE=disabled` and `WEAVE_AGENT_ADAPTER_DISABLE=1` and gives
   each attempt an empty folder of its own. Every run streams, and Golem reads the answer
-  from the CLI's output as it printed it. A draft call asks for transcripts: Devin's
+  from the CLI's output as it printed it. A CLI a signal ended reports exit minus the signal
+  locally and `128 +` the signal on a provider. A draft call asks for transcripts: Devin's
   `--export` is kept as is, and the others' events become ATIF through eevee
   (`crates/eval/src/judges/atif.rs` re-exports `eevee::atif`).
-- Provider checks (`providers.rs`) run each CLI's status command in the home its calls get:
-  eevee's isolated home with level `none`'s files (`eevee::once::write_none_home`), so Devin's
-  first-run banner stays off stdout and Cursor sees the user's `cli-config.json`.
+- Provider checks (`providers.rs`) run each CLI's status command in the home and environment
+  its calls get (`eevee::once::status_env`): eevee's isolated home with level `none`'s files,
+  so Devin's first-run banner stays off stdout and Cursor sees the user's `cli-config.json`.
 - Experiment steps' CLIs receive only platform essentials and stored
   credential locations, never arbitrary parent secrets or token/proxy variables.
   Claude is tool-disabled. Codex uses a deny-by-default filesystem profile with

@@ -58,6 +58,7 @@ log({
     "cwd": os.getcwd(),
     "acp_backend": os.environ.get("ACP_BACKEND"),
     "fake_acp": os.environ.get("FAKE_ACP"),
+    "passthrough": os.environ.get("GOLEM_TEST_PASSTHROUGH"),
 })
 prompt_id = None
 for line in sys.stdin:

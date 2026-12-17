@@ -61,7 +61,8 @@ impl World {
         self.plugin.folder.path().join("daemon.log")
     }
 
-    /// Starts a daemon in Devin Desktop's environment, which the harness must not inherit.
+    /// Starts a daemon in Devin Desktop's environment, which the harness must not inherit, with
+    /// a variable of the daemon's own, which it must.
     fn daemon(&self) -> Child {
         let log = std::fs::OpenOptions::new()
             .create(true)
@@ -70,7 +71,10 @@ impl World {
             .unwrap();
         let child = self
             .plugin
-            .command(&["daemon"], &[("ACP_BACKEND", "windsurf")])
+            .command(
+                &["daemon"],
+                &[("ACP_BACKEND", "windsurf"), ("GOLEM_TEST_PASSTHROUGH", "1")],
+            )
             .stderr(log)
             .spawn()
             .unwrap();
@@ -250,7 +254,8 @@ fn a_chat_streams_the_agents_reply_asks_permission_in_the_page_and_survives_a_re
     assert_eq!(done_items.len(), 5);
     assert_eq!(done["error"], Value::Null);
 
-    // The harness ran in the chat's folder with its ID, without Devin Desktop's variable.
+    // The harness ran in the chat's folder with its ID and the daemon's environment, such as a
+    // `gh` token, without Devin Desktop's variable.
     let started = &world.events(&id, "started")[0];
     assert_eq!(started["chat_id"], json!(id));
     assert!(
@@ -261,6 +266,7 @@ fn a_chat_streams_the_agents_reply_asks_permission_in_the_page_and_survives_a_re
         "{started}"
     );
     assert_eq!(started["acp_backend"], Value::Null);
+    assert_eq!(started["passthrough"], json!("1"));
     let new = &world.events(&id, "new")[0];
     assert_eq!(new["params"]["mcpServers"], json!([]));
     // The first prompt carries the skill before the user's text.
