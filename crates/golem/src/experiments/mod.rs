@@ -64,7 +64,7 @@ pub fn check_placed(value: &Value, tools_placed: Option<bool>) -> Result<Checked
         // Tool-using calls on a provider don't use the Smol runtime.
         Ok(true) => {}
         Ok(false) => problems.extend(vm::check_runtime(&plan, vm::configured_runtime().as_ref())),
-        Err(error) => problems.push(plan::problem("invalid_execution_providers_config", error)),
+        Err(error) => problems.push(plan::problem("invalid_eevee_config", error)),
     }
     let skills = plan.read_skills();
     let dataset = dataset::load(&plan);

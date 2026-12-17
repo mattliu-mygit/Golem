@@ -368,7 +368,10 @@ fn remove_leftover_environments(listed: Arc<AtomicBool>) {
         };
         let labels = std::collections::BTreeMap::from([
             ("owner".to_string(), owner),
-            ("product".to_string(), "golem".to_string()),
+            (
+                "product".to_string(),
+                experiments::placement::PRODUCT.to_string(),
+            ),
         ]);
         let list = |spec: eevee_sandbox::config::ProviderSpec| {
             let name = spec.name;

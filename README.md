@@ -244,6 +244,10 @@ docker buildx build --platform linux/amd64 -f sandbox/tools.Dockerfile \
   -t <registry>/golem-tools:<tag> --push sandbox
 ```
 
+Give each build a new tag, or name the image by digest (`<registry>/golem-tools@sha256:<digest>`):
+a resumed experiment compares `tools_image`'s reference, not the digest it points at, so pushing
+a new image under the same tag mid-experiment mixes two images in one comparison.
+
 A kind with no setting of its own follows `[golem] default`, then the config's top-level
 `default`, which applies to every product reading the config, so a top-level `default` that names
 a provider moves Golem's calls there too; set `[golem] default = "local"` to keep them on the Mac.

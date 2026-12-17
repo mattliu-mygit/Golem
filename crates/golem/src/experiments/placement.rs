@@ -32,8 +32,9 @@ use golem_eval::judges::cli::OnProvider;
 
 use super::plan::{Plan, Step};
 
-/// Golem's table in the config.
-const PRODUCT: &str = "golem";
+/// Golem's table in the config, and the `product` label on its environments, which the
+/// daemon's sweep matches.
+pub const PRODUCT: &str = "golem";
 /// How long a provider may take to answer `check` before the start fails.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -254,7 +255,7 @@ impl Placement {
     pub fn labels(&self, experiment: &str, kind: Kind) -> BTreeMap<String, String> {
         BTreeMap::from([
             ("owner".into(), self.owner.clone()),
-            ("product".into(), "golem".into()),
+            ("product".into(), PRODUCT.into()),
             ("experiment".into(), experiment.to_string()),
             ("kind".into(), kind.name().to_string()),
             ("job".into(), kind.config_key().to_string()),
@@ -281,13 +282,17 @@ impl Placement {
     }
 }
 
+/// The eevee config; the error says it can't be read, and why.
+fn load() -> Result<Config, String> {
+    Config::load().map_err(|error| format!("The eevee config can't be read: {}", error.message))
+}
+
 /// The placement of each kind of call `plan` uses whose setting names a provider; empty when
 /// every call runs locally. The error, for the experiment's failure, names the setting or the
 /// provider and its reason.
 pub fn placements(plan: &Plan) -> Result<BTreeMap<Kind, Placement>, String> {
     let kinds: BTreeSet<Kind> = plan.steps.iter().map(Kind::of).collect();
-    let config = Config::load()
-        .map_err(|error| format!("The eevee config can't be read: {}", error.message))?;
+    let config = load()?;
     // Every setting is checked before any provider starts.
     let wanted = wanted(&config, &kinds)?;
     // Draft and judge calls send Claude's, Codex's, and Cursor's prompt on stdin.
@@ -367,8 +372,7 @@ fn wanted(
 /// Whether the config names a provider for `kind`, read without starting it; tool-using steps
 /// placed on a provider need no Smol runtime. The error names the unreadable config or setting.
 pub fn places(kind: Kind) -> Result<bool, String> {
-    let config = Config::load()
-        .map_err(|error| format!("The eevee config can't be read: {}", error.message))?;
+    let config = load()?;
     Ok(provider_for(&config, kind)?.is_some())
 }
 
@@ -376,8 +380,7 @@ pub fn places(kind: Kind) -> Result<bool, String> {
 /// provider the config names for it, or `None` on this Mac. The error names the unreadable config
 /// or setting.
 pub fn where_kinds_run(plan: &Plan) -> Result<BTreeMap<Kind, Option<String>>, String> {
-    let config = Config::load()
-        .map_err(|error| format!("The eevee config can't be read: {}", error.message))?;
+    let config = load()?;
     plan.steps
         .iter()
         .map(Kind::of)
@@ -391,8 +394,7 @@ pub fn where_kinds_run(plan: &Plan) -> Result<BTreeMap<Kind, Option<String>>, St
 /// provider it names, from `[golem] tools_image` (empty when unset, which the start refuses), or
 /// on Smol. The error names the unreadable config or setting.
 pub fn tools_place_now() -> Result<ToolsPlace, String> {
-    let config = Config::load()
-        .map_err(|error| format!("The eevee config can't be read: {}", error.message))?;
+    let config = load()?;
     let Some(spec) = provider_for(&config, Kind::Tool)? else {
         return Ok(ToolsPlace::Smol);
     };
@@ -416,14 +418,9 @@ pub fn tools_place_now() -> Result<ToolsPlace, String> {
 /// it: the providers whose environments the daemon's start sweeps; and the problem with each
 /// kind's setting that can't be used, or with the config, which the sweep logs and skips.
 pub fn golem_providers() -> (Vec<ProviderSpec>, Vec<String>) {
-    let config = match Config::load() {
+    let config = match load() {
         Ok(config) => config,
-        Err(error) => {
-            return (
-                Vec::new(),
-                vec![format!("The eevee config can't be read: {}", error.message)],
-            );
-        }
+        Err(problem) => return (Vec::new(), vec![problem]),
     };
     let (mut providers, mut problems) = (Vec::<ProviderSpec>::new(), Vec::new());
     for kind in Kind::ALL {
