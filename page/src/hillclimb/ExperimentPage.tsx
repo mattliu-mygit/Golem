@@ -1,4 +1,4 @@
-import { Show } from "solid-js";
+import { createSignal, createUniqueId, Show } from "solid-js";
 import { Button } from "solid-ditto";
 import { createFeedback, FeedbackLine } from "../feedback";
 import { shortTime } from "../format";
@@ -59,7 +59,8 @@ export function NotRead(props: { store: PageStore; error: string }) {
  * which refresh as Prompting Time reports changes. Once the experiment starts, the plan and the
  * cost fold to one dim line each, and progress does once it is done. The header's one action fits the
  * status: Start a draft whose plan has no problems, Cancel a running one, or Resume a failed or
- * cancelled one; Prompting Time confirms Start and Resume first. Beside a chat, the header is the
+ * cancelled one; Prompting Time confirms Start and Resume first. While the plan is being edited,
+ * Start stays off and says to save or discard the edits first, so starting never drops them. Beside a chat, the header is the
  * pane's own, and its action is plain, since the chat's Send is that screen's primary action.
  */
 function ExperimentBody(props: { store: PageStore; shown: HillClimb; embedded: boolean }) {
@@ -67,8 +68,11 @@ function ExperimentBody(props: { store: PageStore; shown: HillClimb; embedded: b
   const status = () => detail().status;
   const feedback = createFeedback();
   const busy = () => props.store.held() || feedback.pending();
+  // Whether the Plan section's form is open: Start would run the saved plan, not the edits.
+  const [editingPlan, setEditingPlan] = createSignal(false);
+  const editsWaitId = createUniqueId();
   const act = (doing: string, did: string, action: string, args: () => string[]) => () => {
-    if (props.store.heldNow() || feedback.busy()) return;
+    if (props.store.heldNow() || feedback.busy() || editingPlan()) return;
     void feedback.run(`${doing}…`, async () => {
       try {
         await props.store.experimentAction(action, detail().experiment_id, args());
@@ -103,7 +107,7 @@ function ExperimentBody(props: { store: PageStore; shown: HillClimb; embedded: b
   const actions = () => (
     <>
       <Show when={status() === "draft"}>
-        <Button variant={primary()} disabled={busy() || !props.shown.plan?.valid} onClick={start}>
+        <Button variant={primary()} disabled={busy() || !props.shown.plan?.valid || editingPlan()} aria-describedby={editingPlan() ? editsWaitId : undefined} onClick={start}>
           Start
         </Button>
       </Show>
@@ -122,6 +126,11 @@ function ExperimentBody(props: { store: PageStore; shown: HillClimb; embedded: b
   const sections = () => (
     <>
       <FeedbackLine feedback={feedback} />
+      <Show when={status() === "draft" && editingPlan()}>
+        <p id={editsWaitId} class="m-hint">
+          Save or discard your edits first
+        </p>
+      </Show>
       <Show when={detail().error}>
         {(error) => (
           <section class="m-verdict" aria-label="Why the hill climb stopped">
@@ -132,7 +141,7 @@ function ExperimentBody(props: { store: PageStore; shown: HillClimb; embedded: b
       </Show>
       {/* With a result, it comes first; the plan, cost, and progress that led to it follow as one dim line each. */}
       <Show when={props.shown.results}>{(results) => <ResultSection store={props.store} detail={detail()} results={results()} />}</Show>
-      <PlanSection store={props.store} detail={detail()} plan={props.shown.plan} />
+      <PlanSection store={props.store} detail={detail()} plan={props.shown.plan} onEditing={setEditingPlan} />
       <Show when={costEstimate() || detail().cost_actual}>
         <CostSection estimate={costEstimate()} actual={detail().cost_actual} folded={status() !== "draft"} />
       </Show>

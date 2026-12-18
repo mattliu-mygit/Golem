@@ -97,6 +97,24 @@ describe("the Settings tab", () => {
     expect(host.calls()).toContainEqual(["save-settings", '{"chat_harness":"custom","chat_harness_command":["my-agent","--acp"]}']);
   });
 
+  it("shows the default chat agent when none is saved, without saving it", async () => {
+    const host = renderWithFakeHost({ openOnReady: "/settings" });
+    const agent = (await screen.findByRole("combobox", { name: "Chat agent" })) as HTMLSelectElement;
+    expect(agent.selectedOptions[0]?.textContent).toBe("Devin (default)");
+    fireEvent.input(screen.getByRole("textbox", { name: "Chat agent model" }), "gemini-4-neon");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Saved.")).toBeInTheDocument();
+    expect(host.calls()).toContainEqual(["save-settings", '{"chat_harness_model":"gemini-4-neon"}']);
+    expect(agent.selectedOptions[0]?.textContent).toBe("Devin (default)");
+  });
+
+  it("offers no default once a chat agent is saved", async () => {
+    renderWithFakeHost({ openOnReady: "/settings", settings: { chat_harness: "claude" } });
+    const agent = (await screen.findByRole("combobox", { name: "Chat agent" })) as HTMLSelectElement;
+    expect(agent.value).toBe("claude");
+    expect([...agent.options].map((option) => option.textContent)).not.toContain("Devin (default)");
+  });
+
   it("shows Golem's refusal under the field it names", async () => {
     renderWithFakeHost({ openOnReady: "/settings" });
     const runtime = await screen.findByRole("textbox", { name: "Sandbox runtime" });

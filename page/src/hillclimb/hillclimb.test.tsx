@@ -110,6 +110,25 @@ describe("a draft hill climb", () => {
     expect(await screen.findByText("Started the hill climb.")).toBeInTheDocument();
   });
 
+  it("keeps Start off while the plan is being edited, saying why, so starting never drops the edits", async () => {
+    const host = renderWithFakeHost({ openOnReady: "/hillclimbs/exp-000draft" });
+    await screen.findByRole("heading", { name: "Do labeled examples help drafts reach your point?" });
+    const start = await enabled(() => screen.getByRole("button", { name: "Start" }));
+    expect(screen.queryByText("Save or discard your edits first")).not.toBeInTheDocument();
+
+    fireEvent.click(within(region("Plan")).getByRole("button", { name: "Edit plan" }));
+    fireEvent.input(within(region("Plan")).getByRole("spinbutton", { name: "Pilot items" }), "3");
+    expect(start).toBeDisabled();
+    expect(start).toHaveAccessibleDescription("Save or discard your edits first");
+    expect(screen.getByText("Save or discard your edits first")).toBeVisible();
+    fireEvent.click(start);
+    expect(host.calls().some(([action]) => action === "experiment-start")).toBe(false);
+
+    fireEvent.click(within(region("Plan")).getByRole("button", { name: "Cancel editing" }));
+    expect(screen.queryByText("Save or discard your edits first")).not.toBeInTheDocument();
+    expect(await enabled(() => screen.getByRole("button", { name: "Start" }))).not.toHaveAccessibleDescription();
+  });
+
   it("shows the saved plan again when the plan changed since the page read it", async () => {
     const host = renderWithFakeHost({ openOnReady: "/hillclimbs/exp-000draft", planMovedOn: true });
     await screen.findByRole("heading", { name: "Do labeled examples help drafts reach your point?" });

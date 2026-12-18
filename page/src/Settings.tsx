@@ -15,6 +15,10 @@ const leaves = leafFields(fields);
  * restart. */
 const APPLY_NOW = new Set(["chat_harness", "chat_harness_model", "chat_harness_command"]);
 
+/** What Golem uses for a choice nothing is saved for (a missing chat_harness means devin, as
+ * `chat::harness` reads it), shown as the blank choice so a save leaves the setting unsaved. */
+const DEFAULT_CHOICE: Record<string, string> = { chat_harness: "Devin (default)" };
+
 /** The field a refusal names: Golem's settings errors start with the setting's key, such as
  * "otel_export must be off or on". */
 function fieldOf(reason: string): { key: string; text: string } | null {
@@ -113,11 +117,17 @@ export function Settings(props: { store: PageStore }) {
       </div>
     );
   };
+  // A choice's options, led by its default while nothing is saved, whose blank value saves nothing.
+  const choices = (leaf: Extract<LeafField, { kind: "choice" | "choices" }>) => {
+    const options = leaf.options.map((option) => ({ value: option, label: option }));
+    const unset = DEFAULT_CHOICE[leaf.path.join(".")];
+    return unset && formValue(leaf, valueAt(store.state.settings, leaf.path)) === "" ? [{ value: "", label: unset }, ...options] : options;
+  };
   const field = (leaf: LeafField) =>
     leaf.kind === "list" ? (
       list(leaf)
     ) : leaf.kind === "choice" ? (
-      <Select data-setting={fieldKey(leaf)} label={mark(leaf.title)} hint={hint(leaf)} error={error(leaf)} value={value(leaf) as string} disabled={saving()} options={leaf.options.map((option) => ({ value: option, label: option }))} onChange={(event) => edit(leaf, event.currentTarget.value)} />
+      <Select data-setting={fieldKey(leaf)} label={mark(leaf.title)} hint={hint(leaf)} error={error(leaf)} value={value(leaf) as string} disabled={saving()} options={choices(leaf)} onChange={(event) => edit(leaf, event.currentTarget.value)} />
     ) : leaf.kind === "integer" ? (
       <NumberField data-setting={fieldKey(leaf)} label={mark(leaf.title)} hint={hint(leaf)} error={error(leaf)} value={value(leaf) as string} disabled={saving()} step={1} onInput={(event) => edit(leaf, event.currentTarget.value)} />
     ) : (

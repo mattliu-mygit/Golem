@@ -122,14 +122,18 @@ function Facts(props: { facts: PlanFacts; ranWithout: Experiment["ran_without"] 
  * The plan. While the experiment is a draft it shows whole, with the problems that keep it from
  * starting, and Edit plan changes the question, split, pilot, judges, and deciding metric in the
  * same saved plan the agent writes, naming the revision the page read; when the plan changed since,
- * Golem refuses (exit 10) and the page shows the saved plan again. Once the experiment starts,
- * its plan is pinned and folds to one line.
+ * Golem refuses (exit 10) and the page shows the saved plan again. `onEditing` hears whether the
+ * form is open. Once the experiment starts, its plan is pinned and folds to one line.
  */
-export function PlanSection(props: { store: PageStore; detail: Experiment; plan: ExperimentPlan | null }) {
+export function PlanSection(props: { store: PageStore; detail: Experiment; plan: ExperimentPlan | null; onEditing?: (editing: boolean) => void }) {
   const facts = () => readPlan(props.detail.plan);
   const draft = () => props.detail.status === "draft";
   const judge = () => facts().steps.find((step) => step.type === "judge") ?? null;
-  const [form, setForm] = createSignal<PlanForm | null>(null);
+  const [form, setFormSignal] = createSignal<PlanForm | null>(null);
+  const setForm = (next: PlanForm | null) => {
+    setFormSignal(next);
+    props.onEditing?.(next !== null);
+  };
   const [saving, setSaving] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
   // A study of judges says how many it compares; its arms are only the fixtures they score.
@@ -154,7 +158,7 @@ export function PlanSection(props: { store: PageStore; detail: Experiment; plan:
     setError(null);
     setForm({ question: now.question, split: now.split, pilot: String(now.pilot_items ?? ""), judges: String(judge()?.judges ?? ""), metric: now.primary_metric });
   };
-  const edit = (field: keyof PlanForm, value: string) => setForm({ ...form()!, [field]: value });
+  const edit = (field: keyof PlanForm, value: string) => setFormSignal({ ...form()!, [field]: value });
   const fits = () => {
     const now = form();
     return !!now && now.question.trim() !== "" && whole(now.pilot) && (!judge() || whole(now.judges));

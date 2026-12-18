@@ -37,6 +37,8 @@ export interface FakeHostOptions {
   /** What a call of action with args waits for before it runs, as a slow command keeps the page
    * waiting, or why it fails when the promise rejects; undefined runs it at once. */
   wait?: (action: string, args: string[]) => Promise<void> | undefined;
+  /** Settings saved before the page opens, over what fixtures.settings() prints. */
+  settings?: Record<string, unknown>;
 }
 
 /** Prompting Time passes a page at most 8 MiB of what an action prints, and none of it when the
@@ -96,7 +98,7 @@ function refusal(reason: string): CallError {
 }
 
 export function createFakeHost(send: (message: HostMessage) => void, options: FakeHostOptions = {}) {
-  let settings: Record<string, unknown> = fixtures.settings();
+  let settings: Record<string, unknown> = { ...fixtures.settings(), ...options.settings };
   let providers: ProviderCheck = { format: 1, checked_at: null, providers: [] };
   let signIn: SignIn | null = null;
   let finishSignIn: ((state: SignIn["state"]) => void) | null = null;
