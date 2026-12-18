@@ -1,4 +1,4 @@
-import { createMemo, createSignal, createUniqueId, For, Show, untrack } from "solid-js";
+import { createMemo, createSignal, createUniqueId, flush, For, Show, untrack } from "solid-js";
 import { Button, changedSettings, fieldKey, formValue, leafFields, NumberField, searchSettingFields, Select, settingFields, SettingsSearch, SettingsSearchNotes, Textarea, TextField, valueAt, type FormValue, type LeafField } from "solid-ditto";
 import schema from "../../schemas/plugin-settings.json";
 import { PageHeader } from "./PageHeader";
@@ -30,7 +30,8 @@ function fieldOf(reason: string): { key: string; text: string } | null {
  * the changed fields are sent. A refusal shows under the field it names, and after a save that
  * changed what the daemon reads when it starts, the page says to restart Golem. A search box above
  * the form shows only the settings that match; it hides fields without dropping their edits, so
- * Save still sends them, and says how many changed settings it hides.
+ * Save still sends them, and says how many changed settings it hides. A refusal for a field the
+ * search hides shows beside that line, with a Show button that clears the search and focuses the field.
  */
 export function Settings(props: { store: PageStore }) {
   const store = props.store;
@@ -43,10 +44,18 @@ export function Settings(props: { store: PageStore }) {
   const dirty = () => Object.keys(changes()).length > 0;
   const [query, setQuery] = createSignal("");
   const found = createMemo(() => searchSettingFields(fields, query()));
-  const hiddenEdits = createMemo(() => {
-    const shown = new Set(leafFields(found().fields).map(fieldKey));
-    return leaves.filter((leaf) => !shown.has(fieldKey(leaf)) && Object.keys(changedSettings([leaf], store.state.settings, draft())).length > 0).length;
-  });
+  const shown = createMemo(() => new Set(leafFields(found().fields).map(fieldKey)));
+  const hiddenEdits = createMemo(() => leaves.filter((leaf) => !shown().has(fieldKey(leaf)) && Object.keys(changedSettings([leaf], store.state.settings, draft())).length > 0).length);
+  // The field a refusal names, while the search hides it and so the reason drawn under it.
+  const hiddenRefusal = createMemo(() => leaves.find((leaf) => fieldKey(leaf) === refusal()?.key && !shown().has(fieldKey(leaf))) ?? null);
+  let form: HTMLFormElement | undefined;
+  function reveal(leaf: LeafField) {
+    setQuery("");
+    flush();
+    const key = fieldKey(leaf);
+    const control = [...(form?.querySelectorAll<HTMLElement>("[data-setting]") ?? [])].find((control) => control.dataset.setting === key);
+    control?.focus();
+  }
 
   function edit(leaf: LeafField, text: string) {
     setDraft((all) => ({ ...all, [fieldKey(leaf)]: text }));
@@ -84,7 +93,7 @@ export function Settings(props: { store: PageStore }) {
           {leaf.title}
         </label>
         <div class="pt-field-control">
-          <Textarea id={id} label={leaf.title} rows={2} grow value={value(leaf) as string} disabled={saving()} aria-invalid={error(leaf) ? "true" : undefined} aria-describedby={`${id}-hint ${id}-error`} onInput={(event) => edit(leaf, event.currentTarget.value)} />
+          <Textarea id={id} data-setting={fieldKey(leaf)} label={leaf.title} rows={2} grow value={value(leaf) as string} disabled={saving()} aria-invalid={error(leaf) ? "true" : undefined} aria-describedby={`${id}-hint ${id}-error`} onInput={(event) => edit(leaf, event.currentTarget.value)} />
         </div>
         <Show when={leaf.description}>
           <p id={`${id}-hint`} class="pt-field-hint">
@@ -103,11 +112,11 @@ export function Settings(props: { store: PageStore }) {
     leaf.kind === "list" ? (
       list(leaf)
     ) : leaf.kind === "choice" ? (
-      <Select label={leaf.title} hint={leaf.description ?? undefined} error={error(leaf)} value={value(leaf) as string} disabled={saving()} options={leaf.options.map((option) => ({ value: option, label: option }))} onChange={(event) => edit(leaf, event.currentTarget.value)} />
+      <Select data-setting={fieldKey(leaf)} label={leaf.title} hint={leaf.description ?? undefined} error={error(leaf)} value={value(leaf) as string} disabled={saving()} options={leaf.options.map((option) => ({ value: option, label: option }))} onChange={(event) => edit(leaf, event.currentTarget.value)} />
     ) : leaf.kind === "integer" ? (
-      <NumberField label={leaf.title} hint={leaf.description ?? undefined} error={error(leaf)} value={value(leaf) as string} disabled={saving()} step={1} onInput={(event) => edit(leaf, event.currentTarget.value)} />
+      <NumberField data-setting={fieldKey(leaf)} label={leaf.title} hint={leaf.description ?? undefined} error={error(leaf)} value={value(leaf) as string} disabled={saving()} step={1} onInput={(event) => edit(leaf, event.currentTarget.value)} />
     ) : (
-      <TextField label={leaf.title} hint={leaf.description ?? undefined} error={error(leaf)} value={value(leaf) as string} disabled={saving()} onInput={(event) => edit(leaf, event.currentTarget.value)} />
+      <TextField data-setting={fieldKey(leaf)} label={leaf.title} hint={leaf.description ?? undefined} error={error(leaf)} value={value(leaf) as string} disabled={saving()} onInput={(event) => edit(leaf, event.currentTarget.value)} />
     );
 
   return (
@@ -125,8 +134,18 @@ export function Settings(props: { store: PageStore }) {
           {/* Outside the form, so Enter in the box doesn't submit it. */}
           <SettingsSearch value={query()} onInput={setQuery} count={found().count} total={found().total} />
           <SettingsSearchNotes query={query()} count={found().count} hiddenEdits={hiddenEdits()} onClear={() => setQuery("")} />
+          <Show when={hiddenRefusal()}>
+            {(leaf) => (
+              <p class="pt-settings-search-note" role="alert">
+                <span class="pt-field-error">
+                  {leaf().title}: {refusal()?.text}
+                </span>
+                <Button onClick={() => reveal(leaf())}>Show</Button>
+              </p>
+            )}
+          </Show>
           {/* novalidate: Golem checks the values, so its refusal shows under the field. */}
-          <form class="m-settings-form" aria-label="Golem settings" novalidate onSubmit={(event) => void save(event)}>
+          <form ref={form} class="m-settings-form" aria-label="Golem settings" novalidate onSubmit={(event) => void save(event)}>
             <p class="m-quiet">{schema.description}</p>
             {/* Keyed by path: the search returns a new object for a group it prunes, and the group's
                 fields keep their elements, and so their focus, as the query changes. */}

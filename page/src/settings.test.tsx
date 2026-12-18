@@ -37,6 +37,20 @@ describe("searching the Settings tab", () => {
     expect(host.calls()).toContainEqual(["save-settings", '{"chat_harness_model":"gemini-4-neon"}']);
   });
 
+  it("a refusal for a field the search hides shows its reason and Show reveals the field", async () => {
+    renderWithFakeHost({ openOnReady: "/settings" });
+    await screen.findByRole("textbox", { name: "Run database" });
+    search("sandbox");
+    fireEvent.input(screen.getByRole("textbox", { name: "Sandbox runtime" }), "/no/such/runtime.json");
+    search("chat agent model");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Sandbox runtime: sandbox_runtime names /no/such/runtime.json, which is not a file")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show" }));
+    expect(screen.getByRole("searchbox", { name: "Search settings" })).toHaveValue("");
+    expect(screen.getByRole("textbox", { name: "Sandbox runtime" })).toHaveFocus();
+    expect(screen.queryByRole("button", { name: "Show" })).not.toBeInTheDocument();
+  });
+
   it("no match offers Clear", async () => {
     renderWithFakeHost({ openOnReady: "/settings" });
     await screen.findByRole("textbox", { name: "Run database" });
