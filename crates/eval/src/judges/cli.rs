@@ -26,7 +26,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use crate::canonical_json::{Style, dumps};
-use eevee::error::Kind;
+use eevee::error::{Kind, Stage};
 use eevee::events::Event;
 use eevee::once::{NO_TOOLS, Transcript, run_once};
 use eevee::spec::{
@@ -169,6 +169,25 @@ enum Ended {
     /// call's message, holding its `error_category`, and whether that is
     /// `retryable_process_error`, so an experiment's resume runs it again.
     Failed { message: String, retryable: bool },
+    /// The provider didn't finish setting up the run's environment within its setup timeout, so
+    /// the CLI never started: the call's message, which another attempt may get past.
+    SetupTimedOut { message: String },
+}
+
+/// Why a call on a provider failed when the provider didn't finish setting up its environment
+/// within `setup_timeout`, before `cli` started: never the CLI's own timeout.
+pub fn setup_timed_out(cli: &str, setup_timeout: Duration) -> String {
+    let seconds = setup_timeout.as_secs();
+    let (count, unit) = match seconds {
+        0 => (0, "second"),
+        _ if seconds.is_multiple_of(60) => (seconds / 60, "minute"),
+        _ => (seconds, "second"),
+    };
+    let plural = if count == 1 { "" } else { "s" };
+    format!(
+        "the provider didn't finish setting up the environment within {count} {unit}{plural}, \
+         so {cli} never started"
+    )
 }
 
 /// The run's transcript files as text: the CLI's output as it printed it, and its stderr.
@@ -756,6 +775,7 @@ impl CliJudge {
             allow_full_locally: false,
             parent_env: Some(self.source_env.clone()),
             before: Vec::new(),
+            services: Vec::new(),
         }
     }
 
@@ -808,6 +828,20 @@ impl CliJudge {
             Ok(outcome) => exited(self.exit_code(outcome.exit_code, outcome.signal)),
             Err(error) => match error.kind {
                 Kind::Cancelled => return Err(CliError::Cancelled),
+                Kind::Timeout
+                    if error.stage == Some(Stage::Setup)
+                        && let Some(on) = &self.on_provider =>
+                {
+                    Ended::SetupTimedOut {
+                        message: format!(
+                            "{} judge couldn't run on provider {}: \
+                             error_category=retryable_process_error error=setup_timeout: {}",
+                            self.provider.name(),
+                            on.name,
+                            setup_timed_out(self.provider.binary(), on.placement.setup_timeout)
+                        ),
+                    }
+                }
                 Kind::Timeout => Ended::Exited {
                     stdout: stdout.clone(),
                     stderr: timed_out_stderr(&stderr, self.timeout),
@@ -848,7 +882,7 @@ impl CliJudge {
                 };
                 serde_json::to_value(atif::from_events(&prompt, &call.model, &events)).ok()
             }
-            (true, Ended::Failed { .. }) => None,
+            (true, Ended::Failed { .. } | Ended::SetupTimedOut { .. }) => None,
         };
         Ok((ended, atif))
     }
@@ -969,6 +1003,56 @@ impl CliJudge {
                         provider_issue: Map::new(),
                         request_count: index + 1,
                     });
+                }
+                // The CLI never started, so another attempt in a new environment is safe.
+                Ended::SetupTimedOut { message } => {
+                    let mut issue = Map::new();
+                    issue.insert("error_category".into(), json!("retryable_process_error"));
+                    issue.insert("retry_reason".into(), json!("setup_timeout"));
+                    let elapsed = started.elapsed();
+                    let digest = raw_output_digest(&message);
+                    let error = CliError::Process {
+                        message,
+                        provider_issue: Map::new(),
+                        request_count: index + 1,
+                    };
+                    if index < MAX_CLI_RETRIES {
+                        emit(
+                            "transport_retry",
+                            format!(
+                                "{} request failed after {:.1}s; retrying attempt {} of {}",
+                                call.model,
+                                elapsed.as_secs_f64(),
+                                index + 2,
+                                MAX_CLI_RETRIES + 1
+                            ),
+                            index + 2,
+                            elapsed,
+                            "",
+                            "",
+                            digest,
+                            issue,
+                        );
+                        last = Some(error);
+                        self.wait_before_retry(self.retry_base_delay * 2u32.pow(index))?;
+                        continue;
+                    }
+                    emit(
+                        "transport_failed",
+                        format!(
+                            "{} failed after {} request attempt{}",
+                            call.model,
+                            index + 1,
+                            if index > 0 { "s" } else { "" }
+                        ),
+                        index + 1,
+                        invocation_started.elapsed(),
+                        "",
+                        "",
+                        digest,
+                        issue,
+                    );
+                    return Err(error);
                 }
             };
             // Devin prints only its answer; the others print their event stream.
@@ -1170,6 +1254,18 @@ mod tests {
             serde_json::json!({"type": "turn.completed"})
         );
         assert_eq!(streamed_output(Provider::Codex, &done), "{\"score\": 1}");
+    }
+
+    #[test]
+    fn a_setup_timeout_names_the_setup_budget_in_minutes_or_seconds() {
+        let words = |seconds| setup_timed_out("devin", Duration::from_secs(seconds));
+        assert_eq!(
+            words(600),
+            "the provider didn't finish setting up the environment within 10 minutes, so devin \
+             never started"
+        );
+        assert!(words(60).contains("within 1 minute,"), "{}", words(60));
+        assert!(words(90).contains("within 90 seconds,"), "{}", words(90));
     }
 
     #[test]

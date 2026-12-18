@@ -50,14 +50,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use eevee::error::Kind as EeveeKind;
+use eevee::error::{Kind as EeveeKind, Stage};
 use eevee::events::Event;
 use eevee::once::{Outcome, Transcript};
 use eevee::spec::{
     Additions, Agent, DEFAULT_SETUP_TIMEOUT, DevinOptions, Level, Login as EeveeLogin, Mount,
     Placement as EeveePlacement, Profile, ProviderPlacement, RunSpec, Settings,
 };
-use golem_eval::judges::cli::{OnProvider, Provider};
+use golem_eval::judges::cli::{OnProvider, Provider, setup_timed_out};
 use serde_json::{Map, Value, json};
 
 use super::dataset::Item;
@@ -989,6 +989,7 @@ fn on_provider(sandbox: &Sandbox, on: &OnProvider, call: &Call) -> Tried {
         &name,
         &on.name,
         sandbox.timeout_seconds,
+        on.placement.setup_timeout,
         &login,
         result,
     );
@@ -1109,6 +1110,7 @@ fn provider_spec(
         allow_full_locally: false,
         parent_env: None,
         before: Vec::new(),
+        services: Vec::new(),
     }
 }
 
@@ -1122,6 +1124,7 @@ fn provider_tried(
     name: &str,
     provider: &str,
     timeout: u64,
+    setup_timeout: Duration,
     login: &str,
     result: Result<Outcome, eevee::error::Error>,
 ) -> Tried {
@@ -1136,6 +1139,13 @@ fn provider_tried(
         Err(error) => {
             let failed = match error.kind {
                 EeveeKind::Cancelled => return (Err(VmError::Cancelled), None),
+                // The provider ran out of the setup's own budget, before Devin started.
+                EeveeKind::Timeout if error.stage == Some(Stage::Setup) => {
+                    VmError::Failed(format!(
+                        "provider {provider}: {}",
+                        setup_timed_out(DEVIN, setup_timeout)
+                    ))
+                }
                 EeveeKind::Timeout => {
                     VmError::Failed(format!("{DEVIN} reached the {timeout}-second timeout"))
                 }
@@ -1549,7 +1559,15 @@ mod tests {
             Some(&export),
             Some(r#"{"reply": "Ship it."}"#),
         );
-        let (answer, transcript) = provider_tried(&call, "m", "fake", 600, LOGIN, Ok(ran));
+        let (answer, transcript) = provider_tried(
+            &call,
+            "m",
+            "fake",
+            600,
+            DEFAULT_SETUP_TIMEOUT,
+            LOGIN,
+            Ok(ran),
+        );
         assert_eq!(answer.unwrap()["reply"], "Ship it.");
         assert_eq!(
             transcript.unwrap(),
@@ -1565,7 +1583,15 @@ mod tests {
             (Some("[1]"), "/out/answer.json is not one JSON object"),
         ] {
             let ran = outcome(dir.path(), 0, "", None, answer);
-            let (answer, transcript) = provider_tried(&call, "m", "fake", 600, LOGIN, Ok(ran));
+            let (answer, transcript) = provider_tried(
+                &call,
+                "m",
+                "fake",
+                600,
+                DEFAULT_SETUP_TIMEOUT,
+                LOGIN,
+                Ok(ran),
+            );
             assert_eq!(answer, Err(VmError::Unusable(why.into())));
             assert_eq!(transcript, None);
         }
@@ -1584,7 +1610,15 @@ mod tests {
             Some(r#"{"steps": []}"#),
             Some(r#"{"reply": "Ship it."}"#),
         );
-        let (answer, transcript) = provider_tried(&call, "m", "fake", 600, LOGIN, Ok(ran));
+        let (answer, transcript) = provider_tried(
+            &call,
+            "m",
+            "fake",
+            600,
+            DEFAULT_SETUP_TIMEOUT,
+            LOGIN,
+            Ok(ran),
+        );
         assert_eq!(
             answer,
             Err(VmError::Failed(
@@ -1611,7 +1645,15 @@ mod tests {
                 "devin exited (exit status: 3); devin's output couldn't be read without its login: {why}"
             ),
         );
-        let (answer, transcript) = provider_tried(&call, "m", "fake", 600, LOGIN, failing);
+        let (answer, transcript) = provider_tried(
+            &call,
+            "m",
+            "fake",
+            600,
+            DEFAULT_SETUP_TIMEOUT,
+            LOGIN,
+            failing,
+        );
         assert_eq!(
             answer,
             Err(VmError::Failed(format!(
@@ -1623,7 +1665,15 @@ mod tests {
         assert_eq!(transcript, None);
         // The kind decides, whatever eevee's message says.
         let exited_0 = unreadable(0, format!("output unreadable: {why}"));
-        let (answer, _) = provider_tried(&call, "m", "fake", 600, LOGIN, exited_0);
+        let (answer, _) = provider_tried(
+            &call,
+            "m",
+            "fake",
+            600,
+            DEFAULT_SETUP_TIMEOUT,
+            LOGIN,
+            exited_0,
+        );
         assert_eq!(
             answer,
             Err(VmError::Failed(format!(
@@ -1637,7 +1687,15 @@ mod tests {
             format!("devin was killed: {why}"),
         )
         .with_signal(Some(9)));
-        let (answer, _) = provider_tried(&call, "m", "fake", 600, LOGIN, killed);
+        let (answer, _) = provider_tried(
+            &call,
+            "m",
+            "fake",
+            600,
+            DEFAULT_SETUP_TIMEOUT,
+            LOGIN,
+            killed,
+        );
         assert_eq!(
             answer,
             Err(VmError::Failed(format!(
@@ -1719,7 +1777,15 @@ mod tests {
         let mut ran = outcome(dir.path(), 0, "Killed\n", None, None);
         ran.exit_code = None;
         ran.signal = Some(15);
-        let (answer, _) = provider_tried(&call, "m", "fake", 600, LOGIN, Ok(ran));
+        let (answer, _) = provider_tried(
+            &call,
+            "m",
+            "fake",
+            600,
+            DEFAULT_SETUP_TIMEOUT,
+            LOGIN,
+            Ok(ran),
+        );
         assert_eq!(
             answer,
             Err(VmError::Failed("devin exited 143: Killed".into()))
@@ -1733,7 +1799,18 @@ mod tests {
         let call = call(&fixture, &never);
         let error =
             |kind: EeveeKind, message: &str| Err(eevee::error::Error::new(kind, message.into()));
-        let tried = |result| provider_tried(&call, "m", "fake", 600, LOGIN, result).0;
+        let tried = |result| {
+            provider_tried(
+                &call,
+                "m",
+                "fake",
+                600,
+                DEFAULT_SETUP_TIMEOUT,
+                LOGIN,
+                result,
+            )
+            .0
+        };
         assert_eq!(
             tried(error(EeveeKind::Timeout, "devin timed out after 600s")),
             Err(VmError::Failed(
@@ -1755,6 +1832,59 @@ mod tests {
                     .into()
             ))
         );
+    }
+
+    /// A provider that answers `initialize` and holds back every `create`, never answering it,
+    /// noting each in `creates.log` in `dir`.
+    const HOLDING_PROVIDER: &str = r#"#!/bin/sh
+dir=$(cd "$(dirname "$0")" && pwd)
+while IFS= read -r line; do
+  case "$line" in
+    *'"method":"initialize"'*)
+      id=$(printf '%s' "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"contract_versions":[1],"capabilities":{"snapshots":false,"network_allowlist":true,"services":false,"stdin":true,"max_lifetime_seconds":86400,"max_cpu":null,"max_memory":null}}}\n' "$id" ;;
+    *'"method":"create"'*) echo create >>"$dir/creates.log" ;;
+  esac
+done
+"#;
+
+    #[test]
+    fn on_a_provider_a_setup_timeout_says_the_setup_timed_out_not_devin() {
+        use std::os::unix::fs::PermissionsExt;
+        let fixture = fixture();
+        let command = fixture.dir.path().join("provider");
+        std::fs::write(&command, HOLDING_PROVIDER).unwrap();
+        std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let provider = eevee_sandbox::client::Provider::spawn(
+            &[command.display().to_string()],
+            &json!({}),
+            &[],
+        )
+        .unwrap();
+        let placement = Placement {
+            provider: Arc::new(provider),
+            name: "fake".into(),
+            image: "registry.example/golem-tools:1".into(),
+            owner: "0123456789abcdef".into(),
+        };
+        let mut sandbox = Sandbox::from_placement(&placement, BTreeMap::new());
+        sandbox.login = Box::new(|_| Ok(String::new()));
+        if let Some(on) = sandbox.on_provider.as_mut() {
+            on.placement.setup_timeout = Duration::from_secs(1);
+        }
+        let never = || false;
+        let (answer, transcript) = run(&sandbox, &call(&fixture, &never));
+        assert_eq!(
+            answer,
+            Err(VmError::Failed(
+                "provider fake: the provider didn't finish setting up the environment within \
+                 1 second, so devin never started"
+                    .into()
+            ))
+        );
+        assert_eq!(transcript, None);
+        let creates = std::fs::read_to_string(fixture.dir.path().join("creates.log")).unwrap();
+        assert_eq!(creates.lines().count(), 1, "one environment asked for");
     }
 
     #[test]

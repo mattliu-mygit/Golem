@@ -186,6 +186,7 @@ fn spec(harness: &Harness, id: &str) -> Result<RunSpec, String> {
         allow_full_locally: false,
         parent_env: None,
         before: Vec::new(),
+        services: Vec::new(),
     })
 }
 
