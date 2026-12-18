@@ -81,3 +81,30 @@ fn chat_delete_confirms_since_it_deletes_and_writes_only_local_state() {
         (&serde_json::json!(true), &serde_json::json!(120))
     );
 }
+
+/// Prompting Time's Settings screen lists the jobs and image settings Golem reads from eevee's
+/// config (`experiments/placement.rs`), under Golem's table, from this block.
+#[test]
+fn the_manifest_declares_the_jobs_and_images_golem_reads_from_eevees_config() {
+    assert_eq!(
+        manifest()["execution"],
+        serde_json::json!({
+            "section": "golem",
+            "jobs": [
+                { "key": "draft_calls", "label": "Draft calls" },
+                { "key": "judge_calls", "label": "Judge calls" },
+                { "key": "tool_calls", "label": "Tool-using calls" }
+            ],
+            "settings": [
+                { "key": "calls_image", "label": "Image for draft and judge calls" },
+                { "key": "tools_image", "label": "Image for tool-using calls" }
+            ]
+        })
+    );
+    let mut broken = manifest();
+    broken["execution"]["jobs"][0]["key"] = "draft-calls".into();
+    assert!(
+        !fits(&broken),
+        "a job key that isn't a snake_case config key"
+    );
+}

@@ -14,6 +14,18 @@
     ]
   },
   "settings": "schemas/plugin-settings.json",
+  "execution": {
+    "section": "golem",
+    "jobs": [
+      { "key": "draft_calls", "label": "Draft calls" },
+      { "key": "judge_calls", "label": "Judge calls" },
+      { "key": "tool_calls", "label": "Tool-using calls" }
+    ],
+    "settings": [
+      { "key": "calls_image", "label": "Image for draft and judge calls" },
+      { "key": "tools_image", "label": "Image for tool-using calls" }
+    ]
+  },
   "actions": [
     { "name": "status", "title": "Status", "description": "Prints Prompting Time's status format 2: the providers a recent check found signed out or too old for eevee, and no items, since experiments and chats show on Golem's page. Reads files only.", "command": ["bin/golem", "status"], "confirm": false, "timeout_seconds": 120 },
     { "name": "providers", "title": "Last provider check", "description": "Prints the last provider sign-in check, and the last or waiting sign-in, as JSON. Reads files only.", "command": ["bin/golem", "providers"], "confirm": false, "timeout_seconds": 120 },
