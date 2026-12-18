@@ -185,6 +185,7 @@ fn spec(harness: &Harness, id: &str) -> Result<RunSpec, String> {
         transcript_dir: transcripts(id),
         allow_full_locally: false,
         parent_env: None,
+        before: Vec::new(),
     })
 }
 

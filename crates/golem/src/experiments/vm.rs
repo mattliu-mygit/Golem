@@ -307,6 +307,7 @@ impl Sandbox {
             on_provider: Some(OnProvider {
                 name: placement.name.clone(),
                 placement: ProviderPlacement {
+                    from_snapshot: None,
                     provider: placement.provider.clone(),
                     image: placement.image.clone(),
                     labels,
@@ -1104,6 +1105,7 @@ fn provider_spec(
         transcript_dir: folder.path("transcripts"),
         allow_full_locally: false,
         parent_env: None,
+        before: Vec::new(),
     }
 }
 

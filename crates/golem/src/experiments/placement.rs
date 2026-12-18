@@ -269,6 +269,7 @@ impl Placement {
         OnProvider {
             name: self.name.clone(),
             placement: ProviderPlacement {
+                from_snapshot: None,
                 provider: self.provider.clone(),
                 image: self.image.clone(),
                 labels: self.labels(experiment, kind),

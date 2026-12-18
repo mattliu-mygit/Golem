@@ -755,6 +755,7 @@ impl CliJudge {
             transcript_dir: folder.to_path_buf(),
             allow_full_locally: false,
             parent_env: Some(self.source_env.clone()),
+            before: Vec::new(),
         }
     }
 
