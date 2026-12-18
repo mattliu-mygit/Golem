@@ -127,7 +127,7 @@ impl World {
                 "--item",
                 id,
                 "--request",
-                "101",
+                "number:101",
                 "--option",
                 option,
             ])
@@ -212,7 +212,7 @@ fn a_chat_streams_the_agents_reply_asks_permission_in_the_page_and_survives_a_re
             json!({"seq": 2, "kind": "agent", "text": "Hello world."}),
             json!({"seq": 3, "kind": "tool", "tool_call_id": "call-1", "title": "Read split.json",
                    "tool_kind": "read", "status": "completed"}),
-            json!({"seq": 4, "kind": "permission", "request_id": "101", "title": "Run gh api",
+            json!({"seq": 4, "kind": "permission", "request_id": "number:101", "title": "Run gh api",
                    "options": options(), "status": "waiting"}),
         ]
     );
@@ -221,7 +221,7 @@ fn a_chat_streams_the_agents_reply_asks_permission_in_the_page_and_survives_a_re
         "--item",
         &id,
         "--request",
-        "101",
+        "number:101",
         "--option",
         "always",
     ]);
@@ -235,7 +235,7 @@ fn a_chat_streams_the_agents_reply_asks_permission_in_the_page_and_survives_a_re
             "--item",
             &id,
             "--request",
-            "101",
+            "number:101",
             "--option",
             "allow",
         ])
@@ -244,7 +244,7 @@ fn a_chat_streams_the_agents_reply_asks_permission_in_the_page_and_survives_a_re
     let done_items = items(&done);
     assert_eq!(
         done_items[3],
-        json!({"seq": 4, "kind": "permission", "request_id": "101", "title": "Run gh api",
+        json!({"seq": 4, "kind": "permission", "request_id": "number:101", "title": "Run gh api",
                "options": options(), "status": "answered", "answer": "allow"})
     );
     assert_eq!(
@@ -316,7 +316,7 @@ fn a_chat_streams_the_agents_reply_asks_permission_in_the_page_and_survives_a_re
             "--item",
             &id,
             "--request",
-            "101",
+            "number:101",
             "--option",
             "reject",
         ])
@@ -416,7 +416,7 @@ fn a_cursor_like_agent_signs_in_when_asked_and_gets_its_question_and_plan_answer
         items(&asked),
         [
             json!({"seq": 1, "kind": "user", "text": "Plan a hill climb"}),
-            json!({"seq": 2, "kind": "question", "request_id": "201", "title": "Which split?",
+            json!({"seq": 2, "kind": "question", "request_id": "number:201", "title": "Which split?",
                    "options": [{"option_id": "dev", "name": "Dev", "kind": ""},
                                {"option_id": "test", "name": "Test", "kind": ""}],
                    "status": "waiting"}),
@@ -429,7 +429,7 @@ fn a_cursor_like_agent_signs_in_when_asked_and_gets_its_question_and_plan_answer
             "--item",
             &id,
             "--request",
-            "201",
+            "number:201",
             "--option",
             "dev",
         ])
@@ -445,7 +445,7 @@ fn a_cursor_like_agent_signs_in_when_asked_and_gets_its_question_and_plan_answer
     });
     assert_eq!(
         items(&planned)[2],
-        json!({"seq": 3, "kind": "plan", "request_id": "202", "title": "Hill climb",
+        json!({"seq": 3, "kind": "plan", "request_id": "number:202", "title": "Hill climb",
                "text": "Two arms.\n\n1. Draft\n2. Judge",
                "options": [{"option_id": "approve", "name": "Approve", "kind": "allow_once"},
                            {"option_id": "reject", "name": "Reject", "kind": "reject_once"}],
@@ -458,7 +458,7 @@ fn a_cursor_like_agent_signs_in_when_asked_and_gets_its_question_and_plan_answer
             "--item",
             &id,
             "--request",
-            "202",
+            "number:202",
             "--option",
             "approve",
         ])
