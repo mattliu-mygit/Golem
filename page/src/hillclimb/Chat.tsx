@@ -7,15 +7,19 @@ import { PageHeader } from "../PageHeader";
 import { CallError } from "../protocol";
 import { plural } from "../format";
 import type { ExperimentCard } from "../shared/types";
+import { createNarrowFold } from "../narrowFold";
 import { rememberedOpen } from "../remembered";
 import type { PageStore } from "../store";
 import type { ChatDetail, ChatItem, ChatStatus, PermissionItem, PermissionOption, ToolStatus, UserItem } from "./chatTypes";
 import { ClimbHistory } from "./charts/ClimbHistory";
-import { ExperimentPage } from "./ExperimentPage";
+import { ExperimentPage, NotRead } from "./ExperimentPage";
 import { climbColor, climbPoints, oldestFirst } from "./vizTypes";
 import { CHAT_STATUS_WORDS, harnessName, STATUS_WORDS, TOOL_STATUS_WORDS, verdictWords } from "./words";
 
 const PANEL_KEY = "golem.hillclimb.experiment-panel";
+/** Narrower than this, the chat and the experiment's panel (at least 512px, app.css) don't both fit
+ * side by side. */
+const PANEL_FITS_REM = 52;
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 const TOOL_TONES: Record<ToolStatus, StepTone> = { pending: "neutral", in_progress: "running", completed: "done", failed: "failed" };
@@ -35,13 +39,11 @@ export function ChatPage(props: { store: PageStore; chatId: string }) {
     <Show
       when={store.state.chat?.chat_id === props.chatId ? store.state.chat : null}
       fallback={
-        <Show when={store.state.loadError} fallback={<p class="m-hint" role="status">Reading the chat…</p>}>
-          {(error) => (
-            <p class="m-error" role="alert">
-              {error()}
-            </p>
-          )}
-        </Show>
+        <div class="m-column">
+          <Show when={store.state.loadError} fallback={<p class="m-hint" role="status">Reading the chat…</p>}>
+            {(error) => <NotRead store={store} error={error()} />}
+          </Show>
+        </div>
       }
     >
       {(chat) => <ChatBody store={store} chat={chat()} />}
@@ -63,7 +65,9 @@ export function ChatPage(props: { store: PageStore; chatId: string }) {
  * action, or stops the agent's turn while it waits, works, or asks permission. The agent's
  * ditto-view blocks draw compact, and Maximize on one of them, or on a chart in the shown
  * result, opens Ditto's dialog with it drawn full. Delete chat, in the ⋯ menu, deletes the chat
- * after Prompting Time's confirmation and goes to the Hill climbs list; its hill climbs stay.
+ * after Prompting Time's confirmation and goes to the Hill climbs list; its hill climbs stay. Too
+ * narrow for both side by side, the panel starts folded whatever the choice, and opened it covers the
+ * chat until Fold.
  */
 function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
   const chat = () => props.chat;
@@ -103,7 +107,10 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
   };
   const climb = () => props.store.state.chatClimb;
   // Whether the experiment's panel is open or folded to its rail, as rememberedOpen keeps it.
-  const [panelOpen, setPanelOpen] = rememberedOpen(PANEL_KEY);
+  const [panelChosen, setPanelChosen] = rememberedOpen(PANEL_KEY);
+  const fit = createNarrowFold(PANEL_FITS_REM);
+  const panelOpen = () => (fit.narrow() ? fit.opened() : panelChosen());
+  const setPanelOpen = (open: boolean) => (fit.narrow() ? fit.setOpened(open) : setPanelChosen(open));
   let rail: HTMLButtonElement | undefined;
   let fold: HTMLButtonElement | undefined;
   const openPanel = () => {
@@ -263,10 +270,11 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
     </div>
   );
   const menu = () => [
-    { value: "delete", label: "Delete chat", disabled: props.store.held(), description: "Its hill climbs stay" },
     { value: "back", label: "Back to hill climbs" },
     { value: "panel", label: "Experiment panel", type: "checkbox" as const, checked: panelOpen(), description: "⌘\\ opens or folds it; Esc folds it" },
     { value: "refresh", label: "Read again" },
+    // Last, away from Back, so a slip on the first item doesn't ask to delete.
+    { value: "delete", label: "Delete chat", disabled: props.store.held(), description: "Its hill climbs stay" },
   ];
 
   return (
@@ -286,7 +294,7 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
         menu={menu()}
         onMenu={onMenu}
       />
-      <div class="m-hc-railed">
+      <div class="m-hc-railed" ref={fit.observe} data-panel={!panelOpen() ? "folded" : fit.narrow() ? "cover" : "open"}>
         <section class="m-hc-chat" aria-label="Chat">
           <ChatView
             items={turnItems()}

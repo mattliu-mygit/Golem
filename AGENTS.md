@@ -73,8 +73,10 @@ To try an unpublished Ditto, run `npm pack` in its checkout and `npm install --n
 solid-ditto@x.y.z` updates the lockfile.
 
 `check:layout` opens the page's routes with the fake host in the installed
-Google Chrome and fails when the page is taller than the window, which happens
-when something escapes the app's own scrollers.
+Google Chrome, wide and as narrow as Prompting Time's plugin pane, and fails
+when the page is taller or wider than the window, which happens when something
+escapes the app's own scrollers, when a narrow window keeps the sidebar open
+beside the tab, or when the chat's experiment panel scrolls sideways.
 
 `scripts/build-release` (no tag) builds the release archive in `release/`; delete
 `release/` afterwards.

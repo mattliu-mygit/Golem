@@ -53,7 +53,11 @@ describe("a chat", () => {
     const confirm = vi.fn(() => true);
     const host = renderWithFakeHost({ confirm, openOnReady: "/hillclimbs/chat/chat-000ask1" });
     fireEvent.click(await screen.findByRole("button", { name: "More actions for chat-000ask1" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: /^Delete chat/ }));
+    // Delete comes last, away from Back to hill climbs.
+    await screen.findByRole("menuitem", { name: /^Delete chat/ });
+    const items = screen.getByRole("menu").querySelectorAll("[role^=menuitem]");
+    expect(items[items.length - 1]).toHaveAccessibleName(/^Delete chat/);
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Delete chat/ }));
     await waitFor(() => expect(confirm).toHaveBeenCalledWith("chat-delete", ["--item", "chat-000ask1"]));
     // The page passes only the item; Prompting Time adds --print and --expect.
     expect(host.calls()).toContainEqual(["chat-delete", "--item", "chat-000ask1"]);

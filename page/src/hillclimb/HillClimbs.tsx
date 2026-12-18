@@ -2,7 +2,7 @@ import { createMemo, createSignal, For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Button } from "solid-ditto";
 import { createFeedback, FeedbackLine } from "../feedback";
-import { plural, shortTime } from "../format";
+import { plural, SEP, shortTime } from "../format";
 import { PageHeader } from "../PageHeader";
 import type { ExperimentCard } from "../shared/types";
 import type { PageStore } from "../store";
@@ -95,8 +95,9 @@ export function HillClimbs(props: { store: PageStore }) {
                     title={chat().title || "Untitled chat"}
                     facts={
                       <>
-                        {harnessName(chat().harness)} · {shortTime(chat().created_at)} ·{" "}
-                        <span class={{ "m-warning": chat().status === "needs_you" }}>{CHAT_STATUS_WORDS[chat().status]}</span> ·{" "}
+                        {harnessName(chat().harness)}{SEP}{shortTime(chat().created_at)}{SEP}
+                        <span class={{ "m-warning": chat().status === "needs_you" }}>{CHAT_STATUS_WORDS[chat().status]}</span>
+                        {SEP}
                         {plural(chat().experiments.length, "experiment")}
                       </>
                     }
@@ -191,8 +192,13 @@ function ClimbGroup(props: {
                       {card().question || "Untitled hill climb"}
                     </button>
                     <span class="m-facts">
-                      {slot(card()) + 1}. <span class="m-mono">{card().experiment_id}</span> · {shortTime(card().created_at)}
-                      <Show when={card().split}> · {card().split} split</Show>
+                      {slot(card()) + 1}. <span class="m-mono">{card().experiment_id}</span>
+                      {SEP}
+                      {shortTime(card().created_at)}
+                      <Show when={card().split}>
+                        {SEP}
+                        {card().split} split
+                      </Show>
                     </span>
                     <Show when={card().verdict}>{(verdict) => <span class="m-hc-verdict-text m-quiet">{verdict()}</span>}</Show>
                   </div>

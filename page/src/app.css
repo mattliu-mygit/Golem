@@ -167,9 +167,11 @@ ol {
   font-variant-numeric: tabular-nums;
 }
 
+/* The open tab; its own width, not the window's, decides the narrow layouts below. */
 .m-main {
   min-inline-size: 0;
   overflow: auto;
+  container-type: inline-size;
 }
 
 .m-tab,
@@ -184,6 +186,7 @@ ol {
   inset-block-start: 0;
   z-index: 5;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--s-space-16);
   padding: var(--s-space-12) var(--s-space-24);
@@ -191,8 +194,10 @@ ol {
   background: var(--s-background);
 }
 
+/* The title takes the line; too narrow for it and the actions, the actions wrap under it rather
+   than squeezing it to a few letters. */
 .m-header-title {
-  flex: 1;
+  flex: 1 1 16rem;
   min-inline-size: 0;
 }
 
@@ -391,17 +396,17 @@ ol {
   min-inline-size: 0;
 }
 
+/* A hill climb's question and a chat's title wrap rather than clip, so a narrow pane still shows
+   the whole question. */
 .m-title {
   display: block;
   max-inline-size: 100%;
-  overflow: hidden;
   padding: 0;
   border: 0;
   background: none;
   font-weight: var(--s-weight-medium);
   text-align: start;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 
@@ -409,10 +414,8 @@ ol {
   text-decoration: underline;
 }
 
+/* A line of facts with " · " between them (format.ts SEP), wrapping as text does. */
 .m-facts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s-space-4);
   color: var(--s-text-secondary);
 }
 
@@ -841,6 +844,19 @@ ol {
   align-items: baseline;
 }
 
+/* In a narrow tab, a provider's detail and Sign in go under its name and state. */
+@container (max-width: 34rem) {
+  .m-provider-list li {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--s-space-4) var(--s-space-8);
+  }
+
+  .m-provider-list li > .m-actions {
+    grid-column: 1 / -1;
+    padding-inline-start: var(--s-space-12);
+  }
+}
+
 .m-panel {
   display: flex;
   flex-direction: column;
@@ -851,7 +867,8 @@ ol {
   background: var(--s-surface);
 }
 
-.m-panel h3 {
+.m-panel h3,
+.m-panel-title {
   font-size: var(--s-size-sm);
   font-weight: var(--s-weight-semibold);
 }
@@ -1076,6 +1093,24 @@ ol {
   min-block-size: 0;
 }
 
+/* Open, the panel takes half the width beside the chat, at least the 512px Ditto's compact ranking
+   rows need and at most 560px; too narrow for both (Chat.tsx), it covers the chat until Fold. */
+.m-hc-railed[data-panel="open"] {
+  grid-template-columns: minmax(0, 1fr) clamp(512px, 50%, 560px);
+}
+
+.m-hc-railed[data-panel="cover"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.m-hc-railed[data-panel="cover"] > .m-hc-chat {
+  display: none;
+}
+
+.m-hc-railed[data-panel="cover"] > .m-hc-panel {
+  border-inline-start: 0;
+}
+
 /* The folded panel: an arrow and "Experiment · Done · <question>" turned 90 degrees. */
 .m-hc-rail {
   display: flex;
@@ -1108,7 +1143,7 @@ ol {
 .m-hc-panel {
   display: flex;
   flex-direction: column;
-  inline-size: min(560px, 46vw);
+  min-inline-size: 0;
   min-block-size: 0;
   overflow: auto;
   border-inline-start: 1px solid var(--s-border-muted);
@@ -1269,10 +1304,8 @@ ol {
 }
 
 .m-hc-group-title {
-  overflow: hidden;
   font-weight: var(--s-weight-medium);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .m-hc-group-body {
@@ -1302,6 +1335,7 @@ ol {
 
 .m-hc-pane-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--s-space-16);
 }
@@ -1315,6 +1349,7 @@ ol {
   display: flex;
   flex-direction: column;
   gap: var(--s-space-4);
+  container-type: inline-size;
 }
 
 .m-chart-axis,
@@ -1323,6 +1358,19 @@ ol {
   grid-template-columns: 110px minmax(0, 1fr) 300px;
   gap: var(--s-space-8);
   align-items: center;
+}
+
+/* Too narrow for the words beside the track, as in the chat's panel, they go under it. */
+@container (max-width: 36rem) {
+  .m-chart-axis,
+  .m-chart-row {
+    grid-template-columns: 5rem minmax(0, 1fr);
+    row-gap: 2px;
+  }
+
+  .m-chart-row > :nth-child(3) {
+    grid-column: 2;
+  }
 }
 
 .m-chart-axis {

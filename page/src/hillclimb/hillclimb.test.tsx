@@ -91,6 +91,9 @@ describe("a draft hill climb", () => {
     expect(plan).toHaveTextContent("the first 2 items run every step first");
 
     fireEvent.click(within(plan).getByRole("button", { name: "Edit plan" }));
+    // Every field has a visible label, the question's included.
+    expect(within(plan).getByText("Question", { selector: "label" })).toBeInTheDocument();
+    expect(within(plan).getByRole("textbox", { name: "Question" })).toHaveValue("Do labeled examples help drafts reach your point?");
     fireEvent.input(within(plan).getByRole("spinbutton", { name: "Pilot items" }), "3");
     fireEvent.click(within(plan).getByRole("button", { name: "Save plan" }));
     await waitFor(() => expect(host.calls().some((call) => call[0] === "experiment-plan" && call.includes("--revision"))).toBe(true));
@@ -137,6 +140,15 @@ describe("a draft hill climb", () => {
   });
 });
 
+describe("a hill climb or chat the page can't read", () => {
+  it("says why, with the way back to the list", async () => {
+    renderWithFakeHost({ openOnReady: "/hillclimbs/exp-gone0001" });
+    expect(await screen.findByRole("alert")).toHaveTextContent("There is no experiment exp-gone0001.");
+    fireEvent.click(screen.getByRole("button", { name: "Back to hill climbs" }));
+    expect(await screen.findByRole("heading", { name: "Hill climbs" })).toBeInTheDocument();
+  });
+});
+
 describe("a running hill climb", () => {
   it("shows its counts, folds its pinned plan to one line, and opens its log on click", async () => {
     renderWithFakeHost({ openOnReady: "/hillclimbs/exp-0000run1" });
@@ -178,8 +190,15 @@ describe("a finished hill climb", () => {
     expect(within(result).getByText(/By source, a rough look: github: labeled \+0\.30 \(n=6\)/)).toBeInTheDocument();
     expect(within(result).getByRole("button", { name: /Most disagreed items · 2/ })).toBeInTheDocument();
 
-    expect(within(result).getByRole("textbox", { name: "Skill name" })).toHaveValue("matt-voice");
+    const skill = within(result).getByRole("textbox", { name: "Skill name" });
+    expect(skill).toHaveValue("matt-voice");
     expect(within(result).getByRole("textbox", { name: "Backup label" })).toHaveValue("labeled");
+    // A name skill-install refuses turns Install off and says why under the field.
+    fireEvent.input(skill, "matt voice");
+    expect(within(result).getByRole("button", { name: "Install" })).toBeDisabled();
+    expect(skill).toHaveAccessibleDescription(/Use letters, digits, and \. _ - only/);
+    fireEvent.input(skill, "matt-voice");
+    expect(skill).not.toHaveAttribute("aria-invalid");
     fireEvent.click(within(result).getByRole("button", { name: "Install" }));
     await waitFor(() =>
       expect(confirm).toHaveBeenCalledWith("skill-install", ["--item", "exp-0000done", "--arm", "labeled", "--name", "matt-voice", "--label", "labeled"]),

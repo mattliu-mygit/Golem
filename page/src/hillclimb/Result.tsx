@@ -21,6 +21,8 @@ interface Installed {
 /** The names skill-install takes for --name and --label, as crates/golem/src/experiments/plan.rs
  * `ID` checks them. */
 const NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
+/** Why Install is off for a name NAME refuses. */
+const nameError = (name: string) => (NAME.test(name) ? undefined : "Use letters, digits, and . _ - only, starting with a letter or digit.");
 
 /** Each arm's words and color beside its interval: green beats the base, red worse, else neutral. */
 function clearsWords(arm: ArmDiff, base: string): { words: string; class: string } {
@@ -106,8 +108,8 @@ function Install(props: { store: PageStore; detail: Experiment; results: Experim
               />
             </Show>
             <div class="m-grid">
-              <TextField label="Skill name" hint="the folder under ~/.claude/skills" value={name()} onInput={(event) => setName(event.currentTarget.value)} />
-              <TextField label="Backup label" hint="names the backup folder" value={label()} onInput={(event) => setLabel(event.currentTarget.value)} />
+              <TextField label="Skill name" hint="the folder under ~/.claude/skills" error={nameError(name())} value={name()} onInput={(event) => setName(event.currentTarget.value)} />
+              <TextField label="Backup label" hint="names the backup folder" error={nameError(label())} value={label()} onInput={(event) => setLabel(event.currentTarget.value)} />
             </div>
             <p class="m-quiet">
               Writes {arm()}'s SKILL.md to <span class="m-mono m-break">~/.claude/skills/{name() || "<name>"}/</span> after copying the folder there to{" "}

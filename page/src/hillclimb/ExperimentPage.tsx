@@ -20,24 +20,36 @@ export function ExperimentPage(props: { store: PageStore; experimentId: string; 
     <Show
       when={store.state.experiment?.detail.experiment_id === props.experimentId ? store.state.experiment : null}
       fallback={
-        <Show
-          when={props.embedded ? null : store.state.loadError}
-          fallback={
-            <Show when={!(props.embedded && store.state.chatPanelError)}>
-              <p class="m-hint" role="status">Reading the hill climb…</p>
-            </Show>
-          }
-        >
-          {(error) => (
-            <p class="m-error" role="alert">
-              {error()}
-            </p>
-          )}
-        </Show>
+        <div class={props.embedded ? "m-hc-pane" : "m-column"}>
+          <Show
+            when={props.embedded ? null : store.state.loadError}
+            fallback={
+              <Show when={!(props.embedded && store.state.chatPanelError)}>
+                <p class="m-hint" role="status">Reading the hill climb…</p>
+              </Show>
+            }
+          >
+            {(error) => <NotRead store={store} error={error()} />}
+          </Show>
+        </div>
       }
     >
       {(shown) => <ExperimentBody store={store} shown={shown()} embedded={props.embedded ?? false} />}
     </Show>
+  );
+}
+
+/** Why a chat or hill climb's page couldn't be read, such as one deleted since, and the way back. */
+export function NotRead(props: { store: PageStore; error: string }) {
+  return (
+    <>
+      <p class="m-error" role="alert">
+        {props.error}
+      </p>
+      <div class="m-actions">
+        <Button onClick={() => props.store.open("/hillclimbs")}>Back to hill climbs</Button>
+      </div>
+    </>
   );
 }
 

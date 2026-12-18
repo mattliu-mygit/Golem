@@ -40,3 +40,7 @@ export function blockedWords(providers: ProviderCheck["providers"]): string {
     .map(([found, words]) => `${found} ${words}`)
     .join(", ");
 }
+
+/** The " · " between facts on one line, its first space unbreakable, so a fact that wraps takes its
+ * dot to the line it ends rather than starting the next line with one. */
+export const SEP = "\u00a0· ";

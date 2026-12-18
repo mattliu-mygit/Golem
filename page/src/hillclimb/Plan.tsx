@@ -1,4 +1,4 @@
-import { createSignal, For, Show } from "solid-js";
+import { createSignal, createUniqueId, For, Show } from "solid-js";
 import { Button, NumberField, Select, Textarea } from "solid-ditto";
 import { CallError } from "../protocol";
 import { plural } from "../format";
@@ -147,6 +147,7 @@ export function PlanSection(props: { store: PageStore; detail: Experiment; plan:
   // The plan and revision the form opened on, which Save sends, so a plan the agent saved since is
   // refused rather than overwritten.
   let opened: { plan: Experiment["plan"]; revision: number } | null = null;
+  const questionId = createUniqueId();
   const startEditing = () => {
     const now = facts();
     opened = { plan: props.detail.plan, revision: props.detail.plan_revision };
@@ -234,7 +235,15 @@ export function PlanSection(props: { store: PageStore; detail: Experiment; plan:
         >
           {(now) => (
             <div class="m-hc-form">
-              <Textarea label="Question" rows={2} grow value={now().question} onInput={(event) => edit("question", event.currentTarget.value)} />
+              {/* Ditto's Textarea names itself without a visible label, so the form draws one as its fields do. */}
+              <div class="pt-field">
+                <label class="pt-field-label" for={questionId}>
+                  Question
+                </label>
+                <div class="pt-field-control">
+                  <Textarea id={questionId} label="Question" rows={2} grow value={now().question} onInput={(event) => edit("question", event.currentTarget.value)} />
+                </div>
+              </div>
               <Select label="Split" options={SPLITS} value={now().split} onChange={(event) => edit("split", event.currentTarget.value)} />
               <NumberField label="Pilot items" min={1} step={1} value={now().pilot} onInput={(event) => edit("pilot", event.currentTarget.value)} />
               <Show when={judge()}>
