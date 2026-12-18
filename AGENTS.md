@@ -223,8 +223,12 @@ Commands exit 2 on a configuration error and 1 on any other error.
   A draft or judge call placed on an execution provider runs through eevee
   (`experiments/placement.rs`, `Placement::for_calls`): the same command line in an environment
   of its own that reaches only its CLI's hosts, with no stored login from the Mac, signed in from
-  a provider secret, its output read back only through eevee's redaction; the call's timeout
-  covers creating the environment, the login, and the `put` as well as the CLI. A tool-using
+  a provider secret, its output read back only through eevee's redaction. Creating the
+  environment (pulling its image included), the login, and the `put` have eevee's setup budget
+  (`ProviderPlacement::setup_timeout`, `DEFAULT_SETUP_TIMEOUT`, 10 minutes), so a slow image pull
+  never eats a call's time: the call's timeout (360 s for a draft or judge call, 30 minutes for a
+  tool-using call) covers only the CLI, and the environment lives the setup budget plus the
+  call's timeout plus 5 minutes. A tool-using
   call placed there runs through eevee too (`experiments/vm.rs`, `Sandbox::from_placement`):
   Devin at level `full` in an environment of its own made from `tools_image`, with the skill
   folder and the item's files mounted read-only at `/skill` and `/in`, an empty `/out`, and

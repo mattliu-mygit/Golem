@@ -17,15 +17,17 @@
 //! never falls back to running a call locally. Each call creates its environment from the image;
 //! Golem uses no snapshots. A draft or judge call runs there through eevee
 //! ([`Placement::for_calls`]), which signs its CLI in from the provider's secret and deletes the
-//! environment when the call ends; the call's timeout covers creating the environment, the login,
-//! and putting its files as well as the CLI's run.
+//! environment when the call ends. Creating the environment (pulling its image included), the
+//! login, and putting its files have eevee's default setup budget of their own
+//! (`DEFAULT_SETUP_TIMEOUT`, 10 minutes), so the call's timeout covers only the CLI's run, and the
+//! environment lives the setup budget plus the call's timeout plus 5 minutes.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use eevee::spec::ProviderPlacement;
+use eevee::spec::{DEFAULT_SETUP_TIMEOUT, ProviderPlacement};
 use eevee_sandbox::client::Provider;
 use eevee_sandbox::config::{Config, ProviderSpec};
 use golem_eval::judges::cli::OnProvider;
@@ -278,6 +280,8 @@ impl Placement {
                 read_only: Vec::new(),
                 mounts: Vec::new(),
                 outputs: Vec::new(),
+                start_in: None,
+                setup_timeout: DEFAULT_SETUP_TIMEOUT,
             },
         }
     }

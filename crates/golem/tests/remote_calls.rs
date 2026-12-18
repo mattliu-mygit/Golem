@@ -422,8 +422,8 @@ fn a_draft_and_a_judge_run_in_fake_provider_environments_and_leave_none() {
         );
         assert_eq!(
             definition["lifetime_seconds"],
-            360 + 300,
-            "the call's timeout plus 5 minutes"
+            600 + 360 + 300,
+            "the 10-minute setup budget, the CLI's 360 s, and 5 minutes"
         );
     }
 }

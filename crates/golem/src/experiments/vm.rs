@@ -54,8 +54,8 @@ use eevee::error::Kind as EeveeKind;
 use eevee::events::Event;
 use eevee::once::{Outcome, Transcript};
 use eevee::spec::{
-    Additions, Agent, DevinOptions, Level, Login as EeveeLogin, Mount, Placement as EeveePlacement,
-    Profile, ProviderPlacement, RunSpec, Settings,
+    Additions, Agent, DEFAULT_SETUP_TIMEOUT, DevinOptions, Level, Login as EeveeLogin, Mount,
+    Placement as EeveePlacement, Profile, ProviderPlacement, RunSpec, Settings,
 };
 use golem_eval::judges::cli::{OnProvider, Provider};
 use serde_json::{Map, Value, json};
@@ -91,7 +91,8 @@ const DEVIN_LOGIN: &str = ".local/share/devin/credentials.toml";
 const LOGIN_ENV: &str = "DEVIN_CREDS";
 const LOGIN_SCRIPT: &str = "set -e; umask 077; mkdir -p \"$HOME/.local/share/devin\" /workspace; \
 printf %s \"$DEVIN_CREDS\" > \"$HOME/.local/share/devin/credentials.toml\"";
-/// A tool-using call's timeout on a provider.
+/// A tool-using call's timeout on a provider, for Devin's run alone: creating the environment, the
+/// login, and the puts have eevee's setup budget (`DEFAULT_SETUP_TIMEOUT`) on top.
 const DEFAULT_PROVIDER_TIMEOUT_SECONDS: u64 = 1800;
 /// A tool-using call's memory on a provider.
 const DEFAULT_PROVIDER_MEMORY_MIB: u64 = 4096;
@@ -290,8 +291,8 @@ impl Sandbox {
     }
 
     /// eevee runs on `placement`'s provider from its `tools_image`, labelled `labels`. The Smol
-    /// runtime plays no part: the timeout is 30 minutes, the memory 4 GiB, and the guest
-    /// environment the image's own. The login is the provider's secret; the Mac's stored login,
+    /// runtime plays no part: the timeout is 30 minutes for Devin after eevee's 10-minute setup
+    /// budget, the memory 4 GiB, and the guest environment the image's own. The login is the provider's secret; the Mac's stored login,
     /// when there is one, is also redacted from transcripts.
     pub fn from_placement(placement: &Placement, labels: BTreeMap<String, String>) -> Sandbox {
         let memory_mib = DEFAULT_PROVIDER_MEMORY_MIB;
@@ -316,6 +317,8 @@ impl Sandbox {
                     read_only: Vec::new(),
                     mounts: Vec::new(),
                     outputs: Vec::new(),
+                    start_in: None,
+                    setup_timeout: DEFAULT_SETUP_TIMEOUT,
                 },
             }),
             warm: Mutex::default(),
@@ -1523,6 +1526,7 @@ mod tests {
             error: None,
             exit_code: Some(exit_code),
             signal: None,
+            bridges_failed: Vec::new(),
             outputs: answer
                 .map(|text| (PathBuf::from(ANSWER), text.as_bytes().to_vec()))
                 .into_iter()

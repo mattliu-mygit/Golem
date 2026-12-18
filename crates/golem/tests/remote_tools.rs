@@ -574,8 +574,8 @@ fn a_tool_using_call_runs_in_an_environment_of_its_own_and_reads_only_its_files(
     for meta in &used {
         assert_eq!(
             meta["definition"]["lifetime_seconds"],
-            1800 + 300,
-            "the default tool-using timeout plus 5 minutes"
+            600 + 1800 + 300,
+            "the 10-minute setup budget, Devin's 30 minutes, and 5 minutes"
         );
     }
     assert_eq!(world.leftovers(), Vec::<String>::new());
@@ -700,7 +700,7 @@ fn a_broken_smol_runtime_doesnt_touch_tool_calls_on_a_provider() {
     assert_eq!(world.column("status"), "done", "{}", world.column("error"));
     assert_eq!(world.tool_calls().len(), 4);
     for meta in world.environments_used() {
-        assert_eq!(meta["definition"]["lifetime_seconds"], 1800 + 300);
+        assert_eq!(meta["definition"]["lifetime_seconds"], 600 + 1800 + 300);
         assert_eq!(meta["definition"]["resources"]["memory"], "4096Mi");
     }
 }
