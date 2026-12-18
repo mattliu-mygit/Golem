@@ -1,5 +1,5 @@
 import { createMemo, createSignal, createUniqueId, flush, For, Show, untrack } from "solid-js";
-import { Button, changedSettings, fieldKey, formValue, leafFields, NumberField, searchSettingFields, Select, settingFields, SettingsSearch, SettingsSearchNotes, Textarea, TextField, valueAt, type FormValue, type LeafField } from "solid-ditto";
+import { Button, changedSettings, fieldKey, formValue, Highlight, leafFields, NumberField, searchSettingFields, Select, settingFields, SettingsSearch, SettingsSearchNotes, Textarea, TextField, valueAt, type FormValue, type LeafField } from "solid-ditto";
 import schema from "../../schemas/plugin-settings.json";
 import { PageHeader } from "./PageHeader";
 import type { PageStore } from "./store";
@@ -29,8 +29,9 @@ function fieldOf(reason: string): { key: string; text: string } | null {
  * drawn from schemas/plugin-settings.json, and saved with save-settings, which checks them. Only
  * the changed fields are sent. A refusal shows under the field it names, and after a save that
  * changed what the daemon reads when it starts, the page says to restart Golem. A search box above
- * the form shows only the settings that match; it hides fields without dropping their edits, so
- * Save still sends them, and says how many changed settings it hides. A refusal for a field the
+ * the form shows only the settings that match, with the search's words marked in each title and
+ * description; it hides fields without dropping their edits, so Save still sends them, and says how
+ * many changed settings it hides. A refusal for a field the
  * search hides shows beside that line, with a Show button that clears the search and focuses the field.
  */
 export function Settings(props: { store: PageStore }) {
@@ -83,6 +84,8 @@ export function Settings(props: { store: PageStore }) {
   }
 
   // Each prop is read in JSX, so the field follows the draft, the refusal, and saving.
+  const mark = (text: string) => <Highlight text={text} words={found().words} />;
+  const hint = (leaf: LeafField) => (leaf.description ? mark(leaf.description) : undefined);
   const error = (leaf: LeafField) => (refusal()?.key === fieldKey(leaf) ? refusal()!.text : undefined);
   // A list, such as chat_harness_command, is one item per line, drawn like TextField's label, hint, and error.
   const list = (leaf: LeafField) => {
@@ -90,15 +93,17 @@ export function Settings(props: { store: PageStore }) {
     return (
       <div class="pt-field">
         <label class="pt-field-label" for={id}>
-          {leaf.title}
+          {mark(leaf.title)}
         </label>
         <div class="pt-field-control">
           <Textarea id={id} data-setting={fieldKey(leaf)} label={leaf.title} rows={2} grow value={value(leaf) as string} disabled={saving()} aria-invalid={error(leaf) ? "true" : undefined} aria-describedby={`${id}-hint ${id}-error`} onInput={(event) => edit(leaf, event.currentTarget.value)} />
         </div>
         <Show when={leaf.description}>
-          <p id={`${id}-hint`} class="pt-field-hint">
-            {leaf.description}
-          </p>
+          {(text) => (
+            <p id={`${id}-hint`} class="pt-field-hint">
+              {mark(text())}
+            </p>
+          )}
         </Show>
         <Show when={error(leaf)}>
           <p id={`${id}-error`} class="pt-field-error">
@@ -112,11 +117,11 @@ export function Settings(props: { store: PageStore }) {
     leaf.kind === "list" ? (
       list(leaf)
     ) : leaf.kind === "choice" ? (
-      <Select data-setting={fieldKey(leaf)} label={leaf.title} hint={leaf.description ?? undefined} error={error(leaf)} value={value(leaf) as string} disabled={saving()} options={leaf.options.map((option) => ({ value: option, label: option }))} onChange={(event) => edit(leaf, event.currentTarget.value)} />
+      <Select data-setting={fieldKey(leaf)} label={mark(leaf.title)} hint={hint(leaf)} error={error(leaf)} value={value(leaf) as string} disabled={saving()} options={leaf.options.map((option) => ({ value: option, label: option }))} onChange={(event) => edit(leaf, event.currentTarget.value)} />
     ) : leaf.kind === "integer" ? (
-      <NumberField data-setting={fieldKey(leaf)} label={leaf.title} hint={leaf.description ?? undefined} error={error(leaf)} value={value(leaf) as string} disabled={saving()} step={1} onInput={(event) => edit(leaf, event.currentTarget.value)} />
+      <NumberField data-setting={fieldKey(leaf)} label={mark(leaf.title)} hint={hint(leaf)} error={error(leaf)} value={value(leaf) as string} disabled={saving()} step={1} onInput={(event) => edit(leaf, event.currentTarget.value)} />
     ) : (
-      <TextField data-setting={fieldKey(leaf)} label={leaf.title} hint={leaf.description ?? undefined} error={error(leaf)} value={value(leaf) as string} disabled={saving()} onInput={(event) => edit(leaf, event.currentTarget.value)} />
+      <TextField data-setting={fieldKey(leaf)} label={mark(leaf.title)} hint={hint(leaf)} error={error(leaf)} value={value(leaf) as string} disabled={saving()} onInput={(event) => edit(leaf, event.currentTarget.value)} />
     );
 
   return (
@@ -159,8 +164,8 @@ export function Settings(props: { store: PageStore }) {
                 };
                 return first.kind === "group" ? (
                   <fieldset class="m-panel">
-                    <legend>{first.title}</legend>
-                    <Show when={first.description}>{(text) => <p class="m-quiet">{text()}</p>}</Show>
+                    <legend>{mark(first.title)}</legend>
+                    <Show when={first.description}>{(text) => <p class="m-quiet">{mark(text())}</p>}</Show>
                     <For each={groupFields()}>{field}</For>
                   </fieldset>
                 ) : (

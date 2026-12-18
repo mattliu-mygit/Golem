@@ -51,6 +51,25 @@ describe("searching the Settings tab", () => {
     expect(screen.queryByRole("button", { name: "Show" })).not.toBeInTheDocument();
   });
 
+  it("marks the search's words in a text field's label and hint", async () => {
+    renderWithFakeHost({ openOnReady: "/settings" });
+    await screen.findByRole("textbox", { name: "Run database" });
+    search("database");
+    const input = screen.getByRole("textbox", { name: "Run database" });
+    const field = input.closest(".pt-field")!;
+    expect([...field.querySelectorAll(".pt-field-label mark")].map((mark) => mark.textContent)).toEqual(["database"]);
+    expect([...field.querySelectorAll(".pt-field-hint mark")].map((mark) => mark.textContent)).toEqual(["database"]);
+    expect(input).toHaveAccessibleDescription(/^Path of the SQLite database that holds/);
+  });
+
+  it("marks the search's words in a select's label", async () => {
+    renderWithFakeHost({ openOnReady: "/settings" });
+    await screen.findByRole("textbox", { name: "Run database" });
+    search("export");
+    const field = screen.getByRole("combobox", { name: "OpenTelemetry export" }).closest(".pt-field")!;
+    expect([...field.querySelectorAll(".pt-field-label mark")].map((mark) => mark.textContent)).toEqual(["export"]);
+  });
+
   it("no match offers Clear", async () => {
     renderWithFakeHost({ openOnReady: "/settings" });
     await screen.findByRole("textbox", { name: "Run database" });
