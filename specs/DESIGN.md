@@ -61,7 +61,9 @@ Golem neither reads nor writes the CoreWeave Evaluations service.
   kind with no `[golem]` setting follows the config's top-level `default`, which applies to every
   product. A resumed experiment's tool-using calls stay where it pinned them (Smol and its image,
   or a provider and its image), since that is part of what it tests; drafts and judges follow the
-  config as it is now.
+  config as it is now. Measured on CoreWeave (exp-1c8dc6dd, 2026-12-18): an environment took
+  about 10–23 s from create to ready (12–15 s for a tool call's on a new image), and a Codex judge
+  call 25–32 s end to end, environment included.
 - **Chats** are ACP sessions with the agent the `chat_harness` setting names; the agent drives
   experiments with the `hill-climb` skill, and `experiment-new` links the experiments it creates to
   the chat.
