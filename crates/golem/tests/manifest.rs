@@ -107,4 +107,10 @@ fn the_manifest_declares_the_jobs_and_images_golem_reads_from_eevees_config() {
         !fits(&broken),
         "a job key that isn't a snake_case config key"
     );
+    // eevee's own keys at its config's top level: its providers table and its default provider.
+    for section in ["providers", "default"] {
+        let mut broken = manifest();
+        broken["execution"]["section"] = section.into();
+        assert!(!fits(&broken), "execution section {section}");
+    }
 }
