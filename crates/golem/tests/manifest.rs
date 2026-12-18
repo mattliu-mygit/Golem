@@ -83,24 +83,19 @@ fn chat_delete_confirms_since_it_deletes_and_writes_only_local_state() {
 }
 
 /// Prompting Time's Settings screen lists the jobs and image settings Golem reads from eevee's
-/// config (`experiments/placement.rs`), under Golem's table, from this block.
+/// config under Golem's table, from this block; `experiments/placement.rs` checks its keys are the
+/// ones Golem reads. Here, the schema refuses a block the screen couldn't write to.
 #[test]
-fn the_manifest_declares_the_jobs_and_images_golem_reads_from_eevees_config() {
-    assert_eq!(
-        manifest()["execution"],
-        serde_json::json!({
-            "section": "golem",
-            "jobs": [
-                { "key": "draft_calls", "label": "Draft calls" },
-                { "key": "judge_calls", "label": "Judge calls" },
-                { "key": "tool_calls", "label": "Tool-using calls" }
-            ],
-            "settings": [
-                { "key": "calls_image", "label": "Image for draft and judge calls" },
-                { "key": "tools_image", "label": "Image for tool-using calls" }
-            ]
-        })
-    );
+fn the_manifests_execution_block_fits_only_where_eevees_config_has_room() {
+    let declared = manifest();
+    assert!(fits(&declared));
+    for list in ["jobs", "settings"] {
+        let entries = declared["execution"][list].as_array().unwrap();
+        assert!(
+            entries.iter().all(|entry| entry["label"].is_string()),
+            "{list}"
+        );
+    }
     let mut broken = manifest();
     broken["execution"]["jobs"][0]["key"] = "draft-calls".into();
     assert!(

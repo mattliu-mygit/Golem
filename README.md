@@ -206,8 +206,8 @@ CLI's API hosts and is deleted when the call ends. Creating the environment (pul
 included), signing in, and sending its files may take up to 10 minutes, eevee's setup budget, before
 the CLI's run gets its own 360 seconds, so a slow image pull never eats into the call's time; the
 environment lives at most those two plus 5 minutes. A setup that runs out of its 10 minutes fails the
-call saying so; a draft or judge call tries again, up to three attempts in all, since its CLI never
-started. The provider needs no snapshots. Logins come from the provider's
+call saying so, with eevee's reason after, such as a provider that kept refusing for quota; a draft or
+judge call tries once more, two attempts in all, since its CLI never started. The provider needs no snapshots. Logins come from the provider's
 secrets, never from the Mac: `CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_AUTH_JSON` (the text of Codex's
 `auth.json`), `DEVIN_CREDS` (the text of Devin's `credentials.toml`), and `CURSOR_API_KEY`.
 

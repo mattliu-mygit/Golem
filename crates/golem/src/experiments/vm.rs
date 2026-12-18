@@ -1143,7 +1143,11 @@ fn provider_tried(
                 EeveeKind::Timeout if error.stage == Some(Stage::Setup) => {
                     VmError::Failed(format!(
                         "provider {provider}: {}",
-                        setup_timed_out(DEVIN, setup_timeout)
+                        setup_timed_out(
+                            DEVIN,
+                            setup_timeout,
+                            &safe_error(error.message.lines().next().unwrap_or_default())
+                        )
                     ))
                 }
                 EeveeKind::Timeout => {
@@ -1874,17 +1878,59 @@ done
         }
         let never = || false;
         let (answer, transcript) = run(&sandbox, &call(&fixture, &never));
-        assert_eq!(
-            answer,
-            Err(VmError::Failed(
+        let Err(VmError::Failed(message)) = &answer else {
+            panic!("{answer:?}");
+        };
+        assert!(
+            message.starts_with(
                 "provider fake: the provider didn't finish setting up the environment within \
-                 1 second, so devin never started"
-                    .into()
-            ))
+                 1 second, so devin never started: devin's setup on the provider timed out"
+            ),
+            "{message}"
         );
         assert_eq!(transcript, None);
         let creates = std::fs::read_to_string(fixture.dir.path().join("creates.log")).unwrap();
         assert_eq!(creates.lines().count(), 1, "one environment asked for");
+    }
+
+    #[test]
+    fn a_setup_timeout_keeps_eevees_reason_and_other_setup_errors_keep_their_kind() {
+        let fixture = fixture();
+        let never = || false;
+        let call = call(&fixture, &never);
+        let tried = |error: eevee::error::Error| {
+            provider_tried(
+                &call,
+                "m",
+                "fake",
+                600,
+                DEFAULT_SETUP_TIMEOUT,
+                LOGIN,
+                Err(error.with_stage(Stage::Setup)),
+            )
+            .0
+        };
+        // A provider that kept refusing until the setup's time ran out: still a quota refusal.
+        let reason = "devin setup timed out after 600s (its setup_timeout), with no time left to \
+                      retry: devin couldn't create its environment on the provider: quota: \
+                      the team's occupancy quota is exhausted";
+        assert_eq!(
+            tried(eevee::error::Error::new(EeveeKind::Timeout, reason.into())),
+            Err(VmError::Failed(format!(
+                "provider fake: the provider didn't finish setting up the environment within \
+                 10 minutes, so devin never started: {reason}"
+            )))
+        );
+        // A refusal eevee gave up on before the time ran out keeps its own words.
+        let refused = "devin couldn't create its environment on the provider: quota: the team's \
+                       occupancy quota is exhausted";
+        assert_eq!(
+            tried(eevee::error::Error::new(
+                EeveeKind::Sandbox(eevee_sandbox::error::ErrorKind::Quota),
+                refused.into()
+            )),
+            Err(VmError::Failed(format!("provider fake: {refused}")))
+        );
     }
 
     #[test]

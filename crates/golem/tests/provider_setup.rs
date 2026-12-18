@@ -1,7 +1,8 @@
 //! A draft or judge call whose provider doesn't finish setting up the call's environment within
 //! the placement's setup timeout: `golem-fake-provider` behind a wrapper that holds back every
-//! `create`, with a 1-second setup timeout. The call says the setup timed out, never that the
-//! CLI ran out of its own timeout, and retries it, since the CLI never started.
+//! `create`, with a 1-second setup timeout. The call says the setup timed out, with eevee's
+//! reason, never that the CLI ran out of its own timeout, and retries it once, since the CLI
+//! never started. A provider that refuses the `create` instead fails the call with its own kind.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -24,6 +25,21 @@ tee -a "$dir/requests.log" | while IFS= read -r line; do
 done | "$FAKE" "$@"
 "#;
 
+/// Records every request in requests.log, and answers each `create` itself with a `quota`
+/// refusal whose retry is further off than eevee waits, passing every other line on to the fake.
+const REFUSING_WRAPPER: &str = r#"#!/bin/sh
+dir=$(cd "$(dirname "$0")" && pwd)
+exec 3>&1
+tee -a "$dir/requests.log" | while IFS= read -r line; do
+  case "$line" in
+    *'"method":"create"'*)
+      id=$(printf '%s' "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')
+      printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"the team'"'"'s occupancy quota is exhausted","data":{"kind":"quota","retry_after_seconds":3600}}}\n' "$id" >&3 ;;
+    *) printf '%s\n' "$line" ;;
+  esac
+done | "$FAKE" "$@"
+"#;
+
 /// A stand-in for every CLI, which must never run: the setup times out before it starts.
 const NEVER_CLI: &str = "#!/bin/sh\necho ran >>\"$(dirname \"$0\")/cli-ran.log\"\nexit 9\n";
 
@@ -33,11 +49,11 @@ fn executable(path: &Path, body: &str) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-/// The fake provider behind the holding wrapper, with its files in `root`.
-fn holding_provider(root: &Path) -> Arc<Provider> {
+/// The fake provider behind `wrapper`, with its files in `root`.
+fn wrapped_provider(root: &Path, wrapper: &str) -> Arc<Provider> {
     let bin = root.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
-    executable(&bin.join("provider"), HOLDING_WRAPPER);
+    executable(&bin.join("provider"), wrapper);
     executable(&bin.join("devin"), NEVER_CLI);
     let env = [
         (
@@ -76,10 +92,8 @@ fn creates(root: &Path) -> usize {
         .count()
 }
 
-#[test]
-fn a_call_whose_setup_times_out_says_so_and_retries_it() {
-    let folder = tempfile::tempdir().unwrap();
-    let root = folder.path();
+/// A Devin judge on the fake provider behind `wrapper`, with a 1-second setup timeout.
+fn judge_on(root: &Path, wrapper: &str) -> CliJudge {
     let home = root.join("home");
     std::fs::create_dir_all(&home).unwrap();
     let mut judge = CliJudge::on(
@@ -88,7 +102,7 @@ fn a_call_whose_setup_times_out_says_so_and_retries_it() {
             name: "fake".into(),
             placement: ProviderPlacement {
                 from_snapshot: None,
-                provider: holding_provider(root),
+                provider: wrapped_provider(root, wrapper),
                 image: "registry.example/golem-calls:1".into(),
                 labels: BTreeMap::from([("product".into(), "golem".into())]),
                 cpu: "1".into(),
@@ -107,6 +121,11 @@ fn a_call_whose_setup_times_out_says_so_and_retries_it() {
         ("PATH".into(), "/usr/bin:/bin".into()),
         ("TMPDIR".into(), root.display().to_string()),
     ]);
+    judge
+}
+
+/// The call's error and the phases of the transport events it sent.
+fn failed_call(judge: &CliJudge) -> (CliError, Vec<String>) {
     let events: Mutex<Vec<Value>> = Mutex::default();
     let activity = |event: Value| events.lock().unwrap().push(event);
     let messages = [Message {
@@ -117,6 +136,20 @@ fn a_call_whose_setup_times_out_says_so_and_retries_it() {
     let error = judge
         .chat_json("m", &messages, None, &activity, None)
         .unwrap_err();
+    let phases = events
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|event| event["phase"].as_str().unwrap().to_string())
+        .collect();
+    (error, phases)
+}
+
+#[test]
+fn a_call_whose_setup_times_out_says_so_and_retries_it_once() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    let (error, phases) = failed_call(&judge_on(root, HOLDING_WRAPPER));
 
     let CliError::Process {
         message,
@@ -137,19 +170,49 @@ fn a_call_whose_setup_times_out_says_so_and_retries_it() {
         message.contains("error_category=retryable_process_error"),
         "{message}"
     );
-    assert!(!message.contains("360"), "{message}");
-    // The CLI never started, so each attempt is a new environment: three in all.
-    assert_eq!(*request_count, 3, "{message}");
-    assert_eq!(creates(root), 3);
-    let phases: Vec<String> = events
-        .lock()
-        .unwrap()
-        .iter()
-        .map(|event| event["phase"].as_str().unwrap().to_string())
-        .collect();
-    assert_eq!(
-        phases,
-        ["transport_retry", "transport_retry", "transport_failed"]
+    // eevee's own reason follows.
+    assert!(
+        message
+            .contains("so devin never started: devin's setup on the provider timed out after 1s"),
+        "{message}"
     );
+    assert!(!message.contains("360"), "{message}");
+    // The CLI never started, so the call tries once more, in a new environment: two in all.
+    assert_eq!(*request_count, 2, "{message}");
+    assert_eq!(creates(root), 2);
+    assert_eq!(phases, ["transport_retry", "transport_failed"]);
+    assert!(!root.join("bin/cli-ran.log").exists(), "a CLI ran");
+}
+
+#[test]
+fn a_call_whose_provider_refuses_the_setup_keeps_the_refusals_kind() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    let (error, phases) = failed_call(&judge_on(root, REFUSING_WRAPPER));
+
+    let CliError::Process {
+        message,
+        request_count,
+        ..
+    } = &error
+    else {
+        panic!("not a process error: {error}");
+    };
+    assert!(
+        message.starts_with(
+            "devin judge couldn't run on provider fake: error_category=retryable_process_error \
+             provider_error=quota: "
+        ),
+        "{message}"
+    );
+    assert!(
+        message.contains("occupancy quota is exhausted"),
+        "{message}"
+    );
+    assert!(!message.contains("setting up"), "{message}");
+    // Not a setup timeout: the call fails, and an experiment's resume runs it again.
+    assert_eq!(*request_count, 1, "{message}");
+    assert_eq!(creates(root), 1);
+    assert_eq!(phases, ["transport_failed"]);
     assert!(!root.join("bin/cli-ran.log").exists(), "a CLI ran");
 }

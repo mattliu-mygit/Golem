@@ -496,6 +496,29 @@ fn check_timeout() -> Duration {
 mod tests {
     use super::*;
 
+    /// Prompting Time's Settings screen writes the keys the manifest's `execution` block names,
+    /// so they must be the ones Golem reads: a key renamed on one side only fails here.
+    #[test]
+    fn the_manifests_execution_block_names_the_keys_golem_reads() {
+        let manifest: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../prompting-time-plugin.json")).unwrap();
+        let execution = &manifest["execution"];
+        let keys = |list: &str| -> std::collections::BTreeSet<String> {
+            execution[list]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|entry| entry["key"].as_str().unwrap().to_string())
+                .collect()
+        };
+        let read = |key: fn(Kind) -> &'static str| -> std::collections::BTreeSet<String> {
+            Kind::ALL.map(|kind| key(kind).to_string()).into()
+        };
+        assert_eq!(execution["section"], PRODUCT);
+        assert_eq!(keys("jobs"), read(Kind::config_key));
+        assert_eq!(keys("settings"), read(Kind::image_key));
+    }
+
     #[test]
     fn a_resume_keeps_tool_calls_on_the_provider_and_image_they_started_on() {
         let pinned = serde_json::json!({"sandbox_image_digest": null,

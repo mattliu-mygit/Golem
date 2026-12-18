@@ -175,8 +175,9 @@ enum Ended {
 }
 
 /// Why a call on a provider failed when the provider didn't finish setting up its environment
-/// within `setup_timeout`, before `cli` started: never the CLI's own timeout.
-pub fn setup_timed_out(cli: &str, setup_timeout: Duration) -> String {
+/// within `setup_timeout`, before `cli` started: never the CLI's own timeout. eevee's `reason`
+/// follows, since it says what used the time up, such as a provider that kept refusing for quota.
+pub fn setup_timed_out(cli: &str, setup_timeout: Duration, reason: &str) -> String {
     let seconds = setup_timeout.as_secs();
     let (count, unit) = match seconds {
         0 => (0, "second"),
@@ -186,7 +187,30 @@ pub fn setup_timed_out(cli: &str, setup_timeout: Duration) -> String {
     let plural = if count == 1 { "" } else { "s" };
     format!(
         "the provider didn't finish setting up the environment within {count} {unit}{plural}, \
-         so {cli} never started"
+         so {cli} never started: {reason}"
+    )
+}
+
+/// A draft or judge call's message when its `cli` never started because provider `on` didn't
+/// finish setting up within `setup_timeout`, keeping the first line of eevee's `reason`.
+fn provider_setup_timed_out(
+    cli: Provider,
+    on: &str,
+    setup_timeout: Duration,
+    reason: &str,
+) -> String {
+    let reason: String = reason
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .take(MESSAGE_LIMIT)
+        .collect();
+    format!(
+        "{} judge couldn't run on provider {on}: \
+         error_category=retryable_process_error error=setup_timeout: {}",
+        cli.name(),
+        setup_timed_out(cli.binary(), setup_timeout, &reason)
     )
 }
 
@@ -204,6 +228,10 @@ fn read_transcript(transcript: Option<&Transcript>) -> (String, String) {
 }
 
 const MAX_CLI_RETRIES: u32 = 2;
+/// How many times a call tries again after a provider's setup timeout. eevee's setup timeout
+/// already spans its own retries, so one more environment is enough for a cold image pull, and
+/// a stuck provider holds the call for two setup timeouts at most.
+const SETUP_TIMEOUT_RETRIES: u32 = 1;
 const DIAGNOSTIC_TAIL: usize = 16_000;
 const RETRYABLE_PATTERNS: [&str; 17] = [
     "error_max_structured_output_retries",
@@ -833,12 +861,11 @@ impl CliJudge {
                         && let Some(on) = &self.on_provider =>
                 {
                     Ended::SetupTimedOut {
-                        message: format!(
-                            "{} judge couldn't run on provider {}: \
-                             error_category=retryable_process_error error=setup_timeout: {}",
-                            self.provider.name(),
-                            on.name,
-                            setup_timed_out(self.provider.binary(), on.placement.setup_timeout)
+                        message: provider_setup_timed_out(
+                            self.provider,
+                            &on.name,
+                            on.placement.setup_timeout,
+                            &error.message,
                         ),
                     }
                 }
@@ -963,6 +990,7 @@ impl CliJudge {
         };
         let invocation_started = Instant::now();
         let mut last: Option<CliError> = None;
+        let mut setup_retries = 0;
         for index in 0..=MAX_CLI_RETRIES {
             let started = Instant::now();
             let (ended, atif) = self.run(call, transcript.is_some())?;
@@ -1011,12 +1039,11 @@ impl CliJudge {
                     issue.insert("retry_reason".into(), json!("setup_timeout"));
                     let elapsed = started.elapsed();
                     let digest = raw_output_digest(&message);
-                    let error = CliError::Process {
-                        message,
-                        provider_issue: Map::new(),
-                        request_count: index + 1,
-                    };
-                    if index < MAX_CLI_RETRIES {
+                    if index < MAX_CLI_RETRIES && setup_retries < SETUP_TIMEOUT_RETRIES {
+                        // The last attempt another setup timeout would leave.
+                        let attempts =
+                            MAX_CLI_RETRIES.min(index + SETUP_TIMEOUT_RETRIES - setup_retries) + 1;
+                        setup_retries += 1;
                         emit(
                             "transport_retry",
                             format!(
@@ -1024,7 +1051,7 @@ impl CliJudge {
                                 call.model,
                                 elapsed.as_secs_f64(),
                                 index + 2,
-                                MAX_CLI_RETRIES + 1
+                                attempts
                             ),
                             index + 2,
                             elapsed,
@@ -1033,7 +1060,6 @@ impl CliJudge {
                             digest,
                             issue,
                         );
-                        last = Some(error);
                         self.wait_before_retry(self.retry_base_delay * 2u32.pow(index))?;
                         continue;
                     }
@@ -1052,7 +1078,11 @@ impl CliJudge {
                         digest,
                         issue,
                     );
-                    return Err(error);
+                    return Err(CliError::Process {
+                        message,
+                        provider_issue: Map::new(),
+                        request_count: index + 1,
+                    });
                 }
             };
             // Devin prints only its answer; the others print their event stream.
@@ -1258,14 +1288,37 @@ mod tests {
 
     #[test]
     fn a_setup_timeout_names_the_setup_budget_in_minutes_or_seconds() {
-        let words = |seconds| setup_timed_out("devin", Duration::from_secs(seconds));
+        let words = |seconds| setup_timed_out("devin", Duration::from_secs(seconds), "why");
         assert_eq!(
             words(600),
             "the provider didn't finish setting up the environment within 10 minutes, so devin \
-             never started"
+             never started: why"
         );
         assert!(words(60).contains("within 1 minute,"), "{}", words(60));
         assert!(words(90).contains("within 90 seconds,"), "{}", words(90));
+    }
+
+    #[test]
+    fn a_setup_timeout_keeps_eevees_reason_so_a_quota_refusal_reads_as_one() {
+        // eevee times a setup out when the provider kept refusing until the setup's time ran out.
+        let reason = "devin setup timed out after 600s (its setup_timeout), with no time left \
+                      to retry: devin couldn't create its environment on the provider: quota: \
+                      the team's occupancy quota is exhausted (transcript in /tmp/run)";
+        let message = provider_setup_timed_out(
+            Provider::Devin,
+            "coreweave",
+            Duration::from_secs(600),
+            &format!("{reason}\nsecond line"),
+        );
+        assert_eq!(
+            message,
+            format!(
+                "devin judge couldn't run on provider coreweave: \
+                 error_category=retryable_process_error error=setup_timeout: the provider didn't \
+                 finish setting up the environment within 10 minutes, so devin never started: \
+                 {reason}"
+            )
+        );
     }
 
     #[test]
