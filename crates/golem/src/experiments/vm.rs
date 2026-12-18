@@ -122,6 +122,11 @@ const MAX_ANSWER_BYTES: u64 = 1024 * 1024;
 const MAX_TRANSCRIPT_BYTES: u64 = 64 * 1024 * 1024;
 /// Timeout of each setup command in the machine.
 const SETUP_TIMEOUT_SECONDS: u64 = 60;
+/// How many environments a tool-using call on a provider gets when the provider doesn't finish
+/// setting one up within eevee's setup timeout, as drafts and judges get: Devin never started, so
+/// another environment can't run it twice, and a stuck provider holds the call for two setup
+/// timeouts at most.
+const SETUP_TIMEOUT_ATTEMPTS: u32 = 2;
 
 /// The hosts `provider`'s machine may reach, or none when tool-using steps can't run it yet.
 /// Only Devin so far: Claude Code's login inside a machine is untested (the outline's Open
@@ -933,7 +938,8 @@ impl CallFolder {
 /// in dangerous mode, the arm's skill at /skill and the item's files at /in read-only, /out
 /// writable, and /out/answer.json Devin's answer file, which comes back, as its export and
 /// output do, only through eevee's redaction there. Golem's cancel reaches the run, which
-/// deletes the environment on every path.
+/// deletes the environment on every path. A setup timeout gets one more environment
+/// (`SETUP_TIMEOUT_ATTEMPTS`).
 fn on_provider(sandbox: &Sandbox, on: &OnProvider, call: &Call) -> Tried {
     if hosts(call.provider).is_none() {
         return (
@@ -965,36 +971,65 @@ fn on_provider(sandbox: &Sandbox, on: &OnProvider, call: &Call) -> Tried {
                 })
             })
             .transpose()?;
-        Ok::<_, String>((login, skill, CallFolder::new(call.item)?))
+        Ok::<_, String>((login, skill))
     })();
-    let (login, skill, folder) = match prepared {
+    let (login, skill) = match prepared {
         Ok(prepared) => prepared,
         Err(error) => return (Err(VmError::Failed(error)), None),
     };
-    let spec = provider_spec(sandbox, on, call, skill, &folder);
-    let name = machine_name("hillclimb");
-    (call.log)(
-        "vm_created",
-        format!("Machine {name} starting on provider {}", on.name),
-        json!({"machine": name, "image": sandbox.image, "provider": on.name}),
-    );
-    let (sender, receiver) = std::sync::mpsc::channel();
-    let result = with_cancel(call.cancelled, |cancel| {
-        eevee::once::run_once(&spec, call.prompt, cancel, Some(&sender))
-    });
-    drop(sender);
-    let events: Vec<Event> = receiver.try_iter().collect();
-    let tried = provider_tried(
-        call,
-        &name,
-        &on.name,
-        sandbox.timeout_seconds,
-        on.placement.setup_timeout,
-        &login,
-        result,
-    );
-    log_deletes(call, &name, &events);
-    tried
+    let mut attempt = 1;
+    loop {
+        let folder = match CallFolder::new(call.item) {
+            Ok(folder) => folder,
+            Err(error) => return (Err(VmError::Failed(error)), None),
+        };
+        let spec = provider_spec(sandbox, on, call, skill.clone(), &folder);
+        let name = machine_name("hillclimb");
+        (call.log)(
+            "vm_created",
+            format!("Machine {name} starting on provider {}", on.name),
+            json!({"machine": name, "image": sandbox.image, "provider": on.name}),
+        );
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let result = with_cancel(call.cancelled, |cancel| {
+            eevee::once::run_once(&spec, call.prompt, cancel, Some(&sender))
+        });
+        drop(sender);
+        let events: Vec<Event> = receiver.try_iter().collect();
+        let setup_timed_out = result.as_ref().is_err_and(|error| {
+            matches!(error.kind, EeveeKind::Timeout) && error.stage == Some(Stage::Setup)
+        });
+        let (answer, transcript) = provider_tried(
+            call,
+            &name,
+            &on.name,
+            sandbox.timeout_seconds,
+            on.placement.setup_timeout,
+            &login,
+            result,
+        );
+        log_deletes(call, &name, &events);
+        match answer {
+            Err(VmError::Failed(why)) if setup_timed_out => {
+                if attempt < SETUP_TIMEOUT_ATTEMPTS && !(call.cancelled)() {
+                    (call.log)(
+                        "vm_setup_retried",
+                        format!(
+                            "Machine {name} didn't finish setting up; trying attempt {} of \
+                             {SETUP_TIMEOUT_ATTEMPTS} in a new environment",
+                            attempt + 1
+                        ),
+                        json!({"machine": name, "provider": on.name, "error": why}),
+                    );
+                    attempt += 1;
+                    continue;
+                }
+                let why = format!("{why} (after {attempt} attempts)");
+                return (Err(VmError::Failed(why)), transcript);
+            }
+            answer => return (answer, transcript),
+        }
+    }
 }
 
 /// Logs how the call's environments ended, from its eevee run's `events`: eevee deletes each
@@ -1853,7 +1888,7 @@ done
 "#;
 
     #[test]
-    fn on_a_provider_a_setup_timeout_says_the_setup_timed_out_not_devin() {
+    fn on_a_provider_a_setup_timeout_tries_one_more_environment_then_says_the_setup_timed_out() {
         use std::os::unix::fs::PermissionsExt;
         let fixture = fixture();
         let command = fixture.dir.path().join("provider");
@@ -1877,7 +1912,13 @@ done
             on.placement.setup_timeout = Duration::from_secs(1);
         }
         let never = || false;
-        let (answer, transcript) = run(&sandbox, &call(&fixture, &never));
+        let phases = Mutex::new(Vec::new());
+        let log = |phase: &str, _: String, _: Value| phases.lock().unwrap().push(phase.to_string());
+        let call = Call {
+            log: &log,
+            ..call(&fixture, &never)
+        };
+        let (answer, transcript) = run(&sandbox, &call);
         let Err(VmError::Failed(message)) = &answer else {
             panic!("{answer:?}");
         };
@@ -1888,9 +1929,21 @@ done
             ),
             "{message}"
         );
+        assert!(message.ends_with(" (after 2 attempts)"), "{message}");
         assert_eq!(transcript, None);
+        // Devin never started, so a second environment can't run it twice; a third isn't tried.
         let creates = std::fs::read_to_string(fixture.dir.path().join("creates.log")).unwrap();
-        assert_eq!(creates.lines().count(), 1, "one environment asked for");
+        assert_eq!(creates.lines().count(), 2, "two environments asked for");
+        assert_eq!(
+            phases.into_inner().unwrap(),
+            [
+                "vm_created",
+                "vm_deleted",
+                "vm_setup_retried",
+                "vm_created",
+                "vm_deleted"
+            ]
+        );
     }
 
     #[test]

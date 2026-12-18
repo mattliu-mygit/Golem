@@ -236,7 +236,8 @@ They then ignore the Smol runtime, set or not. Each call runs through eevee, as 
 item's files, read-only, at `/in`, and an empty `/out` for its answer, and is deleted when the
 call ends. Creating the environment, signing in, and sending its files may take up to 10 minutes,
 and then Devin's run may take 30, with 4 GiB of memory, in the image's own environment; the
-environment lives at most 45 minutes.
+environment lives at most 45 minutes. A setup that runs out of its 10 minutes gets one more
+environment, as a draft or judge call does, since Devin never started.
 A transcript, answer, or output file over 64 MiB fails the call, since eevee reads back no file
 larger. So does a call whose files, the item's files and the skill folder packed with the prompt
 as one tar, come to over 64 MiB, eevee's limit for what one call puts into its environment. Devin's login is the provider secret `DEVIN_CREDS`. Golem gets a call's transcript, answer,
