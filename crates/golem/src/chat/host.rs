@@ -27,7 +27,7 @@
 //! `additions.env` over eevee's minimal environment: it is the user's agent, which builds
 //! datasets with `gh` and its own tools. A read-only GitHub token stored with `set-github-token`
 //! goes in as `GH_TOKEN`, so its `gh` reads with that token rather than the user's login; without
-//! one, the daemon warns once per start. It runs at the level `Harness::level` gives the
+//! one, the daemon warns once per start, and one it can't read stops the chat's start. It runs at the level `Harness::level` gives the
 //! `chat_level` setting, read as the harness starts: at `full`, the default, nothing asks and
 //! Golem's deny list (`super::deny`) is all that stops it; at `ask` it asks in the chat before
 //! what its mode needs permission for. `GOLEM_CHAT_ASKS` tells the Golem it runs whether the
@@ -167,8 +167,10 @@ fn harness_env(
         Ok(Some(token)) => {
             env.insert("GH_TOKEN".into(), token);
         }
-        Ok(None) => warn_github_login("no read-only GitHub token is stored"),
-        Err(error) => warn_github_login(&format!("Golem couldn't read its GitHub token: {error}")),
+        Ok(None) => warn_github_login(),
+        // A token stored but unreadable, such as in a locked Keychain, stops the chat rather
+        // than giving its agent the user's login, which can write.
+        Err(error) => return Err(format!("Couldn't read the chat's GitHub token: {error}")),
     }
     env.insert("GOLEM_CHAT_ID".into(), id.into());
     let asks = if harness.asks_first(level) { "1" } else { "0" };
@@ -268,15 +270,16 @@ fn warn_full() {
     });
 }
 
-/// Says on the daemon's error output, once per daemon start, that the chat's agent uses the
-/// user's own GitHub login because `why`: its `gh` can write as the user. The chat still runs,
-/// since its agent builds datasets with `gh`.
-fn warn_github_login(why: &str) {
+/// Says on the daemon's error output, once per daemon start, that no read-only GitHub token is
+/// stored, so the chat's agent's `gh` can write as the user. The chat still runs, since its agent
+/// builds datasets with `gh`.
+fn warn_github_login() {
     static WARNED: std::sync::Once = std::sync::Once::new();
     WARNED.call_once(|| {
         eprintln!(
-            "golem daemon: warning: {why}, so the chat's agent uses your full GitHub login, \
-             which can write; store a read-only token with `golem set-github-token`"
+            "golem daemon: warning: no read-only GitHub token is stored, so the chat's agent \
+             uses your full GitHub login, which can write; store one with `golem \
+             set-github-token`"
         )
     });
 }

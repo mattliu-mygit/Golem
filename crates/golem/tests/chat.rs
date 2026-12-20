@@ -886,6 +886,31 @@ fn a_stored_github_token_reaches_the_harness_as_gh_token_and_the_daemon_doesnt_w
 }
 
 #[test]
+fn a_github_token_the_keychain_wont_give_stops_the_chats_start() {
+    let world = World::new();
+    let keychain = world.plugin.folder.path().join("keychain");
+    std::fs::create_dir_all(&keychain).unwrap();
+    std::fs::write(keychain.join("locked"), "").unwrap();
+    let daemon = world.daemon();
+    let id = world.new_chat();
+    world.send(&id, "Hello");
+    let chat = world.wait_for(&id, "idle");
+    stop(daemon);
+    let errors: Vec<Value> = items(&chat)
+        .into_iter()
+        .filter(|item| item["kind"] == "error")
+        .collect();
+    assert!(
+        errors.iter().any(|item| item["text"]
+            .as_str()
+            .unwrap()
+            .contains("Couldn't read the chat's GitHub token")),
+        "{errors:#?}"
+    );
+    assert!(world.events(&id, "started").is_empty());
+}
+
+#[test]
 fn at_chat_level_ask_a_devin_chat_asks_and_keeps_the_deny_list() {
     let world = World::presets(json!({"chat_level": "ask"}));
     let daemon = world.daemon();

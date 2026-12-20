@@ -179,7 +179,8 @@ that can only read, so its `gh`, `gh api` with fields included, can't write as y
 
 A chat's agent then gets the token as `GH_TOKEN` when it starts, and `gh` uses it before your own
 login. Without one, the agent uses your gh login, which can write, and the daemon warns once per
-start. Golem doesn't log the token or put it in transcripts, but it is in the agent's environment,
+start. A stored token Golem can't read, such as from a locked Keychain, stops the chat's agent from
+starting, with the reason in the chat. Golem doesn't log the token or put it in transcripts, but it is in the agent's environment,
 so a command the agent runs, such as `env`, can show it in the chat. The agent could still reach
 your own login on purpose, by running `gh` without `GH_TOKEN`: the token stops mistakes, not an
 agent set on getting around it.
