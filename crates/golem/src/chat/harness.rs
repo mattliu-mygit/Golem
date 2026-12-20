@@ -25,6 +25,13 @@
 //! A chat keeps the harness it was created with, since an ACP session loads only in the agent
 //! that created it.
 //!
+//! The `chat_level` setting, `full` (the default) or `ask`, chooses whether the agent asks the user
+//! before what its mode needs permission for (`Harness::level`): at `full` the devin preset runs
+//! in Devin's bypass mode and the claude preset in Claude's bypassPermissions mode, each with
+//! Golem's deny list (`super::deny`); the codex preset runs in its adapter's default mode, Codex's
+//! auto review in its workspace sandbox, since Codex has no rules that deny a command by name;
+//! cursor, which has no such mode, and a custom command, whose modes Golem can't know, ask.
+//!
 //! eevee runs the harness (`agent`): the devin and cursor presets as its Devin and Cursor
 //! presets, which build the same `devin [--model M] acp` and `agent [--model M] acp`; the claude
 //! and codex presets and a custom command as its custom ACP command (`Agent::Acp`), word for
@@ -32,7 +39,7 @@
 
 use std::collections::BTreeMap;
 
-use eevee::spec::{Agent, CursorOptions, DevinOptions};
+use eevee::spec::{Agent, CursorOptions, DevinOptions, Level};
 use serde_json::{Value, json};
 
 /// The harness when the setting is missing.
@@ -55,6 +62,19 @@ const PRESETS: [(&str, &[&str]); 4] = [
 const MODEL_PRESETS: [&str; 2] = ["devin", "cursor"];
 
 const SHAPE: &str = "devin, claude, codex, cursor, or custom";
+
+/// The level the `chat_level` setting chooses: full when it is missing.
+pub fn chosen_level(settings: &Value) -> Result<Level, String> {
+    match settings
+        .get("chat_level")
+        .and_then(Value::as_str)
+        .map(str::trim)
+    {
+        None | Some("" | "full") => Ok(Level::Full),
+        Some("ask") => Ok(Level::Ask),
+        Some(_) => Err("chat_level must be full or ask".into()),
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Harness {
@@ -194,6 +214,18 @@ impl Harness {
         }
     }
 
+    /// The level the agent runs at when the user chose `chosen`: chosen on the devin and claude
+    /// presets, which take Golem's deny list; auto on codex, its adapter's own default; ask on
+    /// cursor, which has no mode for full, and a custom command, which runs in its own default
+    /// mode whatever the level.
+    pub fn level(&self, chosen: Level) -> Level {
+        match self.name.as_str() {
+            "devin" | "claude" => chosen,
+            "codex" => Level::Auto,
+            _ => Level::Ask,
+        }
+    }
+
     /// The setting as settings.json and a chat keep it: the preset's name, the preset and its
     /// model, or the command and its environment.
     pub fn setting(&self) -> Value {
@@ -313,6 +345,28 @@ mod tests {
                 env: BTreeMap::from([("X".into(), "1".into())]),
             }
         );
+    }
+
+    #[test]
+    fn chat_level_is_full_unless_ask_and_only_devin_and_claude_run_at_full() {
+        assert_eq!(chosen_level(&json!({})), Ok(Level::Full));
+        assert_eq!(
+            chosen_level(&json!({"chat_level": " ask "})),
+            Ok(Level::Ask)
+        );
+        assert_eq!(
+            chosen_level(&json!({"chat_level": "auto"})),
+            Err("chat_level must be full or ask".into())
+        );
+        let level = |setting: Value, chosen| Harness::from_setting(&setting).unwrap().level(chosen);
+        for chosen in [Level::Full, Level::Ask] {
+            assert_eq!(level(json!("devin"), chosen), chosen);
+            assert_eq!(level(json!("claude"), chosen), chosen);
+            // Codex has no rules by name, so it stays in its sandbox, as Whooper's fix agent does.
+            assert_eq!(level(json!("codex"), chosen), Level::Auto);
+            assert_eq!(level(json!("cursor"), chosen), Level::Ask);
+            assert_eq!(level(json!({"command": ["a"]}), chosen), Level::Ask);
+        }
     }
 
     #[test]

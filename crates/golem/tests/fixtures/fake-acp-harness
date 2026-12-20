@@ -14,11 +14,16 @@ calls authenticate. A prompt then sends a cursor/update_todos notification (whic
 ignores) and asks cursor/ask_question; the answer brings cursor/create_plan, and the plan's answer
 adds a chunk naming its outcome and ends the turn.
 
+With --devin it acts as `devin acp` does with modes: session/new offers accept-edits, smart, and
+bypass, starting in smart, and session/set_mode switches; a `devin` stand-in runs it with
+Devin's arguments, such as `--config <file> acp`.
+
 With --forget, session/load fails with "no such session"; with --no-load, initialize says it
 can't load sessions (loadSession false). Either way the client must open a new session.
 
 It appends what it saw to harness.jsonl in its working folder: its start (GOLEM_CHAT_ID, the
-folder, ACP_BACKEND), each session it opened, each prompt's blocks, each authenticate, and each
+folder, ACP_BACKEND, GOLEM_CHAT_LEVEL, its arguments, the config `--config` names, and the
+folder's .claude/settings.local.json), each mode set, each session it opened, each prompt's blocks, each authenticate, and each
 answer it got.
 """
 
@@ -30,6 +35,7 @@ SESSION = "sess-1"
 CURSOR = "--cursor" in sys.argv[1:]
 FORGET = "--forget" in sys.argv[1:]
 NO_LOAD = "--no-load" in sys.argv[1:]
+DEVIN = "--devin" in sys.argv[1:]
 signed_in = not CURSOR
 
 
@@ -47,6 +53,14 @@ def chunk(text):
     update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}})
 
 
+def read_json(path):
+    try:
+        with open(path) as text:
+            return json.load(text)
+    except OSError:
+        return None
+
+
 def log(entry):
     with open("harness.jsonl", "a") as out:
         out.write(json.dumps(entry) + "\n")
@@ -59,6 +73,11 @@ log({
     "acp_backend": os.environ.get("ACP_BACKEND"),
     "fake_acp": os.environ.get("FAKE_ACP"),
     "passthrough": os.environ.get("GOLEM_TEST_PASSTHROUGH"),
+    "level": os.environ.get("GOLEM_CHAT_LEVEL"),
+    "argv": sys.argv[1:],
+    "config": read_json(sys.argv[sys.argv.index("--config") + 1])
+    if "--config" in sys.argv else None,
+    "claude_settings": read_json(os.path.join(".claude", "settings.local.json")),
 })
 prompt_id = None
 for line in sys.stdin:
@@ -80,8 +99,13 @@ for line in sys.stdin:
             send({"id": message["id"],
                   "error": {"code": -32000, "message": "Authentication required"}})
             continue
+        modes = ["accept-edits", "smart", "bypass"] if DEVIN else ["smart"]
         send({"id": message["id"], "result": {"sessionId": SESSION, "modes": {
-            "currentModeId": "smart", "availableModes": [{"id": "smart", "name": "Smart"}]}}})
+            "currentModeId": "smart",
+            "availableModes": [{"id": mode, "name": mode} for mode in modes]}}})
+    elif method == "session/set_mode":
+        log({"event": "set_mode", "mode": message["params"]["modeId"]})
+        send({"id": message["id"], "result": {}})
     elif method == "session/load":
         log({"event": "load", "params": message["params"]})
         if FORGET:

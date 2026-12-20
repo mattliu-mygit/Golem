@@ -101,6 +101,8 @@ describe("the Settings tab", () => {
     const host = renderWithFakeHost({ openOnReady: "/settings" });
     const agent = (await screen.findByRole("combobox", { name: "Chat agent" })) as HTMLSelectElement;
     expect(agent.selectedOptions[0]?.textContent).toBe("Devin (default)");
+    const level = screen.getByRole("combobox", { name: "Chat agent permissions" }) as HTMLSelectElement;
+    expect(level.selectedOptions[0]?.textContent).toBe("Full (default)");
     fireEvent.input(screen.getByRole("textbox", { name: "Chat agent model" }), "gemini-4-neon");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText("Saved.")).toBeInTheDocument();

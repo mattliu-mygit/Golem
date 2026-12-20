@@ -4,6 +4,12 @@
 //! prints `fingerprint: <sha256>` on its last line; nothing else happens. `--expect <sha256>` runs
 //! only when the request, built again from what is current, still has that fingerprint; otherwise
 //! the action exits 13 and Prompting Time previews again. `--expect` never reads the saved file.
+//!
+//! Anyone who can run the binary can print and then expect, so the confirmation holds only where
+//! the user, not the caller, runs `--expect`: Prompting Time after its dialog, or a chat's agent
+//! whose harness asks the user before each command. A chat's agent that runs without asking
+//! (`GOLEM_CHAT_LEVEL`, which the chat's host sets, other than ask) is refused `--expect`, so it
+//! asks the user to start, resume, or install from the page instead.
 
 use golem_eval::canonical_json::{INDENTED, dumps};
 use serde_json::Value;
@@ -11,6 +17,9 @@ use sha2::{Digest, Sha256};
 
 use crate::failure::{Failure, Result, refused};
 use crate::state::{state_dir, write_atomic};
+
+/// The variable that names the level a chat's agent runs at, for the commands it runs.
+pub const CHAT_LEVEL: &str = "GOLEM_CHAT_LEVEL";
 
 /// Prompting Time shows a confirmation from a request file of at most 1 MiB; this leaves room.
 const REQUEST_LIMIT_BYTES: usize = 1_000_000;
@@ -67,6 +76,15 @@ pub fn confirmed(action: &str, text: &str, flags: &Flags, what: &str) -> Result<
         );
         println!("fingerprint: {}", fingerprint(text));
         return Ok(false);
+    }
+    if let Ok(level) = std::env::var(CHAT_LEVEL)
+        && level != "ask"
+    {
+        return Err(refused(format!(
+            "The chat's agent runs at {level}, where nothing asks the user, so it can't confirm \
+             the request to {what}; ask the user to do it on Golem's page, such as Start, \
+             Resume, or Install on the experiment, where Prompting Time asks them to confirm. Nothing ran."
+        )));
     }
     if flags.expect.as_deref() != Some(fingerprint(text).as_str()) {
         return Err(Failure::RequestChanged(format!(

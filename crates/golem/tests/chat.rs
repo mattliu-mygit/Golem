@@ -25,6 +25,8 @@ const HARNESS: &str = concat!(
 
 struct World {
     plugin: Plugin,
+    /// The PATH the daemon runs with, when the test puts stand-in CLIs first.
+    path: Option<String>,
     /// Daemons this test started, stopped when it ends even by a failed assertion.
     daemons: RefCell<Vec<u32>>,
 }
@@ -53,7 +55,46 @@ impl World {
         );
         World {
             plugin,
+            path: None,
             daemons: RefCell::default(),
+        }
+    }
+
+    /// A run database and `settings`, with stand-ins for devin and npx that run the stand-in
+    /// agent first on the daemon's PATH: `devin` with `--devin`, and `npx`, which runs the
+    /// claude and codex presets' adapters, plain.
+    fn presets(settings: Value) -> World {
+        let plugin = Plugin::new();
+        plugin.write_state("settings.json", &settings);
+        let devin = format!(
+            "#!/bin/sh\n[ \"$1\" = --version ] && echo 'devin 3000.11.234 (0a1b2c3)' && exit 0\n\
+             exec python3 {HARNESS} --devin \"$@\"\n"
+        );
+        let npx = format!("#!/bin/sh\nexec python3 {HARNESS}\n");
+        let bin = common::fake_bin(plugin.folder.path(), &[("devin", &devin), ("npx", &npx)]);
+        let bin = bin.split(':').next().unwrap();
+        let path = format!("{bin}:{}", std::env::var("PATH").unwrap_or_default());
+        World {
+            plugin,
+            path: Some(path),
+            daemons: RefCell::default(),
+        }
+    }
+
+    /// The first `started` entry the stand-in agent logged for chat `id`, once the harness has
+    /// started.
+    fn started(&self, id: &str) -> Value {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            if let Some(started) = self.events(id, "started").into_iter().next() {
+                return started;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the harness didn't start\ndaemon: {}",
+                std::fs::read_to_string(self.daemon_log()).unwrap_or_default()
+            );
+            std::thread::sleep(Duration::from_millis(50));
         }
     }
 
@@ -69,12 +110,13 @@ impl World {
             .append(true)
             .open(self.daemon_log())
             .unwrap();
+        let mut env = vec![("ACP_BACKEND", "windsurf"), ("GOLEM_TEST_PASSTHROUGH", "1")];
+        if let Some(path) = &self.path {
+            env.push(("PATH", path));
+        }
         let child = self
             .plugin
-            .command(
-                &["daemon"],
-                &[("ACP_BACKEND", "windsurf"), ("GOLEM_TEST_PASSTHROUGH", "1")],
-            )
+            .command(&["daemon"], &env)
             .stderr(log)
             .spawn()
             .unwrap();
@@ -85,7 +127,9 @@ impl World {
     fn new_chat(&self) -> String {
         let created = self.plugin.run(&["chat-new"]).json();
         assert_eq!(created["status"], "idle");
-        assert_eq!(created["harness"], "custom");
+        if self.path.is_none() {
+            assert_eq!(created["harness"], "custom");
+        }
         assert_eq!(created["items"], json!([]));
         created["chat_id"].as_str().unwrap().to_string()
     }
@@ -734,6 +778,137 @@ fn an_experiment_created_from_a_chat_links_to_it() {
         json!([created["experiment_id"]])
     );
     assert_ne!(other["experiment_id"], created["experiment_id"]);
+}
+
+/// The deny rules in the config the devin stand-in was started with.
+fn devin_deny(started: &Value) -> Vec<String> {
+    serde_json::from_value(started["config"]["permissions"]["deny"].clone()).unwrap()
+}
+
+/// The mode each session/set_mode asked for.
+fn modes_set(world: &World, id: &str) -> Vec<String> {
+    world
+        .events(id, "set_mode")
+        .iter()
+        .map(|entry| entry["mode"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn a_devin_chat_runs_in_bypass_mode_with_golems_deny_list_by_default_and_warns_once() {
+    let world = World::presets(json!({}));
+    let daemon = world.daemon();
+    let id = world.new_chat();
+    world.send(&id, "Hello");
+    let chat = world.wait_for(&id, "needs_you");
+    assert_eq!(chat["harness"], "devin");
+    let started = world.started(&id);
+    assert_eq!(started["level"], "full");
+    let state = world.plugin.state().display().to_string();
+    let deny = devin_deny(&started);
+    for rule in [
+        "Exec(sudo)".to_string(),
+        "Exec(git push)".into(),
+        "Exec(security)".into(),
+        "Write(~/.ssh/**)".into(),
+        "Write(~/.claude/skills/**)".into(),
+        format!("Write({state}/settings.json)"),
+        format!("Write({state}/chats/.devin-data/**)"),
+        format!("Write({}.daemon-lock)", world.plugin.db().display()),
+    ] {
+        assert!(deny.contains(&rule), "no {rule} in {deny:#?}");
+    }
+    assert!(
+        !deny.iter().any(|rule| rule.contains("/experiments")),
+        "{deny:#?}"
+    );
+    assert_eq!(modes_set(&world, &id), ["bypass"]);
+    // A second chat starts a second harness at full; the warning says it once.
+    let other = world.new_chat();
+    world.send(&other, "Hello");
+    world.wait_for(&other, "needs_you");
+    stop(daemon);
+    let log = std::fs::read_to_string(world.daemon_log()).unwrap();
+    assert_eq!(log.matches("runs at full").count(), 1, "{log}");
+    assert!(log.contains("chat_level = \"ask\""), "{log}");
+}
+
+#[test]
+fn at_chat_level_ask_a_devin_chat_asks_and_keeps_the_deny_list() {
+    let world = World::presets(json!({"chat_level": "ask"}));
+    let daemon = world.daemon();
+    let id = world.new_chat();
+    world.send(&id, "Hello");
+    let chat = world.wait_for(&id, "needs_you");
+    let started = world.started(&id);
+    assert_eq!(started["level"], "ask");
+    assert!(devin_deny(&started).contains(&"Exec(sudo)".to_string()));
+    assert_eq!(modes_set(&world, &id), ["accept-edits"]);
+    let asked = items(&chat);
+    assert!(
+        asked
+            .iter()
+            .any(|item| item["kind"] == "permission" && item["status"] == "waiting"),
+        "{asked:#?}"
+    );
+    world.approve(&id, "allow");
+    world.wait_for(&id, "idle");
+    stop(daemon);
+    let log = std::fs::read_to_string(world.daemon_log()).unwrap();
+    assert!(!log.contains("runs at full"), "{log}");
+}
+
+#[test]
+fn a_claude_chat_runs_in_bypass_permissions_with_the_deny_list_and_a_codex_chat_at_auto() {
+    let world = World::presets(json!({"chat_harness": "claude"}));
+    let daemon = world.daemon();
+    let claude = world.new_chat();
+    world
+        .plugin
+        .run(&["save-settings", r#"{"chat_harness": "codex"}"#])
+        .json();
+    let codex = world.new_chat();
+    world.send(&claude, "Hello");
+    world.send(&codex, "Hello");
+    world.wait_for(&claude, "needs_you");
+    world.wait_for(&codex, "needs_you");
+    let started = world.started(&claude);
+    assert_eq!(started["level"], "full");
+    let settings = &started["claude_settings"]["permissions"];
+    assert_eq!(settings["defaultMode"], "bypassPermissions");
+    let deny: Vec<String> = serde_json::from_value(settings["deny"].clone()).unwrap();
+    let state = world.plugin.state().display().to_string();
+    for rule in [
+        "Bash(sudo *)".to_string(),
+        "Bash(git push *)".into(),
+        "Edit(~/.claude/skills/**)".into(),
+        format!("Edit(/{state}/chats/{claude}/.claude/**)"),
+    ] {
+        assert!(deny.contains(&rule), "no {rule} in {deny:#?}");
+    }
+    // Codex has no rules by name, so it runs in its adapter's own mode, its sandbox.
+    let started = world.started(&codex);
+    assert_eq!(started["level"], "auto");
+    assert_eq!(started["claude_settings"], Value::Null);
+    // At ask, the claude chat's next harness starts in Claude's default mode, which asks.
+    world.approve(&claude, "allow");
+    world.wait_for(&claude, "idle");
+    world
+        .plugin
+        .run(&["save-settings", r#"{"chat_level": "ask"}"#])
+        .json();
+    stop(daemon);
+    let daemon = world.daemon();
+    world.send(&claude, "Again");
+    world.wait_for(&claude, "needs_you");
+    let restarted = world.events(&claude, "started");
+    let last = restarted.last().unwrap();
+    assert_eq!(last["level"], "ask");
+    assert_eq!(
+        last["claude_settings"]["permissions"]["defaultMode"],
+        "default"
+    );
+    stop(daemon);
 }
 
 #[test]

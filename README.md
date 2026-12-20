@@ -103,8 +103,51 @@ Prompting Time's Settings tab and the page's Settings tab both edit:
   [Smol CLI](https://smolmachines.com/docs/installation), 1.35.0 or newer.
 - **OpenTelemetry export** and **OpenTelemetry prompts and answers**, below.
 - **Chat agent**, **Chat agent model**, and **Chat agent command**: the ACP agent new chats run.
+- **Chat agent permissions** (`chat_level`): `full`, the default, or `ask`. See below.
 
-The daemon reads the run database, sandbox runtime, and export settings when it starts, so a change
+### What the chat's agent may not do
+
+At `chat_level = "full"`, the default, the chat's agent runs commands and edits files without
+asking you, as Whooper's reviews and fixes do, and the daemon warns once per start on its error
+output. The devin agent runs in Devin's bypass mode with the list below in its config, and the
+claude agent in Claude's bypassPermissions mode with the list in the chat folder's
+`.claude/settings.local.json`. The codex agent stays in its adapter's own mode, auto review in its
+workspace sandbox, because Codex can't deny a command by name; cursor, which has no such mode, and a
+custom agent ask. At `"ask"` every agent asks in the chat before anything its mode needs
+permission for, and the deny list still applies to devin and claude.
+
+The agent is refused, at every level:
+
+- **Another user**: `sudo`, `su`, `doas`.
+- **Pushes and GitHub writes**: `git push`, `git remote add`, `git remote set-url`, `git config
+  --global`, and `gh pr create`, `merge`, `comment`, `review`, `edit`, `close`, `gh issue create`,
+  `comment`, `gh api -X`, `--method`. Reading GitHub with `gh` to build datasets runs.
+- **Credentials, other machines, and the Mac**: `security` (the Keychain), `ssh`, `scp`, `sftp`,
+  `osascript`, `launchctl`, `defaults write`, `crontab`, `chown`, and `pkill` and `killall`, which
+  stop processes the agent didn't start.
+- **Deleting your home folder or the disk**: `rm -rf /`, `rm -rf ~`, `rm -rf ~/`, `rm -rf $HOME`.
+- **Global installs**: `brew`, `npm install -g` (and `--global`, `npm i -g`), `pip install --user`,
+  `pip3 install --user`.
+- **Writes to your files**: `~/.ssh`, `~/.config`, `~/Library`, `~/.gitconfig`, the shells' startup
+  files, and `~/.claude/skills`, which only `skill-install` writes.
+- **Writes to Golem's state**: every entry of the state folder but `experiments`, where the agent
+  writes datasets and plans, and `chats`, where it works; in `chats`, the transcripts, Devin's data
+  folder, and the chat folder's `.claude` settings; and the run database with its `-wal`, `-shm`,
+  and lock files.
+
+A command rule matches the words a command starts with, so `Exec(git push)` refuses `git push
+origin main` but not `git -C dir push`. Path rules hold for the CLI's file-editing tools only; a
+shell command such as `rm -rf ~/.ssh` is stopped only when its words match a command rule. The list
+is meant to stop a mistake or an injected instruction that names the harm plainly, not an agent set
+on getting around it.
+
+Starting, resuming, and installing still need your confirmation: an agent that runs without asking
+(`full`, and codex's auto) is refused their `--expect`, so it asks you to press Start, Resume, or
+Install on the experiment's page, where Prompting Time shows what you confirm. At `ask` the agent
+runs them itself after you approve the command in the chat.
+
+The daemon reads the run database, sandbox runtime, and export settings when it starts, and the
+chat agent permissions when a chat's agent starts, so a change
 to them applies after Golem restarts (or after `pkill -USR1 -f 'golem-run daemon'`). A settings file from before Golem was only hill climbing may
 still hold retired settings (`target_registry`, `alert_webhook`, `port`, `ces`, `models`); Golem
 skips them and drops them at the next save. Each experiment's dataset and arm skills live in

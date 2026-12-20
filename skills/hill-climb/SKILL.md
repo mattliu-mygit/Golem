@@ -119,7 +119,11 @@ build the dataset, write plans, read results, and choose the next test.
 1. Start: `golem experiment-start --item <id> --revision <plan_revision> --print`, then run
    it again with `--expect <fingerprint>` from the last line. Exit 13 means the plan or data
    changed: print again. When you start a test, tell the user `cost_estimate.summary` from
-   `experiment-plan`; it is an estimate, never a limit.
+   `experiment-plan`; it is an estimate, never a limit. When you run without asking the user
+   first (Golem's `chat_level` full, the default), `--expect` is refused, here and for
+   `experiment-resume` and `skill-install`: give the user the estimate and ask them to press
+   Start (Resume, or Install with the name and label you suggest) on the experiment's page,
+   where Prompting Time asks them to confirm, then poll as below.
 2. Poll `golem experiment-status --item <id>` every minute or two for `status`, `progress`,
    and `events`. If it stays `pilot` with no events, Golem's daemon isn't running: Prompting
    Time starts it, or run `bin/golem-run`.

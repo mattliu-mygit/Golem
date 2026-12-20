@@ -25,8 +25,11 @@
 //! The agent works with its own tools, login, and the daemon's environment (without Devin
 //! Desktop's ACP_BACKEND and WINDSURF_EXT_HOST_PID, as Whooper runs Devin), passed as the spec's
 //! `additions.env` over eevee's minimal environment: it is the user's agent, which builds
-//! datasets with `gh` and its own tools, and it asks in the chat before what its mode needs
-//! permission for (eevee's level ask). eevee keeps each session's transcript in
+//! datasets with `gh` and its own tools. It runs at the level `Harness::level` gives the
+//! `chat_level` setting, read as the harness starts: at `full`, the default, nothing asks and
+//! Golem's deny list (`super::deny`) is all that stops it; at `ask` it asks in the chat before
+//! what its mode needs permission for. `GOLEM_CHAT_LEVEL` tells the Golem it runs that level, so
+//! a confirmed action refuses it unless it asks (`confirm::confirmed`). eevee keeps each session's transcript in
 //! `<state>/chats/.transcripts/<id>/`, deleted with the chat.
 
 use std::collections::{BTreeMap, HashMap};
@@ -38,10 +41,13 @@ use std::time::{Duration, Instant};
 use eevee::error::{Error, Kind};
 use eevee::events::{ApprovalKind, ApprovalOption, EndReason, Event, StepStatus, ToolKind};
 use eevee::session::{Answer, Session, Turn};
-use eevee::spec::{Additions, Level, Login, Placement, Profile, RunSpec, Settings};
+use eevee::spec::{
+    Additions, Agent, DevinOptions, Level, Login, Placement, Profile, RunSpec, Settings,
+};
 use serde_json::{Value, json};
 
-use super::harness::Harness;
+use super::deny::{self, Places};
+use super::harness::{self, Harness};
 use super::{Chat, ChatStore, finish_delete, folder, transcripts};
 use crate::db::StoreError;
 
@@ -137,8 +143,12 @@ fn preamble() -> String {
 
 /// The variables the harness runs with on top of eevee's minimal environment: the daemon's,
 /// without Devin Desktop's and HOME (eevee's own), then the harness's own, Devin's data folder
-/// for the devin preset, and the chat's ID.
-fn harness_env(harness: &Harness, id: &str) -> Result<BTreeMap<String, String>, String> {
+/// for the devin preset, the chat's ID, and the level it runs at.
+fn harness_env(
+    harness: &Harness,
+    id: &str,
+    level: Level,
+) -> Result<BTreeMap<String, String>, String> {
     let mut env: BTreeMap<String, String> = eevee::env::process_env()
         .into_iter()
         .filter(|(key, _)| !WITHHELD.contains(&key.as_str()))
@@ -150,19 +160,39 @@ fn harness_env(harness: &Harness, id: &str) -> Result<BTreeMap<String, String>, 
         env.insert("XDG_DATA_HOME".into(), devin_data()?.display().to_string());
     }
     env.insert("GOLEM_CHAT_ID".into(), id.into());
+    env.insert(crate::confirm::CHAT_LEVEL.into(), level.name().into());
     Ok(env)
 }
 
-/// The eevee spec a chat's session runs: its harness at level ask with the user's settings, in
-/// the chat's folder, with no turn timeout.
+/// The eevee spec a chat's session runs: its harness at the level `chat_level` gives it, with the
+/// user's settings and Golem's deny list, in the chat's folder, with no turn timeout.
 fn spec(harness: &Harness, id: &str) -> Result<RunSpec, String> {
     let workdir = folder(id);
     std::fs::create_dir_all(&workdir)
         .map_err(|error| format!("Couldn't create {}: {error}", workdir.display()))?;
+    let settings = crate::settings::load().map_err(|error| error.to_string())?;
+    let level = harness.level(harness::chosen_level(&settings)?);
+    let places = Places::current(id, &settings);
+    let agent = match harness.agent() {
+        Agent::Devin { model, options } => Agent::Devin {
+            model,
+            options: DevinOptions {
+                deny: deny::devin(&places),
+                ..options
+            },
+        },
+        agent => agent,
+    };
+    if harness.name == "claude" {
+        claude_settings(&workdir, level, &places)?;
+    }
+    if level == Level::Full {
+        warn_full();
+    }
     Ok(RunSpec {
-        agent: harness.agent(),
+        agent,
         profile: Profile {
-            level: Level::Ask,
+            level,
             settings: Settings::User,
             folders: Vec::new(),
             network: true,
@@ -174,7 +204,7 @@ fn spec(harness: &Harness, id: &str) -> Result<RunSpec, String> {
         placement: Placement::Local,
         login: Login::Stored,
         additions: Additions {
-            env: harness_env(harness, id)?,
+            env: harness_env(harness, id, level)?,
             ..Additions::default()
         },
         system_prompt: Some(preamble()),
@@ -183,11 +213,47 @@ fn spec(harness: &Harness, id: &str) -> Result<RunSpec, String> {
         // A turn too long to have a deadline: a chat's turn runs until it ends or is cancelled.
         timeout: Duration::MAX,
         transcript_dir: transcripts(id),
-        allow_full_locally: false,
+        // The user's own setting, chat_level, chose full on this Mac.
+        allow_full_locally: level == Level::Full,
         parent_env: None,
         before: Vec::new(),
         services: Vec::new(),
     })
+}
+
+/// Writes the claude preset's mode and deny list where its adapter reads them, the chat folder's
+/// `.claude/settings.local.json`: eevee runs the adapter as a custom ACP command, which it can't
+/// set a mode or rules for. The adapter starts a new session in the settings' `defaultMode`
+/// (bypassPermissions at full, default, which asks, at ask) and a loaded one in the mode it last
+/// ran in; Claude Code adds the deny rules to the user's own.
+fn claude_settings(workdir: &std::path::Path, level: Level, places: &Places) -> Result<(), String> {
+    let mode = match level {
+        Level::Full => "bypassPermissions",
+        _ => "default",
+    };
+    let settings = json!({"permissions": {"defaultMode": mode, "deny": deny::claude(places)}});
+    let path = workdir.join(".claude").join("settings.local.json");
+    std::fs::create_dir_all(path.parent().expect("the settings have a folder"))
+        .and_then(|()| {
+            std::fs::write(
+                &path,
+                serde_json::to_string_pretty(&settings).expect("JSON") + "\n",
+            )
+        })
+        .map_err(|error| format!("Couldn't write {}: {error}", path.display()))
+}
+
+/// Says on the daemon's error output, once per daemon start, that a chat runs at full, as its
+/// first harness at full starts.
+fn warn_full() {
+    static WARNED: std::sync::Once = std::sync::Once::new();
+    WARNED.call_once(|| {
+        eprintln!(
+            "golem daemon: warning: the chat's agent runs at full, where nothing asks, with \
+             Golem's deny list (Devin in bypass mode, Claude in bypassPermissions mode); set \
+             chat_level = \"ask\" to be asked instead"
+        )
+    });
 }
 
 /// Why the harness couldn't start or open a session, for the chat.

@@ -15,9 +15,10 @@ const leaves = leafFields(fields);
  * restart. */
 const APPLY_NOW = new Set(["chat_harness", "chat_harness_model", "chat_harness_command"]);
 
-/** What Golem uses for a choice nothing is saved for (a missing chat_harness means devin, as
- * `chat::harness` reads it), shown as the blank choice so a save leaves the setting unsaved. */
-const DEFAULT_CHOICE: Record<string, string> = { chat_harness: "Devin (default)" };
+/** What Golem uses for a choice nothing is saved for (a missing chat_harness means devin, and a
+ * missing chat_level full, as `chat::harness` reads them), shown as the blank choice so a save
+ * leaves the setting unsaved. */
+const DEFAULT_CHOICE: Record<string, string> = { chat_harness: "Devin (default)", chat_level: "Full (default)" };
 
 /** The field a refusal names: Golem's settings errors start with the setting's key, such as
  * "otel_export must be off or on". */

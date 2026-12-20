@@ -21,7 +21,7 @@ describe("searching the Settings tab", () => {
     await screen.findByRole("textbox", { name: "Run database" });
     search("chat harness");
     expect(shown()).toEqual(["Chat agent", "Chat agent model", "Chat agent command"]);
-    expect(screen.getByText("3 of 7 settings")).toBeInTheDocument();
+    expect(screen.getByText("3 of 8 settings")).toBeInTheDocument();
   });
 
   it("an edit hidden by the search is still saved", async () => {

@@ -173,8 +173,26 @@ Commands exit 2 on a configuration error and 1 on any other error.
   paid, file-installing, and destructive actions confirm. Chats are the exception:
   `chat-send` and `chat-steer` start a paid agent turn, and `chat-approve` lets
   one go on, without confirmation, because confirming every message would make
-  the chat unusable; the agent asks in the chat before anything its mode
-  doesn't allow.
+  the chat unusable. The agent runs at the `chat_level` setting: `full`, the default,
+  where nothing asks and Golem's deny list (`chat/deny.rs`) is all that stops it, or
+  `ask`, where it asks in the chat before anything its mode doesn't allow.
+- The chat's agent runs at `full` by default because Matt approved it as Whooper's
+  reviews and fixes do (Whooper ruling W11): "probably never ask unless it's
+  harmful". `full` is Devin's bypass mode with the deny list in its `--config`, and
+  Claude's bypassPermissions mode with the list in the chat folder's
+  `.claude/settings.local.json`, which the claude preset's adapter reads; codex stays
+  in its adapter's default mode, auto review in its workspace sandbox, since Codex
+  has no rules by name; cursor, which has no such mode, and a custom command ask.
+  Keep the list to plainly harmful commands and paths, never something the agent
+  routinely runs, and keep it denying Golem's state but `experiments` and the chat's
+  own folder. Its path rules bind only the CLI's file tools, not shell commands. The
+  daemon warns once per start, as the first harness at `full` starts.
+- A confirmed action's `--expect` proves the user confirmed only when the user runs
+  it: Prompting Time after its dialog, or a chat agent whose harness asks first. The
+  host sets `GOLEM_CHAT_LEVEL` for the harness, and `confirm::confirmed` refuses
+  `--expect` unless it is `ask`, so at `full` (and codex's `auto`) the agent asks
+  the user to press Start, Resume, or Install on the page. Keep that check in
+  `confirmed`, which every confirmed action calls.
 - A refused action prints its reason to stderr and exits 1, or 13 when a
   confirmed request changed, so Prompting Time previews it again and asks.
 - `experiment-plan` and `experiment-start` name the plan revision the caller

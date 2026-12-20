@@ -82,6 +82,12 @@ fn merge(mut settings: Value, changes: &Value, source: &str) -> Result<Value> {
                 ));
             };
             merged.insert(key.clone(), json!(name));
+        } else if key == "chat_level" {
+            // Not among the defaults: a missing setting means full (`chat::harness`).
+            let Some(level) = value.as_str().map(str::trim) else {
+                return Err(configuration("chat_level must be full or ask"));
+            };
+            merged.insert(key.clone(), json!(level));
         } else if key == "chat_harness_model" {
             // Blank runs the agent's own default model.
             let Some(model) = value.as_str().map(str::trim) else {
@@ -114,6 +120,7 @@ fn merge(mut settings: Value, changes: &Value, source: &str) -> Result<Value> {
         }
     }
     crate::chat::harness::Harness::from_settings(&settings).map_err(configuration)?;
+    crate::chat::harness::chosen_level(&settings).map_err(configuration)?;
     Ok(settings)
 }
 

@@ -49,6 +49,7 @@ use serde_json::{Map, Value, json};
 use crate::db::{SORTED, StoreError, StoreResult, getrandom, now};
 
 pub mod actions;
+pub mod deny;
 pub mod harness;
 pub mod host;
 

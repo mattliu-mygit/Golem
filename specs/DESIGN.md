@@ -82,8 +82,12 @@ Golem neither reads nor writes the CoreWeave Evaluations service.
   tools denied, except tool-using steps, which run inside a Smol machine instead.
   On a provider, a call's CLI signs in from the provider's secret, never the Mac's login, and its
   output comes back only through eevee's redaction of that login.
-- A chat's agent works with its own tools and sign-in in its chat folder and asks in the chat
-  before anything its mode doesn't allow.
+- A chat's agent works with its own tools and sign-in in its chat folder. By default
+  (`chat_level` full) it runs without asking, refused only what Golem's deny list names: other
+  users, pushes and GitHub writes, credentials and the Mac's settings, global installs, and writes
+  to the user's keys and configs, installed skills, and Golem's state. It can't confirm a paid
+  start, a resume, or an install itself; the user does those on the page. At `chat_level` ask it
+  asks in the chat before anything its mode doesn't allow.
 - Judges are models: a verdict says how sure the comparison is over the items run, not that the
   winning skill is better in general.
 

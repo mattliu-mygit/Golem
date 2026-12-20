@@ -122,6 +122,11 @@ fn save_settings_refuses_what_does_not_fit_and_keeps_the_saved_file() {
         (json!([1]), "the settings must be a JSON object"),
         (json!({"chat_harness": "gpt"}), "chat_harness must be"),
         (
+            json!({"chat_level": "auto"}),
+            "chat_level must be full or ask",
+        ),
+        (json!({"chat_level": 1}), "chat_level must be full or ask"),
+        (
             json!({"chat_harness": "custom"}),
             "chat_harness_command must be",
         ),
@@ -155,6 +160,8 @@ fn save_settings_keeps_a_chat_harness_preset_or_custom_command() {
         (&saved["chat_harness"], &saved["chat_harness_model"]),
         (&json!("cursor"), &json!("gemini-4-neon"))
     );
+    let ask = plugin.run(&["save-settings", r#"{"chat_level": " ask "}"#]);
+    assert_eq!(ask.json()["chat_level"], "ask");
     let refused = plugin.run(&["save-settings", r#"{"chat_harness_model": 4}"#]);
     assert_eq!(refused.code, 2);
     assert!(
