@@ -138,7 +138,10 @@ The agent is refused, at every level:
 - **Global installs**: `brew`, `npm install -g` (and `--global`, `npm i -g`), `pip install --user`,
   `pip3 install --user`.
 - **Writes to your files**: `~/.ssh`, `~/.config`, `~/Library`, `~/.gitconfig`, the shells' startup
-  files, and `~/.claude/skills`, which only `skill-install` writes.
+  files, the agent CLIs' settings, hooks, and instructions (`~/.claude/settings.json`,
+  `settings.local.json`, `CLAUDE.md`, `hooks`, `agents`, `commands`, `plugins`, `~/.claude.json`,
+  `~/.codex`, `~/.cursor`), which load in every later session, and `~/.claude/skills`, which only
+  `skill-install` writes.
 - **Writes to Golem's state**: every entry of the state folder but `experiments`, where the agent
   writes datasets and plans, and `chats`, where it works; in `chats`, the transcripts, Devin's data
   folder, and the chat folder's `.claude` settings; and the run database with its `-wal`, `-shm`,

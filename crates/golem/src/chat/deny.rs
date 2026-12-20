@@ -95,14 +95,26 @@ const COMMANDS: &[&str] = &[
     "pip3 install --user",
 ];
 
-/// The files and folders under the home folder whose writes are refused: keys, every tool's
-/// config, the Mac's settings, the shells' startup files, git's global config, and the installed
-/// skills, which only `skill-install` writes. A folder ends with `/`.
+/// The files and folders under the home folder whose writes are refused: keys, the tools' config
+/// (`~/.config`, and the agent CLIs' own folders, whose settings, hooks, and instructions load in
+/// every later session), the Mac's settings, the shells' startup files, git's global config, and
+/// the installed skills, which only `skill-install` writes. `~/.claude/projects`, where agents
+/// keep memory notes, stays writable. A folder ends with `/`.
 const HOME: &[&str] = &[
     ".ssh/",
     ".config/",
     "Library/",
     ".claude/skills/",
+    ".claude/settings.json",
+    ".claude/settings.local.json",
+    ".claude/CLAUDE.md",
+    ".claude/hooks/",
+    ".claude/agents/",
+    ".claude/commands/",
+    ".claude/plugins/",
+    ".claude.json",
+    ".codex/",
+    ".cursor/",
     ".gitconfig",
     ".zshrc",
     ".zshenv",
@@ -284,6 +296,12 @@ mod tests {
             "Write(~/.config/**)".into(),
             "Write(~/Library/**)".into(),
             "Write(~/.claude/skills/**)".into(),
+            "Write(~/.claude/settings.json)".into(),
+            "Write(~/.claude/CLAUDE.md)".into(),
+            "Write(~/.claude/hooks/**)".into(),
+            "Write(~/.claude.json)".into(),
+            "Write(~/.codex/**)".into(),
+            "Write(~/.cursor/**)".into(),
             "Write(~/.zshrc)".into(),
             "Write(~/.gitconfig)".into(),
             // The settings and archives before they exist, and each other entry of the state.
