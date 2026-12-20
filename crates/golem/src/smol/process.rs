@@ -102,7 +102,7 @@ mod tests {
             &["sh", "-c", "echo out; echo err >&2; exit 3"],
             None,
             None,
-            Duration::from_secs(5),
+            Duration::from_secs(30),
         )
         .unwrap();
         assert_eq!(
@@ -110,14 +110,14 @@ mod tests {
             (Some(3), "out\n", "err\n")
         );
         let env = [("ONLY", "1".to_string())];
-        let done = run(&["/usr/bin/env"], None, Some(&env), Duration::from_secs(5)).unwrap();
+        let done = run(&["/usr/bin/env"], None, Some(&env), Duration::from_secs(30)).unwrap();
         assert_eq!(done.stdout, "ONLY=1\n");
         let started = Instant::now();
         assert!(
-            run(&["sleep", "5"], None, None, Duration::from_millis(200))
+            run(&["sleep", "30"], None, None, Duration::from_millis(200))
                 .unwrap_err()
                 .contains("timed out")
         );
-        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 }

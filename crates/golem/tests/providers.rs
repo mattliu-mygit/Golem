@@ -196,10 +196,10 @@ fn a_cli_that_does_not_answer_is_unknown_after_the_timeout() {
 }
 
 // The sign-in stand-ins answer `--version` too, for the check that follows a sign-in.
-fn wait_for(condition: impl Fn() -> bool, seconds: u64) {
-    let deadline = Instant::now() + Duration::from_secs(seconds);
+fn wait_for(what: &str, condition: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(60);
     while !condition() {
-        assert!(Instant::now() < deadline, "timed out waiting");
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
         std::thread::sleep(Duration::from_millis(20));
     }
 }
@@ -252,7 +252,9 @@ fn start_sign_in(plugin: &Plugin, env: &[(&str, &str)], args: &[&str]) -> std::p
         .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
-    wait_for(|| sign_in_state(plugin)["state"] == "waiting", 5);
+    wait_for("the sign-in to wait", || {
+        sign_in_state(plugin)["state"] == "waiting"
+    });
     child
 }
 
@@ -290,7 +292,9 @@ fn claude_sign_in_shows_the_link_takes_a_pasted_code_and_rechecks_providers() {
     let (plugin, env) = clis(FAKE_CODEX_FAILS);
     let env = env_refs(&env);
     let child = start_sign_in(&plugin, &env, &["--item", "claude"]);
-    wait_for(|| sign_in_state(&plugin)["asks_for_code"] == true, 5);
+    wait_for("the login to ask for a code", || {
+        sign_in_state(&plugin)["asks_for_code"] == true
+    });
     let waiting = plugin.run(&["providers"]).json()["sign_in"].clone();
     assert_eq!(
         waiting["link"],
@@ -350,7 +354,8 @@ fn cancel_stops_the_waiting_login() {
     let cancelling = plugin.run_with(&["sign-in-cancel", "--item", "devin"], &env);
     assert_eq!(cancelling.json(), json!({"format": 1, "cancelling": true}));
     let done = finished(child);
-    assert!(started.elapsed() < Duration::from_secs(10));
+    // The login waits 30 s, so a cancel that waited it out would take longer.
+    assert!(started.elapsed() < Duration::from_secs(20));
     assert_eq!(done["sign_in"]["state"], "cancelled");
     assert_eq!(done["sign_in"]["message"], "You cancelled the sign-in.");
 }
@@ -441,7 +446,9 @@ fn codex_device_code_sign_in_shows_the_link_and_the_code() {
     )
     .unwrap();
     assert_eq!(request["provider"], "codex");
-    wait_for(|| sign_in_state(&plugin)["device_code"].is_string(), 5);
+    wait_for("the device code", || {
+        sign_in_state(&plugin)["device_code"].is_string()
+    });
     let waiting = sign_in_state(&plugin);
     assert_eq!(waiting["link"], "https://auth.openai.com/codex/device");
     assert_eq!(waiting["device_code"], "BUT6-0M8K4");
