@@ -46,7 +46,7 @@
     },
     "chat_level": {
       "title": "Chat agent permissions",
-      "description": "full (the default) lets the chat's agent run commands and edit files without asking you, except what Golem's deny list refuses (sudo, pushes and gh's named GitHub writes, the Keychain, ssh, the Mac's settings and processes, global installs, writes to your keys, configs, agent settings, shell startup files, installed skills, and Golem's own state). It applies to the devin and claude agents; codex stays in its sandbox, and cursor and a custom agent ask. Starting, resuming, or installing still needs your confirmation on the page. ask has the agent ask in the chat before what its mode needs permission for. Applies when Golem next starts.",
+      "description": "full (the default) lets the chat's agent run commands and edit files without asking you, except what Golem's deny list refuses (sudo, pushes and gh's named GitHub writes, the Keychain, ssh, the Mac's settings and processes, global installs, writes to your keys, configs, agent settings, shell startup files, installed skills, and Golem's own state). It applies to the devin and claude agents; codex stays in its sandbox, and cursor and a custom agent ask. Starting, resuming, or installing still needs your confirmation on the page. ask has the agent ask in the chat before what its mode needs permission for. Applies when a chat's agent next starts, such as after Golem restarts; an existing claude chat keeps the mode it last ran in, so start a new chat to change it.",
       "type": "string",
       "enum": [
         "full",

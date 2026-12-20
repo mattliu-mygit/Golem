@@ -162,8 +162,8 @@ impl Places {
     }
 
     /// HOME's paths; each of the state's entries but `experiments` and `chats`, and the chats'
-    /// own entries; the run database and its companions; and the chat folder's `.claude`, where
-    /// Golem writes the Claude preset's settings. Another chat's folder is not covered.
+    /// own entries; the run database and its companions; and the chat folder's `.claude` and
+    /// `.devin`, the agent config its next session loads. Another chat's folder is not covered.
     fn paths(&self) -> Vec<Denied> {
         let absolute = |path: PathBuf, folder| Denied {
             path: path.display().to_string(),
@@ -201,7 +201,11 @@ impl Places {
                 });
             }
         }
+        // The chat folder's own agent config, which loads in its next session: .claude, where
+        // Golem writes the claude preset's settings, and .devin, whose allow rules would let a
+        // devin agent at ask stop asking.
         paths.push(absolute(self.chat.join(".claude"), true));
+        paths.push(absolute(self.chat.join(".devin"), true));
         paths
     }
 }
@@ -312,6 +316,7 @@ mod tests {
             format!("Write({s}/chats/.transcripts/**)"),
             format!("Write({s}/chats/.devin-data/**)"),
             format!("Write({s}/chats/c1/.claude/**)"),
+            format!("Write({s}/chats/c1/.devin/**)"),
             format!("Write({db})"),
             format!("Write({db}-wal)"),
             format!("Write({db}.daemon-lock)"),

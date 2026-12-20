@@ -144,7 +144,7 @@ The agent is refused, at every level:
   `skill-install` writes.
 - **Writes to Golem's state**: every entry of the state folder but `experiments`, where the agent
   writes datasets and plans, and `chats`, where it works; in `chats`, the transcripts, Devin's data
-  folder, and the chat folder's `.claude` settings; and the run database with its `-wal`, `-shm`,
+  folder, and the chat folder's `.claude` and `.devin` config, which its next session loads; and the run database with its `-wal`, `-shm`,
   and lock files.
 
 A command rule matches the words a command starts with, so `Exec(git push)` refuses `git push
