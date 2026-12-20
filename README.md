@@ -121,9 +121,16 @@ started at `full` stays there, and a new chat takes the new setting.
 The agent is refused, at every level:
 
 - **Another user**: `sudo`, `su`, `doas`.
-- **Pushes and GitHub writes**: `git push`, `git remote add`, `git remote set-url`, `git config
-  --global`, and `gh pr create`, `merge`, `comment`, `review`, `edit`, `close`, `gh issue create`,
-  `comment`, `gh api -X`, `--method`. Reading GitHub with `gh` to build datasets runs.
+- **Pushes and gh's named GitHub writes**: `git push`, `git remote add`, `git remote set-url`,
+  `git config --global`; `gh pr` `create`, `merge`, `comment`, `review`, `edit`, `close`, `reopen`,
+  `ready`; `gh issue` `create`, `comment`, `edit`, `close`, `reopen`, `delete`, `transfer`; `gh
+  release`, `gh secret`, `gh variable`, `gh label`, `gh auth`; `gh repo` `create`, `delete`,
+  `edit`, `rename`, `archive`, `fork`; `gh workflow` `run`, `enable`, `disable`; `gh run`
+  `cancel`, `rerun`, `delete`; `gh gist` `create`, `edit`, `delete`; and `gh api -X` and
+  `--method`. Reading GitHub with `gh` to build datasets runs. The agent holds your gh login,
+  and `gh api <path> -f ...`, which posts without naming its method first, still runs, because a
+  rule matches only a command's first words and refusing all of `gh api` would refuse the reads of
+  review comments that datasets come from.
 - **Credentials, other machines, and the Mac**: `security` (the Keychain), `ssh`, `scp`, `sftp`,
   `osascript`, `launchctl`, `defaults write`, `crontab`, `chown`, and `pkill` and `killall`, which
   stop processes the agent didn't start.
