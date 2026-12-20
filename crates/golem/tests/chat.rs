@@ -410,58 +410,69 @@ fn a_chat_streams_the_agents_reply_asks_permission_in_the_page_and_survives_a_re
 }
 
 #[test]
-fn a_session_the_agent_cant_load_continues_in_a_new_one_with_a_note() {
-    for (flag, why) in [
-        ("--forget", "session/load failed: no such session"),
-        ("--no-load", "can't load an earlier session"),
-    ] {
-        let world = World::running(json!(["python3", HARNESS, flag]));
-        let daemon = world.daemon();
-        let id = world.new_chat();
-        world.send(&id, "Hello agent");
-        world.wait_for(&id, "needs_you");
-        world.approve(&id, "allow");
-        world.wait_for(&id, "idle");
-        stop(daemon);
+fn a_session_the_agent_forgot_continues_in_a_new_one_with_a_note() {
+    a_session_the_agent_cant_load_continues_in_a_new_one_with_a_note(
+        "--forget",
+        "session/load failed: no such session",
+    );
+}
 
-        // A new daemon can't load the session, so the message opens a new one.
-        let daemon = world.daemon();
-        world.send(&id, "Still there?");
-        let asked = world.wait_for(&id, "needs_you");
-        let shown = items(&asked);
-        let notes: Vec<&Value> = shown
-            .iter()
-            .filter(|item| item["kind"] == "error")
-            .map(|item| &item["text"])
-            .collect();
-        assert_eq!(notes.len(), 1, "{flag}: {asked}");
-        let note = notes[0].as_str().unwrap();
-        assert!(
-            note.contains(why)
-                && note.ends_with(
-                    ", so this message starts a new session without the earlier messages."
-                ),
-            "{flag}: {note}"
-        );
-        assert_eq!(world.events(&id, "new").len(), 2, "{flag}");
-        let prompts = world.events(&id, "prompt");
-        let blocks = prompts[1]["prompt"].as_array().unwrap();
-        assert_eq!(
-            blocks.len(),
-            2,
-            "{flag}: a new session gets the skill again"
-        );
-        assert_eq!(blocks[1], json!({"type": "text", "text": "Still there?"}));
-        world.approve(&id, "allow");
-        let done = world.wait_for(&id, "idle");
-        assert_eq!(done["error"], Value::Null, "{flag}");
-        assert_eq!(
-            items(&done).last().unwrap()["text"],
-            "Chose allow.",
-            "{flag}"
-        );
-        stop(daemon);
-    }
+#[test]
+fn a_session_an_agent_that_cant_load_continues_in_a_new_one_with_a_note() {
+    a_session_the_agent_cant_load_continues_in_a_new_one_with_a_note(
+        "--no-load",
+        "can't load an earlier session",
+    );
+}
+
+/// A chat whose harness runs with `flag` can't load its session after a daemon restart, for
+/// the reason `why`.
+fn a_session_the_agent_cant_load_continues_in_a_new_one_with_a_note(flag: &str, why: &str) {
+    let world = World::running(json!(["python3", HARNESS, flag]));
+    let daemon = world.daemon();
+    let id = world.new_chat();
+    world.send(&id, "Hello agent");
+    world.wait_for(&id, "needs_you");
+    world.approve(&id, "allow");
+    world.wait_for(&id, "idle");
+    stop(daemon);
+
+    // A new daemon can't load the session, so the message opens a new one.
+    let daemon = world.daemon();
+    world.send(&id, "Still there?");
+    let asked = world.wait_for(&id, "needs_you");
+    let shown = items(&asked);
+    let notes: Vec<&Value> = shown
+        .iter()
+        .filter(|item| item["kind"] == "error")
+        .map(|item| &item["text"])
+        .collect();
+    assert_eq!(notes.len(), 1, "{flag}: {asked}");
+    let note = notes[0].as_str().unwrap();
+    assert!(
+        note.contains(why)
+            && note
+                .ends_with(", so this message starts a new session without the earlier messages."),
+        "{flag}: {note}"
+    );
+    assert_eq!(world.events(&id, "new").len(), 2, "{flag}");
+    let prompts = world.events(&id, "prompt");
+    let blocks = prompts[1]["prompt"].as_array().unwrap();
+    assert_eq!(
+        blocks.len(),
+        2,
+        "{flag}: a new session gets the skill again"
+    );
+    assert_eq!(blocks[1], json!({"type": "text", "text": "Still there?"}));
+    world.approve(&id, "allow");
+    let done = world.wait_for(&id, "idle");
+    assert_eq!(done["error"], Value::Null, "{flag}");
+    assert_eq!(
+        items(&done).last().unwrap()["text"],
+        "Chose allow.",
+        "{flag}"
+    );
+    stop(daemon);
 }
 
 #[test]

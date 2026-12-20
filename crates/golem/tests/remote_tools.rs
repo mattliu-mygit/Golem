@@ -750,40 +750,47 @@ fn an_answer_that_is_a_link_or_a_folder_fails_the_call_and_nothing_is_fetched() 
     }
 }
 
+/// Runs the experiment with `marker` beside the stand-in, whose children keep printing the login
+/// and copy it over the answer after the agent ends, and checks the login reached Golem nowhere.
+fn what_a_child_the_agent_left_running_writes_never_reaches_golem(marker: &str) -> World {
+    let world = World::new();
+    std::fs::write(world.bin.join(marker), "").unwrap();
+    world.run();
+
+    let messages = world.provider_messages();
+    assert!(!messages.contains(SECRET_TOKEN), "{marker}");
+    assert!(
+        !messages.contains("\"method\":\"get\""),
+        "{marker}: nothing was fetched"
+    );
+    assert!(!world.column("error").contains(SECRET_TOKEN), "{marker}");
+    assert_eq!(world.leftovers(), Vec::<String>::new(), "{marker}");
+    world
+}
+
 #[test]
 fn what_a_child_the_agent_left_running_writes_after_the_agent_ends_never_reaches_golem() {
-    for marker in ["race", "race-fail"] {
-        let world = World::new();
-        std::fs::write(world.bin.join(marker), "").unwrap();
-        world.run();
-
-        let messages = world.provider_messages();
-        assert!(!messages.contains(SECRET_TOKEN), "{marker}");
-        assert!(
-            !messages.contains("\"method\":\"get\""),
-            "{marker}: nothing was fetched"
-        );
-        assert!(!world.column("error").contains(SECRET_TOKEN), "{marker}");
-        assert_eq!(world.leftovers(), Vec::<String>::new(), "{marker}");
-        if marker == "race" {
-            // The answer Golem used is the one the agent wrote, read before the child replaced it.
-            assert_eq!(world.column("status"), "done", "{}", world.column("error"));
-            for (call, answer) in world.answers() {
-                if let Some(item) = call
-                    .strip_prefix("draft/")
-                    .and_then(|r| r.split('/').next())
-                {
-                    assert_eq!(answer["reply"], format!("draft of {item}"), "{call}");
-                }
-            }
-        } else {
-            assert_eq!(world.column("status"), "failed");
-            let errors = world.errors();
-            assert!(!errors.is_empty());
-            for (call, error) in &errors {
-                assert!(error.contains("devin exited 9"), "{call}: {error}");
-                assert!(!error.contains(SECRET_TOKEN), "{call}: {error}");
-            }
+    let world = what_a_child_the_agent_left_running_writes_never_reaches_golem("race");
+    // The answer Golem used is the one the agent wrote, read before the child replaced it.
+    assert_eq!(world.column("status"), "done", "{}", world.column("error"));
+    for (call, answer) in world.answers() {
+        if let Some(item) = call
+            .strip_prefix("draft/")
+            .and_then(|r| r.split('/').next())
+        {
+            assert_eq!(answer["reply"], format!("draft of {item}"), "{call}");
         }
+    }
+}
+
+#[test]
+fn what_a_child_of_a_failed_agent_writes_after_it_ends_never_reaches_golem() {
+    let world = what_a_child_the_agent_left_running_writes_never_reaches_golem("race-fail");
+    assert_eq!(world.column("status"), "failed");
+    let errors = world.errors();
+    assert!(!errors.is_empty());
+    for (call, error) in &errors {
+        assert!(error.contains("devin exited 9"), "{call}: {error}");
+        assert!(!error.contains(SECRET_TOKEN), "{call}: {error}");
     }
 }
