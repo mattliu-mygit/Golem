@@ -22,14 +22,15 @@ use sha2::{Digest, Sha256};
 /// SKILL-<arm> markers the test writes). Each call appends "<kind> <item> <arm>" to calls.log
 /// beside it. Files beside it change a call: fail-<key> fails it, gate-<key> holds it (after
 /// writing inflight-<key>) until the gate is removed, badlabels-<key> answers labels A and C;
-/// <key> is draft-<item>-<arm> or judge-<item>-all.
+/// <key> is draft-<item>-<arm> or judge-<item>-all. It reads the prompt with shell builtins rather
+/// than grep, since every process it starts slows a loaded machine's tests.
 const FAKE_DEVIN: &str = r#"#!/bin/sh
-dir=$(cd "$(dirname "$0")" && pwd)
 case "$1" in
   --version) echo 'devin 3000.11.234 (0a1b2c3)'; exit 0 ;;
   rm) exit 0 ;;
   list) echo '[]'; exit 0 ;;
 esac
+dir=${0%/*}
 prev=""
 for arg in "$@"; do
   case "$prev" in
@@ -38,18 +39,17 @@ for arg in "$@"; do
   esac
   prev="$arg"
 done
-item=$(grep -o 'SITUATION-[a-z0-9]*' "$prompt" | head -n 1 | cut -d- -f2)
-if grep -q 'Real answer:' "$prompt"; then
-  kind=judge
-  arm=all
-else
-  kind=draft
-  arm=$(grep -o 'SKILL-[a-z]*' "$prompt" | head -n 1 | cut -d- -f2)
-fi
+text=$(cat "$prompt")
+item=${text#*SITUATION-}
+item=${item%%[!a-z0-9]*}
+case "$text" in
+  *'Real answer:'*) kind=judge; arm=all ;;
+  *) kind=draft; arm=${text#*SKILL-}; arm=${arm%%[!a-z]*} ;;
+esac
 key="$kind-$item-$arm"
 echo "$kind $item $arm" >>"$dir/calls.log"
 if [ -f "$dir/gate-$key" ]; then
-  touch "$dir/inflight-$key"
+  : >"$dir/inflight-$key"
   while [ -f "$dir/gate-$key" ]; do sleep 0.1; done
 fi
 if [ -f "$dir/fail-$key" ]; then
@@ -72,14 +72,16 @@ fi
 /// and cost Claude reports; with unfit-draft-<item>-<arm> beside it, the answer lacks `reply`.
 const FAKE_CLAUDE: &str = r#"#!/bin/sh
 [ "$1" = --version ] && echo '2.1.314 (Claude Code)' && exit 0
-dir=$(cd "$(dirname "$0")" && pwd)
+dir=${0%/*}
 system=""
 for arg in "$@"; do
   case "$arg" in --system-prompt=*) system="${arg#--system-prompt=}" ;; esac
 done
 user=$(cat)
-item=$(printf '%s' "$user" | grep -o 'SITUATION-[a-z0-9]*' | head -n 1 | cut -d- -f2)
-arm=$(printf '%s' "$system" | grep -o 'SKILL-[a-z]*' | head -n 1 | cut -d- -f2)
+item=${user#*SITUATION-}
+item=${item%%[!a-z0-9]*}
+arm=${system#*SKILL-}
+arm=${arm%%[!a-z]*}
 echo "draft $item $arm" >>"$dir/calls.log"
 if [ -f "$dir/unfit-draft-$item-$arm" ]; then
   printf '{"type": "result", "structured_output": {"draft": "no reply"}, "total_cost_usd": 0.0025, "usage": {"input_tokens": 100, "cache_read_input_tokens": 20, "output_tokens": 40}}\n'
@@ -753,8 +755,8 @@ fn a_killed_daemons_successor_resumes_without_repeating_succeeded_calls() {
 /// A stand-in for the Smol CLI that appends each command to smol.log beside it and fails
 /// `machine create`, so a tool-using call ends before any agent runs.
 const FAKE_SMOL: &str = r#"#!/bin/sh
-dir=$(cd "$(dirname "$0")" && pwd)
 [ "$1" = --version ] && echo "smol 1.40.5" && exit 0
+dir=${0%/*}
 echo "$*" >>"$dir/smol.log"
 [ "$1 $2" = "machine create" ] && exit 1
 exit 0
@@ -808,8 +810,8 @@ fn a_tool_using_draft_shares_the_copy_of_the_skill_folder_taken_at_start() {
 /// A stand-in for the Smol CLI whose `machine ls` lists machines.json beside it and which
 /// appends every other command to smol.log.
 const LISTING_SMOL: &str = r#"#!/bin/sh
-dir=$(cd "$(dirname "$0")" && pwd)
 [ "$1" = --version ] && echo "smol 1.40.5" && exit 0
+dir=${0%/*}
 [ "$1 $2" = "machine ls" ] && cat "$dir/machines.json" && exit 0
 echo "$*" >>"$dir/smol.log"
 exit 0
@@ -945,39 +947,48 @@ fn a_plan_whose_dataset_starts_with_a_tilde_is_archived_with_that_dataset() {
 }
 
 #[test]
-fn calls_record_their_prompts_only_when_the_export_sends_prompts_and_answers() {
+fn calls_record_no_prompts_when_the_export_sends_no_content() {
+    calls_record_their_prompts_only_when_the_export_sends_them("off", false);
+}
+
+#[test]
+fn calls_record_their_prompts_when_the_export_sends_prompts_and_answers() {
+    calls_record_their_prompts_only_when_the_export_sends_them("on", true);
+}
+
+/// Runs an experiment whose export's `otel_export_content` is `content`, and checks that its
+/// calls record their prompts exactly when `recorded`.
+fn calls_record_their_prompts_only_when_the_export_sends_them(content: &str, recorded: bool) {
     // Nothing listens on the endpoint, so each export fails at once and the run goes on.
     let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = format!("http://{}", closed.local_addr().unwrap());
     drop(closed);
-    for (content, recorded) in [("off", false), ("on", true)] {
-        let world = World::new();
-        world.plugin.write_state(
-            "settings.json",
-            &json!({"otel_export": "on", "otel_export_content": content}),
+    let world = World::new();
+    world.plugin.write_state(
+        "settings.json",
+        &json!({"otel_export": "on", "otel_export_content": content}),
+    );
+    let daemon = world.daemon_with(&[("OTEL_EXPORTER_OTLP_ENDPOINT", endpoint.as_str())]);
+    world.start();
+    world.wait_for("the experiment to finish", || world.finished());
+    stop(daemon);
+    assert_eq!(world.status(), "done", "{}", world.column("error"));
+    let calls = world.calls();
+    assert_eq!(calls.len(), 12);
+    for (call_id, _, _, result) in &calls {
+        assert_eq!(
+            result.get("prompt").is_some(),
+            recorded,
+            "{content}: {call_id}"
         );
-        let daemon = world.daemon_with(&[("OTEL_EXPORTER_OTLP_ENDPOINT", endpoint.as_str())]);
-        world.start();
-        world.wait_for("the experiment to finish", || world.finished());
-        stop(daemon);
-        assert_eq!(world.status(), "done", "{}", world.column("error"));
-        let calls = world.calls();
-        assert_eq!(calls.len(), 12);
-        for (call_id, _, _, result) in &calls {
-            assert_eq!(
-                result.get("prompt").is_some(),
-                recorded,
-                "{content}: {call_id}"
-            );
-        }
-        if recorded {
-            let (_, _, _, draft) = &calls[0];
-            let prompt = draft["prompt"].to_string();
-            assert!(
-                prompt.contains("SKILL-base") && prompt.contains("SITUATION-i1"),
-                "{prompt}"
-            );
-        }
+    }
+    if recorded {
+        let (_, _, _, draft) = &calls[0];
+        let prompt = draft["prompt"].to_string();
+        assert!(
+            prompt.contains("SKILL-base") && prompt.contains("SITUATION-i1"),
+            "{prompt}"
+        );
     }
 }
 
@@ -1267,31 +1278,36 @@ fn an_experiment_cancelled_while_the_daemon_is_stopped_is_archived_when_a_daemon
     assert!(!transcripts.exists());
 }
 
+/// The `experiment.json` in `world`'s archive.
+fn archived_record(world: &World) -> Value {
+    let archive = world
+        .plugin
+        .state()
+        .join("archives")
+        .join(format!("{ID}.tar.xz"));
+    let out = std::process::Command::new("/usr/bin/tar")
+        .arg("-xOJf")
+        .arg(&archive)
+        .arg("./experiment.json")
+        .output()
+        .unwrap();
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
 #[test]
-fn an_archive_says_whether_the_dataset_changed_since_the_experiment_pinned_it() {
-    let archived_record = |world: &World| -> Value {
-        let archive = world
-            .plugin
-            .state()
-            .join("archives")
-            .join(format!("{ID}.tar.xz"));
-        let out = std::process::Command::new("/usr/bin/tar")
-            .arg("-xOJf")
-            .arg(&archive)
-            .arg("./experiment.json")
-            .output()
-            .unwrap();
-        serde_json::from_slice(&out.stdout).unwrap()
-    };
+fn an_archive_says_the_dataset_is_as_the_experiment_pinned_it() {
     let world = World::new();
     let daemon = world.daemon();
     world.start();
     world.wait_for("the archive", || !world.details("archived").is_empty());
     stop(daemon);
     assert_eq!(archived_record(&world)["dataset_changed"], json!(false));
+}
 
-    // Edited while the drafts ran, the archive holds the dataset as it is now, which the judges
-    // didn't all compare against, and says so.
+/// Edited while the drafts ran, the archive holds the dataset as it is now, which the judges
+/// didn't all compare against, and says so.
+#[test]
+fn an_archive_says_the_dataset_changed_since_the_experiment_pinned_it() {
     let world = World::new();
     world.touch("gate-draft-i1-labeled");
     let daemon = world.daemon();

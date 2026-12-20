@@ -18,12 +18,12 @@ use sha2::{Digest, Sha256};
 /// A stand-in for `devin -p`: a judge prompt ("Real answer:") gets scores for labels A and B, a
 /// draft gets a reply. Each call appends its kind to calls.log beside it.
 const FAKE_DEVIN: &str = r#"#!/bin/sh
-dir=$(cd "$(dirname "$0")" && pwd)
 case "$1" in
   --version) echo 'devin 3000.11.234 (0a1b2c3)'; exit 0 ;;
   rm) exit 0 ;;
   list) echo '[]'; exit 0 ;;
 esac
+dir=${0%/*}
 prev=""
 for arg in "$@"; do
   case "$prev" in
@@ -32,7 +32,7 @@ for arg in "$@"; do
   esac
   prev="$arg"
 done
-if grep -q 'Real answer:' "$prompt"; then
+if case "$(cat "$prompt")" in *'Real answer:'*) true ;; *) false ;; esac; then
   echo judge >>"$dir/calls.log"
   echo '{"A": {"reasoning": 3}, "B": {"reasoning": 4}}'
 else
@@ -44,8 +44,8 @@ fi
 /// A stand-in for the Smol CLI that appends each command to smol.log beside it and fails
 /// `machine create`, so a tool-using call that gets that far ends before any agent runs.
 const FAKE_SMOL: &str = r#"#!/bin/sh
-dir=$(cd "$(dirname "$0")" && pwd)
 [ "$1" = --version ] && echo "smol 1.40.5" && exit 0
+dir=${0%/*}
 echo "$*" >>"$dir/smol.log"
 [ "$1 $2" = "machine create" ] && exit 1
 exit 0

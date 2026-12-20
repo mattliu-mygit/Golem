@@ -28,7 +28,7 @@ use sha2::{Digest, Sha256};
 /// finding `leak` writes the login into its export, as an agent reading its login file could;
 /// one finding `export-link` makes its export a link to the login.
 const FAKE_DEVIN: &str = r#"#!/bin/sh
-dir=$(cd "$(dirname "$0")" && pwd)
+dir=${0%/*}
 case "$1" in
   --version) echo 'devin 3000.11.234 (0a1b2c3)'; exit 0 ;;
   rm|list) echo "$1" >>"$dir/local.log"; exit 1 ;;
@@ -45,7 +45,7 @@ for arg in "$@"; do
   prev="$arg"
 done
 cp "$root/../meta.json" "$dir/meta-$$.json"
-if grep -q 'Real answer:' "$prompt"; then
+if case "$(cat "$prompt")" in *'Real answer:'*) true ;; *) false ;; esac; then
   echo judge >>"$dir/calls.log"
   echo '{"A": {"reasoning": 3}, "B": {"reasoning": 4}}'
   exit 0
