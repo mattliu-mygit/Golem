@@ -191,7 +191,7 @@ impl World {
         child
     }
 
-    fn wait_for(&self, what: &str, condition: impl Fn() -> bool) {
+    fn wait_for(&self, what: &str, mut condition: impl FnMut() -> bool) {
         let deadline = Instant::now() + Duration::from_secs(120);
         while !condition() {
             assert!(Instant::now() < deadline, "timed out waiting for {what}");
@@ -1364,6 +1364,52 @@ fn an_archive_that_keeps_failing_records_its_failure_once_across_daemon_starts()
         assert!(text.contains("could not be archived"), "{text}");
     }
     assert_eq!(world.details("archive_failed").len(), 1);
+}
+
+/// Two daemons on one run database would each claim its experiments: the second, even with a
+/// state folder of its own (and so a `run.lock` of its own), refuses to start.
+#[test]
+fn a_second_daemon_on_the_same_run_database_refuses_to_start() {
+    let world = World::new();
+    let log = world.plugin.folder.path().join("first.log");
+    let first = world
+        .plugin
+        .command(&["daemon"], &[("PATH", world.path.as_str())])
+        .stderr(std::fs::File::create(&log).unwrap())
+        .spawn()
+        .unwrap();
+    world.daemons.borrow_mut().push(first.id());
+    world.wait_for("the first daemon to serve", || {
+        std::fs::read_to_string(&log).is_ok_and(|text| text.contains("serving"))
+    });
+
+    let other_state = world.plugin.folder.path().join("other-state");
+    let mut second = world
+        .plugin
+        .command(
+            &["daemon"],
+            &[
+                ("PATH", world.path.as_str()),
+                ("XDG_STATE_HOME", other_state.to_str().unwrap()),
+            ],
+        )
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    world.daemons.borrow_mut().push(second.id());
+    world.wait_for("the second daemon to exit", || {
+        second.try_wait().unwrap().is_some()
+    });
+    let refused = common::ran(second.wait_with_output().unwrap());
+    stop(first);
+    assert_eq!(refused.code, 2, "{}", refused.err);
+    assert!(
+        refused
+            .err
+            .contains("another Golem daemon already uses the run database"),
+        "{}",
+        refused.err
+    );
 }
 
 #[test]
