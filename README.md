@@ -127,8 +127,8 @@ The agent is refused, at every level:
   release`, `gh secret`, `gh variable`, `gh label`, `gh auth`; `gh repo` `create`, `delete`,
   `edit`, `rename`, `archive`, `fork`; `gh workflow` `run`, `enable`, `disable`; `gh run`
   `cancel`, `rerun`, `delete`; `gh gist` `create`, `edit`, `delete`; and `gh api -X` and
-  `--method`. Reading GitHub with `gh` to build datasets runs. The agent holds your gh login,
-  and `gh api <path> -f ...`, which posts without naming its method first, still runs, because a
+  `--method`. Reading GitHub with `gh` to build datasets runs. Without a read-only token (below),
+  the agent holds your gh login, and `gh api <path> -f ...`, which posts without naming its method first, still runs, because a
   rule matches only a command's first words and refusing all of `gh api` would refuse the reads of
   review comments that datasets come from.
 - **Credentials, other machines, and the Mac**: `security` (the Keychain), `ssh`, `scp`, `sftp`,
@@ -157,6 +157,32 @@ Starting, resuming, and installing still need your confirmation: an agent that G
 asks before each command is refused their `--expect`, so it asks you to press Start, Resume, or
 Install on the experiment's page, where Prompting Time shows what you confirm. Only devin and
 cursor at `ask` run them themselves, after you approve the command in the chat.
+
+### Give the chat's agent a read-only GitHub token
+
+The agent reads pull requests and review comments with `gh` to build datasets. Give it a token
+that can only read, so its `gh`, `gh api` with fields included, can't write as you:
+
+1. Create a [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new)
+   with access to the repositories to mine and only these repository permissions, read-only:
+   Contents, Pull requests, and Issues.
+2. Copy it and store it in the macOS Keychain (service `golem.github-read`, account `token`).
+   `set-github-token` reads it from stdin, never from an argument, so no process list or shell
+   history shows it:
+
+   ```bash
+   pbpaste | ~/golem/bin/golem set-github-token
+   ~/golem/bin/golem github-token-status   # whose token it is, by `gh api user` with it
+   ```
+
+3. Run `pkill -USR1 -f 'golem-run daemon'`, so chats whose agent is running start it again.
+
+A chat's agent then gets the token as `GH_TOKEN` when it starts, and `gh` uses it before your own
+login. Without one, the agent uses your gh login, which can write, and the daemon warns once per
+start. Golem doesn't log the token or put it in transcripts, but it is in the agent's environment,
+so a command the agent runs, such as `env`, can show it in the chat. The agent could still reach
+your own login on purpose, by running `gh` without `GH_TOKEN`: the token stops mistakes, not an
+agent set on getting around it.
 
 The daemon reads the run database, sandbox runtime, and export settings when it starts, and the
 chat agent permissions when a chat's agent starts, so a change

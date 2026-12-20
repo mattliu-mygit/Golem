@@ -22,6 +22,9 @@ const HARNESS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/fixtures/fake-acp-harness"
 );
+/// The stand-in for macOS's `security` every daemon here finds first, so no chat reads the user's
+/// Keychain.
+const FAKE_SECURITY: &str = include_str!("fixtures/fake-security");
 
 struct World {
     plugin: Plugin,
@@ -110,10 +113,18 @@ impl World {
             .append(true)
             .open(self.daemon_log())
             .unwrap();
-        let mut env = vec![("ACP_BACKEND", "windsurf"), ("GOLEM_TEST_PASSTHROUGH", "1")];
-        if let Some(path) = &self.path {
-            env.push(("PATH", path));
-        }
+        let path = format!(
+            "{}:{}",
+            self.keychain_bin(),
+            self.path
+                .clone()
+                .unwrap_or_else(|| std::env::var("PATH").unwrap_or_default())
+        );
+        let env = [
+            ("ACP_BACKEND", "windsurf"),
+            ("GOLEM_TEST_PASSTHROUGH", "1"),
+            ("PATH", path.as_str()),
+        ];
         let child = self
             .plugin
             .command(&["daemon"], &env)
@@ -122,6 +133,17 @@ impl World {
             .unwrap();
         self.daemons.borrow_mut().push(child.id());
         child
+    }
+
+    /// The folder holding the stand-in `security`, which keeps its items in the test's folder.
+    fn keychain_bin(&self) -> String {
+        let folder = self.plugin.folder.path().join("keychain-bin");
+        std::fs::create_dir_all(&folder).unwrap();
+        let security = folder.join("security");
+        if !security.exists() {
+            common::write_executable(&security, FAKE_SECURITY);
+        }
+        folder.display().to_string()
     }
 
     fn new_chat(&self) -> String {
@@ -831,6 +853,36 @@ fn a_devin_chat_runs_in_bypass_mode_with_golems_deny_list_by_default_and_warns_o
     let log = std::fs::read_to_string(world.daemon_log()).unwrap();
     assert_eq!(log.matches("runs at full").count(), 1, "{log}");
     assert!(log.contains("chat_level = \"ask\""), "{log}");
+    // Without a stored GitHub token the agent keeps the user's gh login, and the daemon says so
+    // once.
+    assert_eq!(started["gh_token"], Value::Null);
+    assert_eq!(log.matches("full GitHub login").count(), 1, "{log}");
+    assert!(log.contains("golem set-github-token"), "{log}");
+}
+
+#[test]
+fn a_stored_github_token_reaches_the_harness_as_gh_token_and_the_daemon_doesnt_warn() {
+    let world = World::new();
+    let path = format!(
+        "{}:{}",
+        world.keychain_bin(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let stored = world.plugin.run_input(
+        &["set-github-token"],
+        &[("PATH", &path)],
+        "github_pat_reader123\n",
+    );
+    assert_eq!(stored.code, 0, "stderr: {}", stored.err);
+    let daemon = world.daemon();
+    let id = world.new_chat();
+    world.send(&id, "Hello");
+    world.wait_for(&id, "needs_you");
+    assert_eq!(world.started(&id)["gh_token"], "github_pat_reader123");
+    stop(daemon);
+    let log = std::fs::read_to_string(world.daemon_log()).unwrap();
+    assert!(!log.contains("GitHub"), "{log}");
+    assert!(!log.contains("github_pat_reader123"), "{log}");
 }
 
 #[test]

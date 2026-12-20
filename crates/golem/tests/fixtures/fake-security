@@ -1,0 +1,46 @@
+#!/bin/sh
+# A stand-in for macOS's `security`, so tests never touch the user's Keychain. It keeps each
+# generic password in a file in ../keychain beside its own folder, and appends its arguments to
+# ../keychain/calls.
+#
+# `find-generic-password -s S -a A [-w]` exits 44 when there is no item, as `security` does, and
+# with -w prints the password. `add-generic-password [-U] -s S -a A -w` reads the password twice
+# from stdin and stores an empty one when the two differ, as `security` does; it fails when it
+# can open a terminal, where the real one would read the terminal and ignore stdin.
+store="$(cd "$(dirname "$0")/.." && pwd)/keychain"
+mkdir -p "$store"
+printf '%s\n' "$*" >> "$store/calls"
+command=$1
+shift
+service=
+account=
+print=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -s) service=$2; shift 2 ;;
+    -a) account=$2; shift 2 ;;
+    -w) print=1; shift ;;
+    -U) shift ;;
+    *) echo "fake security: unexpected argument $1" >&2; exit 2 ;;
+  esac
+done
+item="$store/$service.$account"
+case "$command" in
+  add-generic-password)
+    if (exec </dev/tty) 2>/dev/null; then
+      echo "fake security: it has a terminal, so it would read the password there" >&2
+      exit 3
+    fi
+    IFS= read -r first
+    IFS= read -r second
+    if [ "$first" = "$second" ]; then printf '%s' "$first" > "$item"; else : > "$item"; fi
+    ;;
+  find-generic-password)
+    if [ ! -f "$item" ]; then
+      echo "security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain." >&2
+      exit 44
+    fi
+    if [ -n "$print" ]; then cat "$item"; echo; fi
+    ;;
+  *) echo "fake security: unexpected command $command" >&2; exit 2 ;;
+esac

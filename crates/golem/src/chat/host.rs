@@ -25,7 +25,9 @@
 //! The agent works with its own tools, login, and the daemon's environment (without Devin
 //! Desktop's ACP_BACKEND and WINDSURF_EXT_HOST_PID, as Whooper runs Devin), passed as the spec's
 //! `additions.env` over eevee's minimal environment: it is the user's agent, which builds
-//! datasets with `gh` and its own tools. It runs at the level `Harness::level` gives the
+//! datasets with `gh` and its own tools. A read-only GitHub token stored with `set-github-token`
+//! goes in as `GH_TOKEN`, so its `gh` reads with that token rather than the user's login; without
+//! one, the daemon warns once per start. It runs at the level `Harness::level` gives the
 //! `chat_level` setting, read as the harness starts: at `full`, the default, nothing asks and
 //! Golem's deny list (`super::deny`) is all that stops it; at `ask` it asks in the chat before
 //! what its mode needs permission for. `GOLEM_CHAT_ASKS` tells the Golem it runs whether the
@@ -144,7 +146,8 @@ fn preamble() -> String {
 
 /// The variables the harness runs with on top of eevee's minimal environment: the daemon's,
 /// without Devin Desktop's and HOME (eevee's own), then the harness's own, Devin's data folder
-/// for the devin preset, the chat's ID, and whether the harness asks before each command.
+/// for the devin preset, the stored read-only GitHub token as `GH_TOKEN` (`crate::github_token`),
+/// the chat's ID, and whether the harness asks before each command.
 fn harness_env(
     harness: &Harness,
     id: &str,
@@ -159,6 +162,13 @@ fn harness_env(
         // Devin keeps its sessions in its data folder, which Devin Desktop lists as recents; a
         // data folder of the chats' own keeps them out of that list, with only the login linked.
         env.insert("XDG_DATA_HOME".into(), devin_data()?.display().to_string());
+    }
+    match crate::github_token::stored() {
+        Ok(Some(token)) => {
+            env.insert("GH_TOKEN".into(), token);
+        }
+        Ok(None) => warn_github_login("no read-only GitHub token is stored"),
+        Err(error) => warn_github_login(&format!("Golem couldn't read its GitHub token: {error}")),
     }
     env.insert("GOLEM_CHAT_ID".into(), id.into());
     let asks = if harness.asks_first(level) { "1" } else { "0" };
@@ -254,6 +264,19 @@ fn warn_full() {
             "golem daemon: warning: the chat's agent runs at full, where nothing asks, with \
              Golem's deny list (Devin in bypass mode, Claude in bypassPermissions mode); set \
              chat_level = \"ask\" to be asked instead"
+        )
+    });
+}
+
+/// Says on the daemon's error output, once per daemon start, that the chat's agent uses the
+/// user's own GitHub login because `why`: its `gh` can write as the user. The chat still runs,
+/// since its agent builds datasets with `gh`.
+fn warn_github_login(why: &str) {
+    static WARNED: std::sync::Once = std::sync::Once::new();
+    WARNED.call_once(|| {
+        eprintln!(
+            "golem daemon: warning: {why}, so the chat's agent uses your full GitHub login, \
+             which can write; store a read-only token with `golem set-github-token`"
         )
     });
 }

@@ -143,6 +143,10 @@ The entry point is `bin/golem` (the binary `libexec/golem`). Use command
   once and marks a hosted one deleting, and the daemon stops its turn and
   harness before deleting it; experiments stay, unlinked. Chat tests use the stand-in ACP agent
   `crates/golem/tests/fixtures/fake-acp-harness`
+- `set-github-token` and `github-token-status`, which the user runs by hand: the chat agent's
+  read-only GitHub token in the Keychain (`github_token.rs`), which the chat's host passes to the
+  harness as `GH_TOKEN`. Tests put the stand-in `crates/golem/tests/fixtures/fake-security`
+  first on `PATH` for every daemon and action that reads it; never touch the real Keychain
 
 Commands exit 2 on a configuration error and 1 on any other error.
 

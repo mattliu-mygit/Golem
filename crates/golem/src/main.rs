@@ -7,6 +7,7 @@ mod daemon;
 mod db;
 mod experiments;
 mod failure;
+mod github_token;
 #[cfg(test)]
 mod page_types;
 mod providers;
@@ -229,6 +230,10 @@ enum Action {
         #[arg(long, value_parser = signin::PROVIDERS)]
         item: String,
     },
+    /// Store the chat agent's read-only GitHub token, read from stdin, in the macOS Keychain
+    SetGithubToken,
+    /// Whether a GitHub token is stored, and whose it is by `gh api user`
+    GithubTokenStatus,
     /// The plugin's settings
     GetSettings,
     /// Check and save changed settings
@@ -379,6 +384,8 @@ fn run(action: Action) -> Result<()> {
         }
         Action::SignInCode { item, code } => print_json(&signin::send_code(&item, &code)?),
         Action::SignInCancel { item } => print_json(&signin::cancel(&item)?),
+        Action::SetGithubToken => eprintln!("{}", github_token::set_from_stdin()?),
+        Action::GithubTokenStatus => println!("{}", github_token::status()?),
         Action::GetSettings => print_json(&settings),
         Action::SaveSettings { changes } => print_json(&settings::save(&changes)?),
     }

@@ -87,7 +87,9 @@ Golem neither reads nor writes the CoreWeave Evaluations service.
   users, pushes and gh's named GitHub writes, credentials and the Mac's settings, global installs, and writes
   to the user's keys, configs, and agent settings, installed skills, and Golem's state. It can't confirm a paid
   start, a resume, or an install itself; the user does those on the page. At `chat_level` ask it
-  asks in the chat before anything its mode doesn't allow.
+  asks in the chat before anything its mode doesn't allow. Its `gh` reads GitHub as the read-only
+  token the user stored with `set-github-token` (`GH_TOKEN`); without one it uses the user's own
+  login, which can write, and the daemon warns once per start.
 - Judges are models: a verdict says how sure the comparison is over the items run, not that the
   winning skill is better in general.
 
