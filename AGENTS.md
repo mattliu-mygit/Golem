@@ -189,8 +189,10 @@ Commands exit 2 on a configuration error and 1 on any other error.
   daemon warns once per start, as the first harness at `full` starts.
 - A confirmed action's `--expect` proves the user confirmed only when the user runs
   it: Prompting Time after its dialog, or a chat agent whose harness asks first. The
-  host sets `GOLEM_CHAT_LEVEL` for the harness, and `confirm::confirmed` refuses
-  `--expect` unless it is `ask`, so at `full` (and codex's `auto`) the agent asks
+  host sets `GOLEM_CHAT_ASKS=1` for the harness only when Golem knows it asks before
+  each command (`Harness::asks_first`: devin and cursor at `ask`; the claude adapter
+  loads a session in the mode it last ran in, so a chat started at `full` stays
+  there), and `confirm::confirmed` refuses `--expect` otherwise, so the agent asks
   the user to press Start, Resume, or Install on the page. Keep that check in
   `confirmed`, which every confirmed action calls.
 - A refused action prints its reason to stderr and exits 1, or 13 when a

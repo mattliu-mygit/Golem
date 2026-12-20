@@ -28,8 +28,9 @@
 //! datasets with `gh` and its own tools. It runs at the level `Harness::level` gives the
 //! `chat_level` setting, read as the harness starts: at `full`, the default, nothing asks and
 //! Golem's deny list (`super::deny`) is all that stops it; at `ask` it asks in the chat before
-//! what its mode needs permission for. `GOLEM_CHAT_LEVEL` tells the Golem it runs that level, so
-//! a confirmed action refuses it unless it asks (`confirm::confirmed`). eevee keeps each session's transcript in
+//! what its mode needs permission for. `GOLEM_CHAT_ASKS` tells the Golem it runs whether the
+//! harness asks first (`Harness::asks_first`), so a confirmed action refuses an agent that
+//! doesn't (`confirm::confirmed`). eevee keeps each session's transcript in
 //! `<state>/chats/.transcripts/<id>/`, deleted with the chat.
 
 use std::collections::{BTreeMap, HashMap};
@@ -143,7 +144,7 @@ fn preamble() -> String {
 
 /// The variables the harness runs with on top of eevee's minimal environment: the daemon's,
 /// without Devin Desktop's and HOME (eevee's own), then the harness's own, Devin's data folder
-/// for the devin preset, the chat's ID, and the level it runs at.
+/// for the devin preset, the chat's ID, and whether the harness asks before each command.
 fn harness_env(
     harness: &Harness,
     id: &str,
@@ -160,7 +161,8 @@ fn harness_env(
         env.insert("XDG_DATA_HOME".into(), devin_data()?.display().to_string());
     }
     env.insert("GOLEM_CHAT_ID".into(), id.into());
-    env.insert(crate::confirm::CHAT_LEVEL.into(), level.name().into());
+    let asks = if harness.asks_first(level) { "1" } else { "0" };
+    env.insert(crate::confirm::CHAT_ASKS.into(), asks.into());
     Ok(env)
 }
 

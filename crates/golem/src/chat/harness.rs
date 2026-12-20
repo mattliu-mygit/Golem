@@ -226,6 +226,16 @@ impl Harness {
         }
     }
 
+    /// Whether the agent asks the user before each command it runs at `level`, so a command it
+    /// runs after the user approved it counts as the user's confirmation: only devin and cursor at
+    /// ask, whose mode eevee sets on every session, a loaded one included. The claude adapter
+    /// loads a session in the mode it last ran in, whatever the settings say, and starts a new one
+    /// in Claude's auto mode unless they say otherwise; codex runs its auto review; and a custom
+    /// command's mode is unknown.
+    pub fn asks_first(&self, level: Level) -> bool {
+        matches!(self.name.as_str(), "devin" | "cursor") && level == Level::Ask
+    }
+
     /// The setting as settings.json and a chat keep it: the preset's name, the preset and its
     /// model, or the command and its environment.
     pub fn setting(&self) -> Value {
@@ -367,6 +377,15 @@ mod tests {
             assert_eq!(level(json!("cursor"), chosen), Level::Ask);
             assert_eq!(level(json!({"command": ["a"]}), chosen), Level::Ask);
         }
+        // Only devin and cursor at ask are known to ask before each command.
+        let asks =
+            |setting: Value, level| Harness::from_setting(&setting).unwrap().asks_first(level);
+        assert!(asks(json!("devin"), Level::Ask));
+        assert!(asks(json!("cursor"), Level::Ask));
+        assert!(!asks(json!("devin"), Level::Full));
+        assert!(!asks(json!("claude"), Level::Ask));
+        assert!(!asks(json!("codex"), Level::Auto));
+        assert!(!asks(json!({"command": ["a"]}), Level::Ask));
     }
 
     #[test]

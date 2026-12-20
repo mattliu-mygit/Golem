@@ -22,7 +22,7 @@ With --forget, session/load fails with "no such session"; with --no-load, initia
 can't load sessions (loadSession false). Either way the client must open a new session.
 
 It appends what it saw to harness.jsonl in its working folder: its start (GOLEM_CHAT_ID, the
-folder, ACP_BACKEND, GOLEM_CHAT_LEVEL, its arguments, the config `--config` names, and the
+folder, ACP_BACKEND, GOLEM_CHAT_ASKS, its arguments, the config `--config` names, and the
 folder's .claude/settings.local.json), each mode set, each session it opened, each prompt's blocks, each authenticate, and each
 answer it got.
 """
@@ -73,7 +73,7 @@ log({
     "acp_backend": os.environ.get("ACP_BACKEND"),
     "fake_acp": os.environ.get("FAKE_ACP"),
     "passthrough": os.environ.get("GOLEM_TEST_PASSTHROUGH"),
-    "level": os.environ.get("GOLEM_CHAT_LEVEL"),
+    "asks": os.environ.get("GOLEM_CHAT_ASKS"),
     "argv": sys.argv[1:],
     "config": read_json(sys.argv[sys.argv.index("--config") + 1])
     if "--config" in sys.argv else None,

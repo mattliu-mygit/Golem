@@ -114,7 +114,9 @@ claude agent in Claude's bypassPermissions mode with the list in the chat folder
 `.claude/settings.local.json`. The codex agent stays in its adapter's own mode, auto review in its
 workspace sandbox, because Codex can't deny a command by name; cursor, which has no such mode, and a
 custom agent ask. At `"ask"` every agent asks in the chat before anything its mode needs
-permission for, and the deny list still applies to devin and claude.
+permission for, and the deny list still applies to devin and claude. The setting applies when a
+chat's agent next starts; a claude chat's session keeps the mode it last ran in, so a claude chat
+started at `full` stays there, and a new chat takes the new setting.
 
 The agent is refused, at every level:
 
@@ -141,10 +143,10 @@ shell command such as `rm -rf ~/.ssh` is stopped only when its words match a com
 is meant to stop a mistake or an injected instruction that names the harm plainly, not an agent set
 on getting around it.
 
-Starting, resuming, and installing still need your confirmation: an agent that runs without asking
-(`full`, and codex's auto) is refused their `--expect`, so it asks you to press Start, Resume, or
-Install on the experiment's page, where Prompting Time shows what you confirm. At `ask` the agent
-runs them itself after you approve the command in the chat.
+Starting, resuming, and installing still need your confirmation: an agent that Golem doesn't know
+asks before each command is refused their `--expect`, so it asks you to press Start, Resume, or
+Install on the experiment's page, where Prompting Time shows what you confirm. Only devin and
+cursor at `ask` run them themselves, after you approve the command in the chat.
 
 The daemon reads the run database, sandbox runtime, and export settings when it starts, and the
 chat agent permissions when a chat's agent starts, so a change

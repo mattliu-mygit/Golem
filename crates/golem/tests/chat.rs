@@ -803,7 +803,7 @@ fn a_devin_chat_runs_in_bypass_mode_with_golems_deny_list_by_default_and_warns_o
     let chat = world.wait_for(&id, "needs_you");
     assert_eq!(chat["harness"], "devin");
     let started = world.started(&id);
-    assert_eq!(started["level"], "full");
+    assert_eq!(started["asks"], "0");
     let state = world.plugin.state().display().to_string();
     let deny = devin_deny(&started);
     for rule in [
@@ -841,7 +841,7 @@ fn at_chat_level_ask_a_devin_chat_asks_and_keeps_the_deny_list() {
     world.send(&id, "Hello");
     let chat = world.wait_for(&id, "needs_you");
     let started = world.started(&id);
-    assert_eq!(started["level"], "ask");
+    assert_eq!(started["asks"], "1");
     assert!(devin_deny(&started).contains(&"Exec(sudo)".to_string()));
     assert_eq!(modes_set(&world, &id), ["accept-edits"]);
     let asked = items(&chat);
@@ -873,7 +873,7 @@ fn a_claude_chat_runs_in_bypass_permissions_with_the_deny_list_and_a_codex_chat_
     world.wait_for(&claude, "needs_you");
     world.wait_for(&codex, "needs_you");
     let started = world.started(&claude);
-    assert_eq!(started["level"], "full");
+    assert_eq!(started["asks"], "0");
     let settings = &started["claude_settings"]["permissions"];
     assert_eq!(settings["defaultMode"], "bypassPermissions");
     let deny: Vec<String> = serde_json::from_value(settings["deny"].clone()).unwrap();
@@ -888,9 +888,10 @@ fn a_claude_chat_runs_in_bypass_permissions_with_the_deny_list_and_a_codex_chat_
     }
     // Codex has no rules by name, so it runs in its adapter's own mode, its sandbox.
     let started = world.started(&codex);
-    assert_eq!(started["level"], "auto");
+    assert_eq!(started["asks"], "0");
     assert_eq!(started["claude_settings"], Value::Null);
-    // At ask, the claude chat's next harness starts in Claude's default mode, which asks.
+    // At ask, the claude chat's next harness has Claude's default mode, which asks, for a new
+    // session; a loaded one keeps the mode it last ran in, so the agent still can't confirm.
     world.approve(&claude, "allow");
     world.wait_for(&claude, "idle");
     world
@@ -903,7 +904,7 @@ fn a_claude_chat_runs_in_bypass_permissions_with_the_deny_list_and_a_codex_chat_
     world.wait_for(&claude, "needs_you");
     let restarted = world.events(&claude, "started");
     let last = restarted.last().unwrap();
-    assert_eq!(last["level"], "ask");
+    assert_eq!(last["asks"], "0");
     assert_eq!(
         last["claude_settings"]["permissions"]["defaultMode"],
         "default"

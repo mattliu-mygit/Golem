@@ -207,20 +207,18 @@ fn an_experiment_is_planned_through_its_problems_then_started_cancelled_and_resu
         "--expect",
         &fingerprint,
     ];
-    for level in ["full", "auto"] {
-        let refused = plugin.run_with(&expect, &[("GOLEM_CHAT_LEVEL", level)]);
+    for asks in ["0", ""] {
+        let refused = plugin.run_with(&expect, &[("GOLEM_CHAT_ASKS", asks)]);
         assert_eq!(refused.code, 1, "{}", refused.err);
         assert!(
-            refused.err.contains(&format!("runs at {level}")),
+            refused.err.contains("without asking the user first"),
             "{}",
             refused.err
         );
     }
     let status = plugin.run(&["experiment-status", "--item", &id]).json();
     assert_eq!(status["status"], "draft");
-    let started = plugin
-        .run_with(&expect, &[("GOLEM_CHAT_LEVEL", "ask")])
-        .json();
+    let started = plugin.run_with(&expect, &[("GOLEM_CHAT_ASKS", "1")]).json();
     assert_eq!(
         started,
         json!({"format": 1, "experiment_id": id, "status": "pilot",

@@ -13,7 +13,7 @@
 //! plans, and its own chat folder.
 //!
 //! Starting, resuming, and installing need the user's confirmation; `confirm::confirmed` refuses
-//! them to an agent that runs without asking, by `GOLEM_CHAT_LEVEL`, rather than a rule here.
+//! them to an agent that runs without asking, by `GOLEM_CHAT_ASKS`, rather than a rule here.
 
 use std::path::{Path, PathBuf};
 
