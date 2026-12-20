@@ -758,9 +758,10 @@ mod tests {
     }
 
     #[test]
-    fn the_skill_is_embedded() {
-        assert!(SKILL.contains("# Hill-climb a skill with Golem"));
-        assert!(VIEW_GUIDE.contains("```ditto-view"));
-        assert!(preamble().contains(SKILL));
+    fn the_skill_and_view_guide_are_embedded() {
+        assert!(SKILL.starts_with("---\nname: hill-climb\n"));
+        assert!(!VIEW_GUIDE.trim().is_empty());
+        let preamble = preamble();
+        assert!(preamble.contains(SKILL) && preamble.contains(VIEW_GUIDE));
     }
 }
