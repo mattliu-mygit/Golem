@@ -412,7 +412,7 @@ Run page checks from the repository root:
 npm --prefix page test
 npm --prefix page run typecheck
 npm --prefix page run build
-npm --prefix page run check:types
+npm --prefix page run check:layout
 ```
 
 Contributor conventions live in [AGENTS.md](AGENTS.md); the design is in

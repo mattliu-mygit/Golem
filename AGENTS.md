@@ -64,7 +64,6 @@ Run the Prompting Time plugin page's gates from `page/`, whose
 npm test
 npm run typecheck
 npm run build
-npm run check:types
 npm run check:layout
 ```
 
@@ -91,9 +90,10 @@ holds the API list prices experiment cost estimates read. Black-box tests in
 database with the retired runs tables (`fixtures/schema-v12.sql`), as existing
 databases have.
 
-`check:types` checks that `page/src/shared/api.gen.ts` matches the Rust page
-types (`crates/golem/src/page_types.rs`, rendered by ts-rs); `npm run
-generate:types` rewrites it.
+`page_types_are_current`, which `cargo test` runs (and `npm run check:types` runs
+alone), checks that `page/src/shared/api.gen.ts` matches the Rust page types
+(`crates/golem/src/page_types.rs`, rendered by ts-rs); `npm run generate:types`
+rewrites it.
 
 Prefer focused tests while iterating, then run all gates before declaring
 completion.
