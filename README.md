@@ -147,6 +147,11 @@ The agent is refused, at every level:
   folder, and the chat folder's `.claude` and `.devin` config, which its next session loads; and the run database with its `-wal`, `-shm`,
   and lock files.
 
+A refused call doesn't end the devin agent's turn: Golem gives Devin the list as eevee's reject
+rules, a hook Devin runs before each call that tells the agent the call isn't allowed, naming the
+rule, so it goes on without it. They are deny rules too, so a call the hook misses still ends the
+turn rather than running.
+
 A command rule matches the words a command starts with, so `Exec(git push)` refuses `git push
 origin main` but not `git -C dir push`. Path rules hold for the CLI's file-editing tools only; a
 shell command such as `rm -rf ~/.ssh` is stopped only when its words match a command rule. The list

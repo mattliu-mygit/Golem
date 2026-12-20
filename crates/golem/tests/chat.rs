@@ -844,6 +844,16 @@ fn a_devin_chat_runs_in_bypass_mode_with_golems_deny_list_by_default_and_warns_o
         !deny.iter().any(|rule| rule.contains("/experiments")),
         "{deny:#?}"
     );
+    // Devin gets them as eevee's reject rules, whose hook refuses a call and lets the turn go on,
+    // where a deny rule alone would end the turn.
+    let hooks = started["config"]["hooks"]["PreToolUse"].as_array().unwrap();
+    let hook = (hooks.iter())
+        .filter_map(|hook| hook["hooks"][0]["command"].as_str())
+        .find(|command| command.starts_with("exec perl -e "))
+        .unwrap_or_else(|| panic!("no reject hook in {hooks:?}"));
+    for rule in ["'Exec(pkill)'", "'Write(~/.ssh/**)'"] {
+        assert!(hook.contains(rule), "no {rule} in {hook}");
+    }
     assert_eq!(modes_set(&world, &id), ["bypass"]);
     // A second chat starts a second harness at full; the warning says it once.
     let other = world.new_chat();

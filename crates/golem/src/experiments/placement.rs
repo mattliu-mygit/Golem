@@ -282,6 +282,8 @@ impl Placement {
                 outputs: Vec::new(),
                 start_in: None,
                 setup_timeout: DEFAULT_SETUP_TIMEOUT,
+                session: None,
+                idle: None,
             },
         }
     }

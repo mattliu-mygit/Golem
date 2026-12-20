@@ -804,6 +804,7 @@ impl CliJudge {
             parent_env: Some(self.source_env.clone()),
             before: Vec::new(),
             services: Vec::new(),
+            after: Vec::new(),
         }
     }
 

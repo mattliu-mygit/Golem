@@ -223,7 +223,9 @@ fn entries(folder: &Path) -> Vec<(String, bool)> {
         .collect()
 }
 
-/// The rules in Devin's syntax: `Exec(sudo)` refuses each command that starts with `sudo`.
+/// The rules in Devin's syntax: `Exec(sudo)` refuses each command that starts with `sudo`. They
+/// go to eevee's `DevinOptions::reject`, whose hook tells the agent no and lets its turn go on; a
+/// call a deny rule alone names ends the turn with no answer.
 pub fn devin(places: &Places) -> Vec<String> {
     let commands = COMMANDS.iter().map(|c| format!("Exec({c})"));
     let paths = places.paths().into_iter().map(|p| match p.folder {

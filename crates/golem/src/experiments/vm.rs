@@ -324,6 +324,8 @@ impl Sandbox {
                     outputs: Vec::new(),
                     start_in: None,
                     setup_timeout: DEFAULT_SETUP_TIMEOUT,
+                    session: None,
+                    idle: None,
                 },
             }),
             warm: Mutex::default(),
@@ -1146,6 +1148,7 @@ fn provider_spec(
         parent_env: None,
         before: Vec::new(),
         services: Vec::new(),
+        after: Vec::new(),
     }
 }
 
@@ -1576,6 +1579,7 @@ mod tests {
             exit_code: Some(exit_code),
             signal: None,
             bridges_failed: Vec::new(),
+            session_archive: None,
             outputs: answer
                 .map(|text| (PathBuf::from(ANSWER), text.as_bytes().to_vec()))
                 .into_iter()

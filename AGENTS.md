@@ -182,7 +182,9 @@ Commands exit 2 on a configuration error and 1 on any other error.
   `ask`, where it asks in the chat before anything its mode doesn't allow.
 - The chat's agent runs at `full` by default because Matt approved it as Whooper's
   reviews and fixes do (Whooper ruling W11): "probably never ask unless it's
-  harmful". `full` is Devin's bypass mode with the deny list in its `--config`, and
+  harmful". `full` is Devin's bypass mode with the deny list in its `--config` as
+  eevee's `reject` rules (`DevinOptions::reject`: a hook that refuses the call and lets
+  the turn go on, where a deny rule alone ends the turn with no answer), and
   Claude's bypassPermissions mode with the list in the chat folder's
   `.claude/settings.local.json`, which the claude preset's adapter reads; codex stays
   in its adapter's default mode, auto review in its workspace sandbox, since Codex

@@ -191,7 +191,7 @@ fn spec(harness: &Harness, id: &str) -> Result<RunSpec, String> {
         Agent::Devin { model, options } => Agent::Devin {
             model,
             options: DevinOptions {
-                deny: deny::devin(&places),
+                reject: deny::devin(&places),
                 ..options
             },
         },
@@ -232,6 +232,7 @@ fn spec(harness: &Harness, id: &str) -> Result<RunSpec, String> {
         parent_env: None,
         before: Vec::new(),
         services: Vec::new(),
+        after: Vec::new(),
     })
 }
 
