@@ -408,6 +408,7 @@ fn a_provider_that_never_answers_check_fails_the_start_with_its_no_response_reas
         &[
             ("EEVEE_CONFIG", config.to_str().unwrap()),
             ("GOLEM_TEST_PROVIDER_CHECK_TIMEOUT", "1"),
+            ("GOLEM_TEST_SWEEP_LIST_DEADLINE", "1"),
         ],
     );
     assert!(

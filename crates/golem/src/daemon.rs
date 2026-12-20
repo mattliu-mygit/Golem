@@ -39,7 +39,8 @@ use crate::failure::{Failure, Result, configuration};
 
 const POLL: Duration = Duration::from_millis(250);
 /// How long a provider may take to list leftover environments, which experiments wait for at the
-/// daemon's start; the deletes then take the provider's own deadlines.
+/// daemon's start; the deletes then take the provider's own deadlines. Black-box tests may name
+/// another in `GOLEM_TEST_SWEEP_LIST_DEADLINE`.
 const SWEEP_LIST_DEADLINE: Duration = Duration::from_secs(10);
 const MAX_EXPERIMENTS: usize = 3;
 
@@ -377,7 +378,10 @@ fn remove_leftover_environments(listed: Arc<AtomicBool>) {
             let name = spec.name;
             let found = Provider::spawn(&spec.command, &spec.options, &[]).and_then(|provider| {
                 let provider = provider.with_deadlines(Deadlines {
-                    cleanup: SWEEP_LIST_DEADLINE,
+                    cleanup: crate::state::test_timeout(
+                        "GOLEM_TEST_SWEEP_LIST_DEADLINE",
+                        SWEEP_LIST_DEADLINE,
+                    ),
                     ..Deadlines::default()
                 });
                 let found = provider.list(&labels)?;

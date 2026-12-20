@@ -479,19 +479,12 @@ fn start(spec: &ProviderSpec, stdin: bool) -> Result<Provider, String> {
         ));
     }
     provider
-        .check_within(check_timeout())
+        .check_within(crate::state::test_timeout(
+            "GOLEM_TEST_PROVIDER_CHECK_TIMEOUT",
+            CHECK_TIMEOUT,
+        ))
         .map_err(|error| format!("Provider {name} failed its check: {error}"))?;
     Ok(provider)
-}
-
-/// How long a provider may take to answer `check`: a minute, or what black-box tests name in
-/// `GOLEM_TEST_PROVIDER_CHECK_TIMEOUT`, in seconds.
-fn check_timeout() -> Duration {
-    std::env::var("GOLEM_TEST_PROVIDER_CHECK_TIMEOUT")
-        .ok()
-        .and_then(|text| text.parse::<f64>().ok())
-        .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
-        .unwrap_or(CHECK_TIMEOUT)
 }
 
 #[cfg(test)]

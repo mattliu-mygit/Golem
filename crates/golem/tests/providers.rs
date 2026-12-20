@@ -181,7 +181,10 @@ fn a_cli_that_does_not_answer_is_unknown_after_the_timeout() {
             "#!/bin/sh\n[ \"$1\" = --version ] && echo '2.1.314 (Claude Code)' && exit 0\nexec sleep 30\n",
         )],
     );
-    let env = vec![("PATH", path)];
+    let env = vec![
+        ("PATH", path),
+        ("GOLEM_TEST_CLI_CHECK_TIMEOUT", "1".to_string()),
+    ];
     let started = Instant::now();
     let result = plugin
         .run_with(&["check-providers"], &env_refs(&env))
@@ -189,10 +192,7 @@ fn a_cli_that_does_not_answer_is_unknown_after_the_timeout() {
     assert!(started.elapsed() < Duration::from_secs(20));
     let claude = &by_id(&result)["claude"];
     assert_eq!(claude["state"], "unknown");
-    assert_eq!(
-        claude["detail"],
-        "claude auth status did not answer in 10 s"
-    );
+    assert_eq!(claude["detail"], "claude auth status did not answer in 1 s");
 }
 
 // The sign-in stand-ins answer `--version` too, for the check that follows a sign-in.

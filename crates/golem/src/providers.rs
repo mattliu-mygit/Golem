@@ -30,6 +30,8 @@ use crate::failure::Result as Outcome;
 use crate::state::{process_alive, read_json, state_dir, write_atomic};
 use crate::text::{one_line, py_splitlines, py_strip};
 
+/// How long a CLI's status command may take; black-box tests may name another in
+/// `GOLEM_TEST_CLI_CHECK_TIMEOUT`.
 pub const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 /// The most characters of a check's or sign-in's detail line.
 pub const DETAIL_LIMIT: usize = 240;
@@ -176,27 +178,27 @@ fn check_cli(provider: Provider, argv: &[&str]) -> Value {
         return result(name, "outdated", Some(&error.message));
     }
     let command = argv.join(" ");
-    let (stdout, stderr, code) =
-        match run_captured(&program, argv, &env, folder.path(), CHECK_TIMEOUT) {
-            Ok(Some(finished)) => finished,
-            Ok(None) => {
-                return result(
-                    name,
-                    "unknown",
-                    Some(&format!(
-                        "{command} did not answer in {} s",
-                        CHECK_TIMEOUT.as_secs()
-                    )),
-                );
-            }
-            Err(error) => {
-                return result(
-                    name,
-                    "unknown",
-                    Some(&format!("{command} could not start: {error}")),
-                );
-            }
-        };
+    let timeout = crate::state::test_timeout("GOLEM_TEST_CLI_CHECK_TIMEOUT", CHECK_TIMEOUT);
+    let (stdout, stderr, code) = match run_captured(&program, argv, &env, folder.path(), timeout) {
+        Ok(Some(finished)) => finished,
+        Ok(None) => {
+            return result(
+                name,
+                "unknown",
+                Some(&format!(
+                    "{command} did not answer in {} s",
+                    timeout.as_secs()
+                )),
+            );
+        }
+        Err(error) => {
+            return result(
+                name,
+                "unknown",
+                Some(&format!("{command} could not start: {error}")),
+            );
+        }
+    };
     // Claude prints JSON whose loggedIn decides: one report has the command exit non-zero while
     // signed in. Its first line is only "{", so a signed-out detail never quotes it.
     let claude = match provider {

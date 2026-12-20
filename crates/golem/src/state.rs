@@ -2,10 +2,21 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde_json::Value;
 
 use crate::failure::Result;
+
+/// `default`, or the seconds a black-box test names in environment variable `variable`, so a
+/// test of a deadline doesn't wait out the real one.
+pub fn test_timeout(variable: &str, default: Duration) -> Duration {
+    std::env::var(variable)
+        .ok()
+        .and_then(|text| text.parse::<f64>().ok())
+        .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
+        .unwrap_or(default)
+}
 
 /// The user's home folder, `$HOME`, as Python's `Path.home()` reads it.
 pub fn home() -> PathBuf {
