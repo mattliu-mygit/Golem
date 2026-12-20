@@ -7,8 +7,11 @@
 # that aren't `devin rm`. A `--export` file gets a minimal ATIF document with a session ID, as
 # Devin writes one. `--version`, which eevee asks before each run, answers each CLI's tested
 # version in its own format and isn't recorded or counted.
+# Shell builtins stand in for basename, dirname, and cat where they can, since each process
+# start is slow on a loaded machine.
+name=${0##*/}
 if [ "$#" = 1 ] && [ "$1" = --version ]; then
-  case "$(basename "$0")" in
+  case "$name" in
     claude) echo '2.1.314 (Claude Code)' ;;
     codex) echo 'codex-cli 0.162.1' ;;
     devin) echo 'devin 3000.11.234 (0a1b2c3)' ;;
@@ -16,12 +19,14 @@ if [ "$#" = 1 ] && [ "$1" = --version ]; then
   esac
   exit 0
 fi
-dir=$(cd "$(dirname "$0")" && pwd)
-n=$(($(cat "$dir/calls" 2>/dev/null || echo 0) + 1))
+dir=${0%/*}
+n=0
+[ -f "$dir/calls" ] && read -r n <"$dir/calls"
+n=$((n + 1))
 echo "$n" >"$dir/calls"
 out="$dir/dump/$n"
 mkdir -p "$out"
-basename "$0" >"$out/name"
+echo "$name" >"$out/name"
 for arg in "$@"; do printf '%s\0' "$arg"; done >"$out/argv"
 env | LC_ALL=C sort >"$out/env"
 pwd >"$out/cwd"
@@ -36,15 +41,19 @@ for arg in "$@"; do
   esac
   prev="$arg"
 done
-[ "$(basename "$0")" = agent ] && [ -f "$HOME/.cursor/cli-config.json" ] &&
+[ "$name" = agent ] && [ -f "$HOME/.cursor/cli-config.json" ] &&
   cp "$HOME/.cursor/cli-config.json" "$out/config"
 (cd "$HOME" && find . | LC_ALL=C sort) >"$out/home"
 (cd "$HOME" && find . -type l | LC_ALL=C sort | while read -r link; do
   printf '%s -> %s\n' "$link" "$(readlink "$link")"
 done) >"$out/links"
-[ "$(basename "$0")" = devin ] && [ "$1" = rm ] && exit 0
-k=$(($(cat "$dir/answered" 2>/dev/null || echo 0) + 1))
+[ "$name" = devin ] && [ "$1" = rm ] && exit 0
+k=0
+[ -f "$dir/answered" ] && read -r k <"$dir/answered"
+k=$((k + 1))
 echo "$k" >"$dir/answered"
 [ -f "$dir/answers/$k.out" ] && cat "$dir/answers/$k.out"
 [ -f "$dir/answers/$k.err" ] && cat "$dir/answers/$k.err" >&2
-exit "$(cat "$dir/answers/$k.code" 2>/dev/null || echo 0)"
+code=0
+[ -f "$dir/answers/$k.code" ] && read -r code <"$dir/answers/$k.code"
+exit "$code"

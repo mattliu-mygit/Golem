@@ -71,6 +71,19 @@ fn install_executable(source: &Path, path: &Path) {
     assert!(installed.success());
 }
 
+/// Waits until `path` holds a whole line, which a stand-in CLI writes once it gets that far;
+/// panics naming `what` if it never does.
+fn wait_for_file(path: &Path, what: &str) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    while !std::fs::read_to_string(path).is_ok_and(|text| text.ends_with('\n')) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for {what}"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 fn golden() -> Value {
     serde_json::from_str(include_str!("fixtures/cli-providers-golden.json")).unwrap()
 }
@@ -228,8 +241,47 @@ fn left(tmp: &Path) -> Vec<String> {
     found
 }
 
+/// One test per scenario of the record, so they run in parallel; `SCENARIOS` lists them all.
+macro_rules! scenarios {
+    ($($test:ident => $name:literal,)*) => {
+        const SCENARIOS: &[&str] = &[$($name),*];
+        $(
+            #[test]
+            fn $test() {
+                provider_gets_what_python_gives_it($name);
+            }
+        )*
+    };
+}
+
+scenarios! {
+    claude_schema_envelope => "claude schema envelope",
+    claude_plain_result_text => "claude plain result text",
+    claude_schema_missing_structured_output => "claude schema missing structured output",
+    codex_schema_file_and_prose => "codex schema file and prose",
+    codex_plain_fenced => "codex plain fenced",
+    codex_rejects_schema_then_answers_plain => "codex rejects schema then answers plain",
+    codex_failure_with_provider_envelope => "codex failure with provider envelope, prompt echo dropped",
+    devin_fenced_schema_answer_and_session_cleanup => "devin fenced schema answer and session cleanup",
+    devin_retries_a_rate_limit => "devin retries a rate limit",
+    claude_structured_output_retries_exhausted => "claude structured output retries exhausted",
+}
+
 #[test]
-fn every_provider_gets_what_python_gives_it() {
+fn every_scenario_of_the_record_has_a_test() {
+    let golden = golden();
+    let names: Vec<&str> = golden["scenarios"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|scenario| scenario["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, SCENARIOS);
+}
+
+/// The record's scenario `name`: the judge must give the stand-in CLI what Python gave it, and
+/// make the same of its answers.
+fn provider_gets_what_python_gives_it(name: &str) {
     let golden = golden();
     let spec = JsonSchemaSpec {
         name: "judge".into(),
@@ -237,87 +289,89 @@ fn every_provider_gets_what_python_gives_it() {
         examples: golden["examples"].as_array().unwrap().clone(),
     };
     let elapsed = Regex::new(r"after \d+\.\ds").unwrap();
-    for scenario in golden["scenarios"].as_array().unwrap() {
-        let name = scenario["name"].as_str().unwrap();
-        let folder = tempfile::tempdir().unwrap();
-        let tmp = folder.path();
-        setup(tmp, scenario["answers"].as_array().unwrap());
-        let (home, bin) = (tmp.join("home"), tmp.join("bin"));
-        let mut judge =
-            CliJudge::new(Provider::parse(scenario["provider"].as_str().unwrap()).unwrap());
-        judge.timeout = 30.0;
-        judge.retry_base_delay = Duration::ZERO;
-        judge.source_env = source_env(
-            &tmp.display().to_string(),
-            &home.display().to_string(),
-            &bin.display().to_string(),
-        );
-        let messages: Vec<Message> = scenario["messages"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|m| Message::new(m["role"].as_str().unwrap(), m["content"].as_str().unwrap()))
-            .collect();
-        let schema = scenario["schema"].as_bool().unwrap().then_some(&spec);
-        let events = std::sync::Mutex::new(Vec::new());
-        let record = |event: Value| events.lock().unwrap().push(event);
-        let found = judge.chat_json(
-            scenario["model"].as_str().unwrap(),
-            &messages,
-            schema,
-            &record,
-            None,
-        );
-        let result = match found {
-            Ok((parsed, response)) => json!({
-                "parsed": parsed,
-                "content": response.content,
-                "output_mode": response.output_mode,
-                "schema_name": response.schema_name,
-                "schema_fallback_reason": response.schema_fallback_reason,
-                "transport_request_count": response.transport_request_count,
-                "raw_output_digest": response.raw_output_digest,
-            }),
-            Err(CliError::Process {
-                message,
-                provider_issue,
-                request_count,
-            }) => json!({
-                "error": message,
-                "provider_issue": provider_issue,
-                "transport_request_count": request_count,
-            }),
-            Err(other) => panic!("{name}: {other}"),
-        };
-        assert_eq!(result, scenario["result"], "{name}: result");
-        let events: Vec<Value> = events
-            .into_inner()
-            .unwrap()
-            .into_iter()
-            .map(|mut event| {
-                let event_map = event.as_object_mut().unwrap();
-                assert!(event_map.remove("elapsed_seconds").unwrap().is_f64());
-                let message = event_map["message"].as_str().unwrap();
-                let message = elapsed.replace(message, "after Ns").into_owned();
-                event_map.insert("message".into(), json!(message));
-                event
-            })
-            .collect();
-        assert_eq!(json!(events), scenario["events"], "{name}: events");
-        let calls = dumps(&bin, tmp);
-        let want = scenario["calls"].as_array().unwrap();
-        assert_eq!(calls.len(), want.len(), "{name}: calls");
-        for (index, (got, want)) in calls.iter().zip(want).enumerate() {
-            for (key, value) in want.as_object().unwrap() {
-                assert_eq!(&got[key], value, "{name}: call {index} {key}");
-            }
-            assert_eq!(
-                got.as_object().unwrap().len(),
-                want.as_object().unwrap().len()
-            );
+    let scenario = golden["scenarios"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|scenario| scenario["name"] == name)
+        .unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let tmp = folder.path();
+    setup(tmp, scenario["answers"].as_array().unwrap());
+    let (home, bin) = (tmp.join("home"), tmp.join("bin"));
+    let mut judge = CliJudge::new(Provider::parse(scenario["provider"].as_str().unwrap()).unwrap());
+    judge.timeout = 30.0;
+    judge.retry_base_delay = Duration::ZERO;
+    judge.source_env = source_env(
+        &tmp.display().to_string(),
+        &home.display().to_string(),
+        &bin.display().to_string(),
+    );
+    let messages: Vec<Message> = scenario["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| Message::new(m["role"].as_str().unwrap(), m["content"].as_str().unwrap()))
+        .collect();
+    let schema = scenario["schema"].as_bool().unwrap().then_some(&spec);
+    let events = std::sync::Mutex::new(Vec::new());
+    let record = |event: Value| events.lock().unwrap().push(event);
+    let found = judge.chat_json(
+        scenario["model"].as_str().unwrap(),
+        &messages,
+        schema,
+        &record,
+        None,
+    );
+    let result = match found {
+        Ok((parsed, response)) => json!({
+            "parsed": parsed,
+            "content": response.content,
+            "output_mode": response.output_mode,
+            "schema_name": response.schema_name,
+            "schema_fallback_reason": response.schema_fallback_reason,
+            "transport_request_count": response.transport_request_count,
+            "raw_output_digest": response.raw_output_digest,
+        }),
+        Err(CliError::Process {
+            message,
+            provider_issue,
+            request_count,
+        }) => json!({
+            "error": message,
+            "provider_issue": provider_issue,
+            "transport_request_count": request_count,
+        }),
+        Err(other) => panic!("{name}: {other}"),
+    };
+    assert_eq!(result, scenario["result"], "{name}: result");
+    let events: Vec<Value> = events
+        .into_inner()
+        .unwrap()
+        .into_iter()
+        .map(|mut event| {
+            let event_map = event.as_object_mut().unwrap();
+            assert!(event_map.remove("elapsed_seconds").unwrap().is_f64());
+            let message = event_map["message"].as_str().unwrap();
+            let message = elapsed.replace(message, "after Ns").into_owned();
+            event_map.insert("message".into(), json!(message));
+            event
+        })
+        .collect();
+    assert_eq!(json!(events), scenario["events"], "{name}: events");
+    let calls = dumps(&bin, tmp);
+    let want = scenario["calls"].as_array().unwrap();
+    assert_eq!(calls.len(), want.len(), "{name}: calls");
+    for (index, (got, want)) in calls.iter().zip(want).enumerate() {
+        for (key, value) in want.as_object().unwrap() {
+            assert_eq!(&got[key], value, "{name}: call {index} {key}");
         }
-        assert_eq!(json!(left(tmp)), scenario["left"], "{name}: files left");
+        assert_eq!(
+            got.as_object().unwrap().len(),
+            want.as_object().unwrap().len()
+        );
     }
+    assert_eq!(json!(left(tmp)), scenario["left"], "{name}: files left");
 }
 
 #[test]
@@ -346,12 +400,7 @@ fn cancelling_stops_the_cli_and_its_children_at_once() {
     let child_file = folder.path().join("child");
     // Cancels once the CLI has written its child's PID, which a fixed delay can miss under load.
     let cancelled_at = std::thread::spawn(move || {
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while std::fs::read_to_string(&child_file).map_or(true, |pid| pid.trim().is_empty())
-            && std::time::Instant::now() < deadline
-        {
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        wait_for_file(&child_file, "the CLI to write its child's PID");
         cancelling.cancel.store(true, Ordering::SeqCst);
         std::time::Instant::now()
     });
@@ -403,9 +452,7 @@ fn cancelling_kills_a_child_that_ignores_term() {
     let cancelling = judge.clone();
     let started = folder.path().join("child");
     std::thread::spawn(move || {
-        while !std::fs::read_to_string(&started).is_ok_and(|pid| pid.ends_with('\n')) {
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        wait_for_file(&started, "the CLI to write its child's PID");
         cancelling.cancel.store(true, Ordering::SeqCst);
     });
 
@@ -648,23 +695,35 @@ fn a_devin_call_killed_before_its_export_still_deletes_its_session_and_workspace
     let tmp = folder.path();
     setup(tmp, &[]);
     let (home, bin) = (tmp.join("home"), tmp.join("bin"));
-    // `devin -p` runs past the timeout and writes no export; `devin list` names this call's
-    // session and one another call started in another folder; `devin rm` notes what it deletes.
+    // `devin -p` notes that it started, then runs until it is stopped and writes no export;
+    // `devin list` names this call's session and one another call started in another folder;
+    // `devin rm` notes what it deletes.
+    let started = tmp.join("started");
     write_executable(
         &bin.join("devin"),
         &format!(
-            "#!/bin/sh\ncase \"$1\" in\n  --version) echo 'devin 3000.11.234 (0a1b2c3)' ;;\n  list) printf '[{{\"id\": \"mine\", \"working_directory\": \"%s\"}}, {{\"id\": \"other\", \"working_directory\": \"%s/workspace/call-other\"}}]' \"$(pwd -P)\" \"$HOME/..\" ;;\n  rm) echo \"$2\" >> {rm} ;;\n  *) exec sleep 30 ;;\nesac\n",
-            rm = tmp.join("removed").display()
+            "#!/bin/sh\ncase \"$1\" in\n  --version) echo 'devin 3000.11.234 (0a1b2c3)' ;;\n  list) printf '[{{\"id\": \"mine\", \"working_directory\": \"%s\"}}, {{\"id\": \"other\", \"working_directory\": \"%s/workspace/call-other\"}}]' \"$(pwd -P)\" \"$HOME/..\" ;;\n  rm) echo \"$2\" >> {rm} ;;\n  *) echo > {started}; exec sleep 30 ;;\nesac\n",
+            rm = tmp.join("removed").display(),
+            started = started.display(),
         ),
     );
     let mut judge = CliJudge::new(Provider::Devin);
-    judge.timeout = 0.5;
     judge.retry_base_delay = Duration::ZERO;
     judge.source_env = source_env(
         &tmp.display().to_string(),
         &home.display().to_string(),
         &bin.display().to_string(),
     );
+    let judge = std::sync::Arc::new(judge);
+    let cancelling = judge.clone();
+    // Stops the call once `devin -p` runs: a short timeout instead could end it during eevee's
+    // `--version`, before any session, under load.
+    std::thread::spawn(move || {
+        wait_for_file(&started, "devin -p to start");
+        cancelling
+            .cancel
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    });
 
     let found = judge.chat_json(
         "claude-opus-5",
@@ -674,8 +733,7 @@ fn a_devin_call_killed_before_its_export_still_deletes_its_session_and_workspace
         None,
     );
 
-    assert!(found.is_err(), "{found:?}");
-    // One session for each attempt: the first and its retries.
+    assert!(matches!(found, Err(CliError::Cancelled)), "{found:?}");
     let removed = std::fs::read_to_string(tmp.join("removed")).unwrap();
     assert!(
         !removed.is_empty() && removed.lines().all(|l| l == "mine"),
