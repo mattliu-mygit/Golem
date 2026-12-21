@@ -322,6 +322,7 @@ impl Sandbox {
                     read_only: Vec::new(),
                     mounts: Vec::new(),
                     outputs: Vec::new(),
+                    environment: None,
                     start_in: None,
                     setup_timeout: DEFAULT_SETUP_TIMEOUT,
                     session: None,
