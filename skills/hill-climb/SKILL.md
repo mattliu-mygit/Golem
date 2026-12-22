@@ -48,8 +48,8 @@ build the dataset, write plans, read results, and choose the next test.
   "arms": [{"id": "base", "skill_dir": "skills/base", "description": "the skill as installed"},
            {"id": "labeled", "skill_dir": "skills/labeled", "description": "adds two labeled examples of a good reply"}],
   "steps": [
-    {"name": "draft", "type": "draft", "provider": "cursor", "model": "gemini-4-neon"},
-    {"name": "judge", "type": "judge", "provider": "cursor", "model": "gemini-4-neon", "judges": 2,
+    {"name": "draft", "type": "draft", "provider": "cursor", "model": "gemini-4-neon-high"},
+    {"name": "judge", "type": "judge", "provider": "cursor", "model": "gemini-4-neon-high", "judges": 2,
      "metrics": ["reasoning", "wording", "shape", "believable"]}
   ],
   "primary_metric": "reasoning",
@@ -65,12 +65,15 @@ build the dataset, write plans, read results, and choose the next test.
   `custom` step adds a `prompt` with `{{step.field}}` placeholders and a `schema`.
 - `provider` is `cursor`, `claude`, `codex`, or `devin`; `model` is that provider's model name
   (`provider_model` in `golem catalog`; `agent models` lists Cursor's). Steps never use tools.
-- Draft and judge with Cursor's Gemini 4 Neon, `provider: "cursor"` and
-  `model: "gemini-4-neon"`, unless the user asks for another model. If `agent models` names it
+- Draft and judge with Cursor's Gemini 4 Neon at high thinking, `provider: "cursor"` and
+  `model: "gemini-4-neon-high"`, unless the user asks for another model. If `agent models` names it
   differently, use its name there.
 - Run Claude models through Devin: `provider: "devin"` with Devin's Claude names, such as
-  `claude-opus-5-5-medium` or `claude-sonnet-5-medium`. Use `provider: "claude"` only when the user
+  `claude-opus-5-5-high` or `claude-sonnet-5-high`. Use `provider: "claude"` only when the user
   asks for the `claude` CLI.
+- Steps think at high effort. Devin's and Cursor's model names carry the level, so name the
+  `-high` model unless the user asks for another level or the plan compares levels; Claude and
+  Codex steps always run at high (`--effort high`, `model_reasoning_effort="high"`).
 - To rank something other than arms against the base, add a `compare` block. A judge study,
   whose arms are fixtures such as a quality ladder of canned drafts and whose custom steps are
   the judge models under test, ranks steps:

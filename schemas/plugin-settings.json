@@ -55,7 +55,7 @@
     },
     "chat_harness_model": {
       "title": "Chat agent model",
-      "description": "For the devin and cursor chat agents: the model it runs, such as gemini-4-neon for Cursor (agent models lists Cursor's), passed as --model before acp. Blank uses the agent's own default. New chats use it; existing chats keep the model they started with.",
+      "description": "For the devin and cursor chat agents: the model it runs, such as gemini-4-neon-high for Cursor (agent models lists Cursor's), passed as --model before acp. Blank uses the agent's own default. New chats use it; existing chats keep the model they started with.",
       "type": "string"
     },
     "chat_harness_command": {

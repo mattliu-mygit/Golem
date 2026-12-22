@@ -3,7 +3,7 @@
 //!
 //! ```json
 //! {"chat_harness": "devin"}
-//! {"chat_harness": "cursor", "chat_harness_model": "gemini-4-neon"}
+//! {"chat_harness": "cursor", "chat_harness_model": "gemini-4-neon-high"}
 //! {"chat_harness": "custom", "chat_harness_command": ["my-agent", "--acp"]}
 //! ```
 //!

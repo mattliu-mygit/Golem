@@ -38,6 +38,10 @@
 //!   the same values.
 //! - A flag's value is joined to it, as eevee passes it since 16c67b5: `--model=<model>` for
 //!   every CLI and Claude's `--system-prompt=<prompt>`, each with the same value.
+//!
+//! Since Golem runs every step at high effort, Claude's argv gains `--effort high` and Codex's
+//! `-c model_reasoning_effort="high"`, both after `--model=<model>`, edited into the record by
+//! hand; Devin's model names carry their own level, so its argv is unchanged.
 
 use std::collections::BTreeMap;
 use std::path::Path;

@@ -7,7 +7,8 @@
 //! home linking only its stored login, the minimal environment (platform essentials and the
 //! login's location, never parent secrets or token/proxy variables), Devin's and Cursor's deny-all
 //! settings and no-tools first line, and Devin's session deleted when the run ends (AGENTS.md
-//! says why each CLI is confined as it is). Golem adds `WANDB_MODE=disabled` and
+//! says why each CLI is confined as it is). Claude and Codex think at high effort; Devin's and
+//! Cursor's model names carry theirs ([`Provider::effort`]). Golem adds `WANDB_MODE=disabled` and
 //! `WEAVE_AGENT_ADAPTER_DISABLE=1` to the CLI's environment, and gives each attempt an empty
 //! workdir and transcript folder of its own, `golem-call-<random>` in the parent environment's
 //! temporary folder, removed when the attempt ends.
@@ -30,8 +31,8 @@ use eevee::error::{Kind, Stage};
 use eevee::events::Event;
 use eevee::once::{NO_TOOLS, Transcript, run_once};
 use eevee::spec::{
-    Additions, Agent, ClaudeOptions, CodexOptions, CursorOptions, DevinOptions, Level, Login,
-    Placement, Profile, ProviderPlacement, RunSpec, Settings,
+    Additions, Agent, ClaudeOptions, CodexOptions, CursorOptions, DevinOptions, Effort, Level,
+    Login, Placement, Profile, ProviderPlacement, RunSpec, Settings,
 };
 use eevee_sandbox::error::ErrorKind;
 use serde_json::{Map, Value, json};
@@ -88,6 +89,16 @@ impl Provider {
         match self {
             Provider::Cursor => "agent",
             other => other.name(),
+        }
+    }
+
+    /// How hard the model thinks: high on Claude and Codex, which take it as `--effort` and
+    /// `model_reasoning_effort`; Devin's and Cursor's model names carry their own level, such as
+    /// `claude-opus-5-5-high`, so they take none.
+    fn effort(self) -> Option<Effort> {
+        match self {
+            Provider::Claude | Provider::Codex => Some(Effort::High),
+            Provider::Devin | Provider::Cursor => None,
         }
     }
 
@@ -782,7 +793,7 @@ impl CliJudge {
                 folders: Vec::new(),
                 network: false,
                 web: false,
-                effort: None,
+                effort: self.provider.effort(),
                 keep_session: false,
             },
             workdir: folder.join("work"),
