@@ -44,7 +44,7 @@ build the dataset, write plans, read results, and choose the next test.
   "question": "Do labeled examples help drafts reach the user's point?",
   "dataset": "data",
   "split": "dev",
-  "data_source": "the user's Slack replies in #eng-help from November",
+  "data_source": "the user's Slack replies in #team-help from November",
   "arms": [{"id": "base", "skill_dir": "skills/base", "description": "the skill as installed"},
            {"id": "labeled", "skill_dir": "skills/labeled", "description": "adds two labeled examples of a good reply"}],
   "steps": [
