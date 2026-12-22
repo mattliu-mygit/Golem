@@ -115,6 +115,7 @@ fn judge_on(root: &Path, wrapper: &str) -> CliJudge {
                 setup_timeout: Duration::from_secs(1),
                 session: None,
                 idle: None,
+                secrets: Vec::new(),
             },
         },
     );

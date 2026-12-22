@@ -357,7 +357,7 @@ checksum = "1aaf95b3e5c8f23aa320147307562d361db0ae0d51242340f558153b4eb2439b"
 [[package]]
 name = "eevee"
 version = "0.1.0"
-source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=da68f0284e5779510926a73707f7f3f4a1fb2f82#da68f0284e5779510926a73707f7f3f4a1fb2f82"
+source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=156eef3e6877fae13329391897504df6678b748d#156eef3e6877fae13329391897504df6678b748d"
 dependencies = [
  "base64 0.23.1",
  "eevee-sandbox",
@@ -366,6 +366,7 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
+ "sha2",
  "tar",
  "ts-rs",
 ]
@@ -373,7 +374,7 @@ dependencies = [
 [[package]]
 name = "eevee-sandbox"
 version = "0.1.0"
-source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=da68f0284e5779510926a73707f7f3f4a1fb2f82#da68f0284e5779510926a73707f7f3f4a1fb2f82"
+source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=156eef3e6877fae13329391897504df6678b748d#156eef3e6877fae13329391897504df6678b748d"
 dependencies = [
  "base64 0.23.1",
  "jsonschema 0.65.0",
@@ -413,7 +414,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1610,7 +1611,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1851,7 +1852,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2216,7 +2217,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -285,6 +285,7 @@ impl Placement {
                 setup_timeout: DEFAULT_SETUP_TIMEOUT,
                 session: None,
                 idle: None,
+                secrets: Vec::new(),
             },
         }
     }
