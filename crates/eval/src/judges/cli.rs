@@ -102,6 +102,20 @@ impl Provider {
         }
     }
 
+    /// The level [`Provider::effort`] passes, as the CLIs spell it, such as `high`, which Golem
+    /// records with each call; none when the CLI gets no effort setting.
+    pub fn effort_name(self) -> Option<&'static str> {
+        Some(match self.effort()? {
+            Effort::Minimal => "minimal",
+            Effort::Low => "low",
+            Effort::Medium => "medium",
+            Effort::High => "high",
+            Effort::XHigh => "xhigh",
+            Effort::Max => "max",
+            Effort::Ultra => "ultra",
+        })
+    }
+
     /// Claude and Cursor answer inside a JSON envelope whose `result` is the reply's text.
     fn envelope(self) -> bool {
         matches!(self, Provider::Claude | Provider::Cursor)
@@ -1263,6 +1277,31 @@ fn reported_exit_code(on_provider: bool, exit_code: Option<i32>, signal: Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_recorded_effort_is_the_one_each_call_passes() {
+        for provider in [
+            Provider::Claude,
+            Provider::Codex,
+            Provider::Devin,
+            Provider::Cursor,
+        ] {
+            let call = Call {
+                model: "m".into(),
+                system: String::new(),
+                user: "hi".into(),
+                schema: None,
+            };
+            let spec = CliJudge::new(provider).spec(&call, Path::new("/tmp/attempt"));
+            assert_eq!(
+                spec.profile.effort.is_some(),
+                provider.effort_name().is_some()
+            );
+        }
+        assert_eq!(Provider::Claude.effort_name(), Some("high"));
+        assert_eq!(Provider::Codex.effort_name(), Some("high"));
+        assert_eq!(Provider::Devin.effort_name(), None);
+    }
 
     #[test]
     fn a_cli_a_signal_ended_reports_minus_it_here_and_128_plus_it_on_a_provider() {

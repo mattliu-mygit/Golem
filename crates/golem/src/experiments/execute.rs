@@ -123,12 +123,16 @@ pub(super) fn event(store: &ExperimentStore, id: &str, phase: &str, message: &st
 /// A model's accepted answer and what `ask`'s reader made of it.
 type Asked<T> = (Map<String, Value>, T);
 
-/// A call's result as recorded: with the usage its provider reported, when it reported any,
-/// and the prompt the attempt kept for the OpenTelemetry export, when it kept one.
+/// A call's result as recorded: with the usage its provider reported, when it reported any, the
+/// thinking level its CLI was given, when it was given one, and the prompt the attempt kept for
+/// the OpenTelemetry export, when it kept one.
 fn recorded(mut result: Value, at: &Attempt) -> Value {
     let usage = at.usage.take();
     if !usage.is_empty() {
         result["usage"] = Value::Object(usage);
+    }
+    if let Some(effort) = at.effort.get() {
+        result["effort"] = json!(effort);
     }
     if let Some(prompt) = at.prompt.take() {
         result["prompt"] = prompt;
@@ -546,8 +550,8 @@ struct Job<'a> {
 
 /// One attempt at a job: its number among the job's recorded attempts (1, then 2 after one
 /// failed run resumed), whether it runs in the pilot or the full run, how many times it has
-/// asked its model so far, and the usage those tries reported, summed (`cost`), which the call
-/// records whether it succeeds or fails.
+/// asked its model so far, the usage those tries reported, summed (`cost`), and the effort its
+/// CLI was given, which the call records whether it succeeds or fails.
 struct Attempt<'j, 'a> {
     job: &'j Job<'a>,
     number: i64,
@@ -555,6 +559,9 @@ struct Attempt<'j, 'a> {
     tries: Cell<u32>,
     usage: RefCell<Map<String, Value>>,
     prompt: RefCell<Option<Value>>,
+    /// The thinking level the CLI was given (`Provider::effort_name`), such as `high`; none
+    /// when its model name carries the level or no CLI ran.
+    effort: Cell<Option<&'static str>>,
 }
 
 /// Where one attempt at a draft call saves each CLI run's ATIF transcript:
@@ -882,6 +889,7 @@ impl<'a> Work<'a> {
             tries: Cell::new(0),
             usage: RefCell::default(),
             prompt: RefCell::default(),
+            effort: Cell::new(None),
         };
         let item = &self.checked.dataset.items[job.item];
         let row = CallRow {
@@ -1145,6 +1153,7 @@ impl<'a> Work<'a> {
                 step.provider
             )));
         };
+        at.effort.set(client.provider.effort_name());
         let transcripts = Transcripts::new(self.id, at);
         let save = |atif: Value| transcripts.save(atif);
         let transcript = (step.kind == "draft").then_some(&save as Activity);

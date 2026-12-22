@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
-use super::compare::{AGREE_WITHIN, RESAMPLES, Ranked, Study};
+use super::compare::{AGREE_WITHIN, RESAMPLES, Ranked, StepScores, Study};
 use super::plan::Plan;
 use super::views::{
     LABEL_CHARS, LEVELS, SUMMARY_CHARS, VERSION, clip, count_of, entry, family, listed, nouns,
@@ -131,9 +131,13 @@ fn section(
            "data": data})
 }
 
-/// A model's thinking level, from its ID's suffix, or "—".
-fn thinking(model: &str) -> &'static str {
-    family(model).map_or("—", |(_, level)| LEVELS[level])
+/// A step's thinking level: the effort its calls recorded passing the CLI (Claude's and Codex's),
+/// else its model ID's suffix (Devin's and Cursor's), else "—", as for a Claude or Codex step
+/// from before calls recorded their effort.
+fn thinking(step: &StepScores) -> &str {
+    step.effort
+        .as_deref()
+        .unwrap_or_else(|| family(&step.model).map_or("—", |(_, level)| LEVELS[level]))
 }
 
 /// The ranked steps' prompt when every one shares it, on one line and clipped.
@@ -489,10 +493,7 @@ fn tested_steps(
         .scores
         .iter()
         .map(|s| {
-            let mut row = vec![
-                json!(clip(&s.label, LABEL_CHARS)),
-                json!(thinking(&s.model)),
-            ];
+            let mut row = vec![json!(clip(&s.label, LABEL_CHARS)), json!(thinking(s))];
             if panels {
                 row.push(json!(s.judges));
             }
@@ -1728,6 +1729,49 @@ mod tests {
         assert_eq!(
             sections(&one["view"])[0]["data"]["terms"][0]["words"],
             "6 items from your review comments on acme/api pull requests."
+        );
+    }
+
+    /// A Claude or Codex step shows the effort its calls recorded passing the CLI; one from before
+    /// calls recorded it shows "—"; a Devin or Cursor step shows its model ID's level.
+    #[test]
+    fn each_step_shows_the_effort_its_calls_recorded_or_its_models_level() {
+        let (plan, result, mut calls, detail, _) = study(
+            5,
+            "Which judge?",
+            &[
+                Judge("j_new", "gpt-6-sol", 0.1, 1, 0, 1000, 0.0),
+                Judge("j_old", "claude-opus-5-5", 0.1, 1, 0, 1000, 0.0),
+                Judge("j_devin", "claude-haiku-5-low", 0.1, 1, 0, 1000, 0.0),
+            ],
+            6,
+            0,
+        );
+        for call in calls.iter_mut().filter(|call| call.step == "j_new") {
+            call.result["effort"] = json!("high");
+        }
+        let ranked = rank(Some(&plan), &result, &calls, &Default::default());
+        let run = Run {
+            plan: Some(&plan),
+            result: &result,
+            calls: &detail,
+            dates: None,
+        };
+        let one = answer(&ranked, &run).unwrap();
+        let rows = &sections(&one["view"])[0]["data"]["views"][0]["data"]["rows"];
+        let shown: BTreeMap<&str, &str> = rows
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| (text(&row[0]), text(&row[1])))
+            .collect();
+        assert_eq!(
+            shown,
+            BTreeMap::from([
+                ("gpt-6-sol", "high"),
+                ("claude-opus-5-5", "—"),
+                ("claude-haiku-5-low", "low"),
+            ])
         );
     }
 

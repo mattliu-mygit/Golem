@@ -1153,6 +1153,23 @@ fn claudes_reported_usage_is_recorded_shown_as_the_actual_and_informs_the_next_e
         == json!({"input_tokens": 100, "cache_read_input_tokens": 20, "output_tokens": 40,
                   "cost_usd": 0.0025})));
 
+    // Each call records the effort Golem gave its CLI: Claude's drafts `high`, and Devin's
+    // judges, whose model names carry their level, none.
+    let efforts: Vec<(String, Value)> = world
+        .calls()
+        .into_iter()
+        .map(|(call, .., result)| (call, result["effort"].clone()))
+        .collect();
+    assert!(
+        efforts.iter().all(|(call, effort)| *effort
+            == if call.starts_with("draft/") {
+                json!("high")
+            } else {
+                Value::Null
+            }),
+        "{efforts:?}"
+    );
+
     // The status shows what the calls that reported usage spent; Devin's judges report none.
     let status = world
         .plugin

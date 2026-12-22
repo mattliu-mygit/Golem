@@ -8,7 +8,7 @@
 //! The leaderboard is computed when the result is read, from the judged rows and the succeeded
 //! calls, so an experiment that finished before a measure changed reads with the new one.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use golem_eval::hillclimb::{
     Clears, JudgedAnswer, bootstrap_items, bootstrap_mean, compare, kendall_tau_b, pair_order,
@@ -92,6 +92,10 @@ pub struct StepScores {
     pub id: String,
     pub label: String,
     pub model: String,
+    /// The thinking levels the step's calls recorded passing their CLI, such as `high`, joined
+    /// with " / " if a resumed run changed it; none when no call recorded one: a model whose name
+    /// carries its level, or a run from before calls recorded it.
+    pub effort: Option<String>,
     /// How many calls each score averages: a judge step's `judges`, else 1.
     pub judges: usize,
     /// item -> arm -> score
@@ -479,6 +483,7 @@ fn rank_steps(
                 id: row.id.clone(),
                 label: row.label.clone(),
                 model: row.model.clone().unwrap_or_default(),
+                effort: step_effort(&row.id, calls),
                 judges: step
                     .filter(|step| step.kind == "judge")
                     .and_then(|step| step.judges)
@@ -534,6 +539,16 @@ fn points(grid: &Grid, reference: &Grid) -> Vec<Vec<(f64, f64)>> {
             (!points.is_empty()).then_some(points)
         })
         .collect()
+}
+
+/// The distinct thinking levels `step`'s calls recorded, or none when none recorded one.
+fn step_effort(step: &str, calls: &[CallResult]) -> Option<String> {
+    let efforts: BTreeSet<&str> = calls
+        .iter()
+        .filter(|call| call.step == step)
+        .filter_map(|call| call.result["effort"].as_str())
+        .collect();
+    (!efforts.is_empty()).then(|| efforts.into_iter().collect::<Vec<_>>().join(" / "))
 }
 
 /// A step's cost and time per item: its succeeded calls' totals over the items they scored, so a
