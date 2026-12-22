@@ -7,8 +7,9 @@
 //! {"chat_harness": "custom", "chat_harness_command": ["my-agent", "--acp"]}
 //! ```
 //!
-//! `chat_harness_model` picks the devin or cursor preset's model, as `--model <model>` before
-//! `acp`; the other presets ignore it. A chat row keeps the harness as a preset's name,
+//! `chat_harness_model` picks the devin or cursor preset's model, as `--model <model>` after
+//! `devin acp`, since Devin ignores it before `acp` and runs its default model, and before
+//! Cursor's `acp`; the other presets ignore it. A chat row keeps the harness as a preset's name,
 //! `{"preset", "model"}` for a preset with a model, or `{"command", "env"}` (`setting`).
 //!
 //! Only `devin acp` was checked live (2026-12-08). The claude and codex adapters answered ACP's
@@ -33,7 +34,7 @@
 //! cursor, which has no such mode, and a custom command, whose modes Golem can't know, ask.
 //!
 //! eevee runs the harness (`agent`): the devin and cursor presets as its Devin and Cursor
-//! presets, which build the same `devin [--model M] acp` and `agent [--model M] acp`; the claude
+//! presets, which build the same `devin acp [--model=M]` and `agent [--model=M] acp`; the claude
 //! and codex presets and a custom command as its custom ACP command (`Agent::Acp`), word for
 //! word.
 
@@ -58,7 +59,7 @@ const PRESETS: [(&str, &[&str]); 4] = [
     ("cursor", &["agent", "acp"]),
 ];
 
-/// The presets whose program takes `--model <model>` before `acp`.
+/// The presets whose program takes `--model <model>`: Devin's after `acp`, Cursor's before it.
 const MODEL_PRESETS: [&str; 2] = ["devin", "cursor"];
 
 const SHAPE: &str = "devin, claude, codex, cursor, or custom";
@@ -101,7 +102,8 @@ impl Harness {
             .filter(|model| !model.is_empty() && MODEL_PRESETS.contains(preset));
         let mut command: Vec<String> = words.iter().map(|word| word.to_string()).collect();
         if let Some(model) = model {
-            command.splice(1..1, ["--model".to_string(), model.to_string()]);
+            let at = if *preset == "devin" { command.len() } else { 1 };
+            command.splice(at..at, ["--model".to_string(), model.to_string()]);
         }
         Ok(Harness {
             name: preset.to_string(),
@@ -272,7 +274,7 @@ mod tests {
     }
 
     #[test]
-    fn the_model_setting_goes_before_acp_for_devin_and_cursor_and_a_chat_keeps_it() {
+    fn the_model_setting_goes_after_devins_acp_and_before_cursors_and_a_chat_keeps_it() {
         let cursor = Harness::from_settings(
             &json!({"chat_harness": "cursor", "chat_harness_model": " gemini-4-neon "}),
         )
@@ -288,7 +290,7 @@ mod tests {
                 .unwrap();
         assert_eq!(
             devin.command.join(" "),
-            "devin --model claude-opus-5-5-medium acp"
+            "devin acp --model claude-opus-5-5-medium"
         );
         // Without a model, or for a preset that takes none, the command and setting stay plain.
         let plain =
