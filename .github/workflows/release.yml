@@ -1,7 +1,8 @@
 # When a version tag such as v0.1.0 is pushed, runs every gate in lint.yml, builds Golem's release
-# archive, the plugin's files plus the built page and the universal macOS Rust binary, with scripts/build-release, and
-# attaches it and its SHA-256 to the tag's GitHub release, which Prompting Time installs from. The
-# repo tracks no build output. Only the publish job, which runs no npm install scripts, can write.
+# archives, the plugin's files plus the built page and the Rust binary, the universal macOS one or the
+# Linux x86_64 one, with scripts/build-release, and attaches them and their SHA-256s to the tag's
+# GitHub release, which Prompting Time installs from. The repo tracks no build output. Only the
+# publish job, which runs no npm install scripts, can write.
 name: Release
 
 on:
@@ -17,8 +18,16 @@ jobs:
 
   build:
     needs: gates
-    # lipo joins the Apple silicon and Intel builds of libexec/golem.
-    runs-on: macos-latest
+    strategy:
+      matrix:
+        include:
+          # lipo joins the Apple silicon and Intel builds of libexec/golem.
+          - platform: macos
+            runner: macos-latest
+          # The Linux binary builds in Docker, which macOS runners lack.
+          - platform: linux-x86_64
+            runner: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -42,14 +51,17 @@ jobs:
           done
 
       - name: Add the Rust targets
+        if: matrix.platform == 'macos'
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
 
       - name: Build the archive
+        env:
+          GOLEM_RELEASE_PLATFORMS: ${{ matrix.platform }}
         run: scripts/build-release "$GITHUB_REF_NAME"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release
+          name: release-${{ matrix.platform }}
           path: release/
           if-no-files-found: error
 
@@ -62,7 +74,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release
+          pattern: release-*
+          merge-multiple: true
           path: release
 
       - name: Attach it to the release
@@ -71,4 +84,5 @@ jobs:
         run: |
           version="${GITHUB_REF_NAME#v}"
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Golem $version" --generate-notes \
-            "release/golem-$version.tar.gz" "release/golem-$version.tar.gz.sha256"
+            "release/golem-$version.tar.gz" "release/golem-$version.tar.gz.sha256" \
+            "release/golem-$version-linux-x86_64.tar.gz" "release/golem-$version-linux-x86_64.tar.gz.sha256"

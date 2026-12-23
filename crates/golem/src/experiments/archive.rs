@@ -4,19 +4,26 @@
 //! which may sit outside the folder and change later. A written archive replaces the loose
 //! transcripts; one archived again after a resume keeps the earlier archive's transcripts.
 //!
-//! The files are copied into a staging folder and packed by the system `tar` with xz, which
-//! measured about 50 times smaller than the files on experiment data, where the same diff and
-//! tool definitions repeat across transcripts; gzip's 32 KB window reached about 4 times.
+//! The files are copied into a staging folder and packed with xz, which measured about 50 times
+//! smaller than the files on experiment data, where the same diff and tool definitions repeat
+//! across transcripts; gzip's 32 KB window reached about 4 times. Golem packs and reads the
+//! archive itself (the `tar` crate over liblzma, built in), since Linux's GNU tar needs an `xz`
+//! program that Prompting Time's cloud image doesn't have.
 
+use std::fs::File;
+use std::io::{BufReader, BufWriter, Write};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+
+use liblzma::read::XzDecoder;
+use liblzma::write::XzEncoder;
 
 use serde_json::{Value, json};
 
 use super::store::{EVENT_LIMIT, ExperimentStore};
 
-/// macOS's bsdtar, which writes and reads xz; releases are macOS only (`scripts/build-release`).
-const TAR: &str = "/usr/bin/tar";
+/// xz's default preset, which `xz` and macOS's `tar -J` use.
+const XZ_PRESET: u32 = 6;
 const FOLDER_PARTS: [&str; 4] = ["skills", "pinned-skills", "views.json", "transcripts"];
 
 /// The parts of a dataset folder every run reads, whichever links lead to them (dataset::load).
@@ -40,8 +47,8 @@ pub fn write(store: &ExperimentStore, state: &Path, id: &str) -> Result<Archived
         .map_err(|e| format!("creating {}: {e}", archives.display()))
         .and_then(|()| restrict(&archives, 0o700))
         .and_then(|()| stage_files(store, id, &folder, &stage, &path))
-        .and_then(|()| run_tar(&["-cJf", &shown(&packed), "-C", &shown(&stage), "."]))
-        .and_then(|()| run_tar(&["-tJf", &shown(&packed)]))
+        .and_then(|()| pack(&stage, &packed))
+        .and_then(|()| read_through(&packed))
         .and_then(|()| restrict(&packed, 0o600))
         .and_then(|()| std::fs::rename(&packed, &path).map_err(|e| format!("renaming: {e}")));
     let _ = std::fs::remove_dir_all(&stage);
@@ -114,7 +121,7 @@ fn stage_files(
     if earlier.exists() {
         let previous = stage.join(".previous");
         std::fs::create_dir_all(&previous).map_err(|e| format!("staging: {e}"))?;
-        run_tar(&["-xJf", &shown(earlier), "-C", &shown(&previous)])?;
+        unpack(earlier, &previous)?;
         let transcripts = previous.join("transcripts");
         if transcripts.exists() {
             copy_tree(&transcripts, &stage.join("transcripts"))?;
@@ -226,24 +233,88 @@ fn next_run(path: &Path) -> PathBuf {
     path.with_file_name(name)
 }
 
-fn run_tar(args: &[&str]) -> Result<(), String> {
-    let done = Command::new(TAR)
-        .args(args)
-        .output()
-        .map_err(|e| format!("running {TAR}: {e}"))?;
-    if done.status.success() {
-        return Ok(());
-    }
-    Err(format!(
-        "{TAR} {} exited {}: {}",
-        args[0],
-        done.status,
-        String::from_utf8_lossy(&done.stderr).trim()
-    ))
+/// Packs everything in `stage` into the xz-compressed tar `packed`, links as links.
+fn pack(stage: &Path, packed: &Path) -> Result<(), String> {
+    let failed = |error: std::io::Error| format!("packing {}: {error}", packed.display());
+    let file = File::create(packed).map_err(failed)?;
+    let mut tar = tar::Builder::new(XzEncoder::new(BufWriter::new(file), XZ_PRESET));
+    add_below(&mut tar, stage, Path::new("")).map_err(failed)?;
+    let file = tar
+        .into_inner()
+        .and_then(XzEncoder::finish)
+        .and_then(|buffered| buffered.into_inner().map_err(|e| e.into_error()))
+        .map_err(failed)?;
+    file.sync_all().map_err(failed)
 }
 
-fn shown(path: &Path) -> String {
-    path.display().to_string()
+/// Adds what is in the folder `rel` of `stage`, and below it, under the names macOS's
+/// `tar -cJf <archive> -C <stage> .` gave them before Golem packed archives itself, such as
+/// `./transcripts/draft/i1/base/a1-1.json`, which tools reading archives look members up by.
+/// The tar crate drops a leading `./` from the names it writes, so the header's name and link are
+/// written here, and one longer than the header's 100 bytes goes in a pax header, as bsdtar does.
+fn add_below<W: Write>(tar: &mut tar::Builder<W>, stage: &Path, rel: &Path) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(stage.join(rel))? {
+        let rel = rel.join(entry?.file_name());
+        let path = stage.join(&rel);
+        let meta = std::fs::symlink_metadata(&path)?;
+        let mut header = tar::Header::new_ustar();
+        header.set_metadata_in_mode(&meta, tar::HeaderMode::Complete);
+        let name = [b"./", rel.as_os_str().as_bytes()].concat();
+        let link = if meta.file_type().is_symlink() {
+            Some(std::fs::read_link(&path)?.into_os_string().into_vec())
+        } else {
+            None
+        };
+        let mut pax: Vec<(&str, &[u8])> = Vec::new();
+        let fields = header.as_old_mut();
+        for (key, value, field) in [
+            ("path", Some(&name), &mut fields.name),
+            ("linkpath", link.as_ref(), &mut fields.linkname),
+        ] {
+            let Some(value) = value else { continue };
+            let kept = value.len().min(field.len());
+            field[..kept].copy_from_slice(&value[..kept]);
+            if value.len() > field.len() {
+                pax.push((key, value));
+            }
+        }
+        header.set_cksum();
+        if !pax.is_empty() {
+            tar.append_pax_extensions(pax)?;
+        }
+        if meta.is_file() {
+            tar.append(&header, File::open(&path)?)?;
+        } else {
+            tar.append(&header, std::io::empty())?;
+            if meta.is_dir() {
+                add_below(tar, stage, &rel)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Reads the archive `path` to its end, so a write that left it short or corrupt fails here,
+/// before it replaces the loose transcripts.
+fn read_through(path: &Path) -> Result<(), String> {
+    let failed = |error: std::io::Error| format!("reading {}: {error}", path.display());
+    let file = File::open(path).map_err(failed)?;
+    let mut archive = tar::Archive::new(XzDecoder::new(BufReader::new(file)));
+    for entry in archive.entries().map_err(failed)? {
+        std::io::copy(&mut entry.map_err(failed)?, &mut std::io::sink()).map_err(failed)?;
+    }
+    // The tar's end leaves the xz stream's own end, with its check, unread.
+    std::io::copy(&mut archive.into_inner(), &mut std::io::sink()).map_err(failed)?;
+    Ok(())
+}
+
+/// Unpacks the archive `path` into `into`; an entry that would land outside `into` is refused.
+fn unpack(path: &Path, into: &Path) -> Result<(), String> {
+    let failed = |error: std::io::Error| format!("unpacking {}: {error}", path.display());
+    let file = File::open(path).map_err(failed)?;
+    tar::Archive::new(XzDecoder::new(BufReader::new(file)))
+        .unpack(into)
+        .map_err(failed)
 }
 
 #[cfg(test)]
@@ -547,6 +618,66 @@ mod tests {
             );
         }
         assert!(!fixture.folder().join("transcripts").exists());
+    }
+
+    #[test]
+    fn members_keep_the_names_the_system_tar_gave_however_long() {
+        let fixture = Fixture::new();
+        let long = format!("transcripts/draft/{}/base/a1-1.json", "i".repeat(120));
+        put(&fixture.folder().join(&long), r#"{"steps": ["long"]}"#);
+        let target = format!("/{}/SKILL.md", "elsewhere".repeat(15));
+        std::os::unix::fs::symlink(&target, fixture.folder().join("skills/far")).unwrap();
+
+        write(&fixture.store, &fixture.state, &fixture.id).unwrap();
+
+        let listed = tar(&["-tJf", &fixture.archive().display().to_string()]);
+        assert!(
+            listed.lines().all(|name| name.starts_with("./")),
+            "{listed}"
+        );
+        assert_eq!(fixture.member(&long), r#"{"steps": ["long"]}"#);
+        let unpacked = fixture.state.join("unpacked");
+        std::fs::create_dir_all(&unpacked).unwrap();
+        tar(&[
+            "-xJf",
+            &fixture.archive().display().to_string(),
+            "-C",
+            &unpacked.display().to_string(),
+        ]);
+        assert_eq!(
+            std::fs::read_link(unpacked.join("skills/far")).unwrap(),
+            PathBuf::from(target)
+        );
+    }
+
+    #[test]
+    fn archiving_again_keeps_the_transcripts_of_an_archive_the_system_tar_wrote() {
+        // Golem 0.3.0 packed archives with macOS's `tar -cJf <archive> -C <stage> .`.
+        let fixture = Fixture::new();
+        let earlier = fixture.state.join("earlier");
+        put(
+            &earlier.join("transcripts/draft/i1/base/a1-1.json"),
+            r#"{"steps": ["earlier"]}"#,
+        );
+        std::fs::create_dir_all(fixture.archive().parent().unwrap()).unwrap();
+        let archive = fixture.archive().display().to_string();
+        tar(&["-cJf", &archive, "-C", &earlier.display().to_string(), "."]);
+        put(
+            &fixture.folder().join("transcripts/draft/i1/base/a2-1.json"),
+            r#"{"steps": []}"#,
+        );
+
+        write(&fixture.store, &fixture.state, &fixture.id).unwrap();
+
+        assert_eq!(
+            fixture.member("transcripts/draft/i1/base/a1-1.json"),
+            r#"{"steps": ["earlier"]}"#
+        );
+        assert!(
+            fixture
+                .members()
+                .contains(&"transcripts/draft/i1/base/a2-1.json".to_string())
+        );
     }
 
     #[test]

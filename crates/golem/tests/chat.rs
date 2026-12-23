@@ -715,9 +715,14 @@ fn a_devin_chat_runs_in_bypass_mode_with_golems_deny_list_by_default_and_warns_o
     assert_eq!(log.matches("runs at full").count(), 1, "{log}");
     assert!(log.contains("chat_level = \"ask\""), "{log}");
     // Without a stored GitHub token the agent keeps the user's gh login, and the daemon says so
-    // once.
+    // once; on a system without the Keychain, that none can be stored.
     assert_eq!(started["env"]["GH_TOKEN"], Value::Null);
-    assert_eq!(log.matches("full GitHub login").count(), 1, "{log}");
+    let warning = if cfg!(target_os = "macos") {
+        "full GitHub login"
+    } else {
+        "no Keychain"
+    };
+    assert_eq!(log.matches(warning).count(), 1, "{log}");
 }
 
 #[test]
@@ -793,6 +798,7 @@ fn a_claude_chat_runs_at_full_with_the_deny_list_and_a_codex_chat_at_auto_both_a
 }
 
 #[test]
+#[cfg(target_os = "macos")]
 fn a_stored_github_token_reaches_the_agent_as_gh_token_and_one_the_keychain_wont_give_fails_the_turn()
  {
     let world = World::new(json!({}));

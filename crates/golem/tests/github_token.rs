@@ -1,5 +1,6 @@
 //! `set-github-token` and `github-token-status`, with stand-ins for `security` and `gh` first on
-//! PATH, so no test touches the user's Keychain or GitHub.
+//! PATH, so no test touches the user's Keychain or GitHub. The Keychain is macOS's, so elsewhere
+//! both refuse.
 
 mod common;
 
@@ -49,6 +50,7 @@ impl World {
 }
 
 #[test]
+#[cfg(target_os = "macos")]
 fn a_token_piped_in_is_stored_off_the_command_line_and_status_says_whose_it_is() {
     let world = World::new();
     let set = world.set(&format!("{TOKEN}\nignored second line\n"));
@@ -81,6 +83,7 @@ fn a_token_piped_in_is_stored_off_the_command_line_and_status_says_whose_it_is()
 }
 
 #[test]
+#[cfg(target_os = "macos")]
 fn a_second_token_replaces_the_first() {
     let world = World::new();
     assert_eq!(world.set("github_pat_old\n").code, 0);
@@ -89,6 +92,7 @@ fn a_second_token_replaces_the_first() {
 }
 
 #[test]
+#[cfg(target_os = "macos")]
 fn an_empty_or_spaced_token_is_refused_and_nothing_is_stored() {
     let world = World::new();
     for input in ["", "\n", "github_pat_a b\n"] {
@@ -100,6 +104,7 @@ fn an_empty_or_spaced_token_is_refused_and_nothing_is_stored() {
 }
 
 #[test]
+#[cfg(target_os = "macos")]
 fn status_without_a_token_says_the_chat_uses_the_users_login() {
     let world = World::new();
     let status = world.status();
@@ -113,6 +118,7 @@ fn status_without_a_token_says_the_chat_uses_the_users_login() {
 }
 
 #[test]
+#[cfg(target_os = "macos")]
 fn status_with_a_token_gh_refuses_says_so() {
     let world = World::new();
     assert_eq!(world.set("github_pat_revoked\n").code, 0);
@@ -128,6 +134,7 @@ fn status_with_a_token_gh_refuses_says_so() {
 }
 
 #[test]
+#[cfg(target_os = "macos")]
 fn status_warns_that_a_classic_token_may_write() {
     let world = World::new();
     assert_eq!(world.set("ghp_classic\n").code, 0);
@@ -138,4 +145,15 @@ fn status_warns_that_a_classic_token_may_write() {
         "{}",
         status.out
     );
+}
+
+#[test]
+#[cfg(not(target_os = "macos"))]
+fn without_a_keychain_both_refuse_and_run_no_security() {
+    let world = World::new();
+    for ran in [world.set(&format!("{TOKEN}\n")), world.status()] {
+        assert_eq!(ran.code, 1, "stderr: {}", ran.err);
+        assert!(ran.err.contains("macOS Keychain"), "{}", ran.err);
+    }
+    assert_eq!(world.security_calls(), "");
 }

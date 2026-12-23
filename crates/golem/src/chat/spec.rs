@@ -558,16 +558,23 @@ fn warn_full() {
 }
 
 /// Says on the daemon's error output, once per daemon start, that no read-only GitHub token is
-/// stored, so the chat's agent's `gh` can write as the user. The chat still runs, since its agent
-/// builds datasets with `gh`.
+/// stored, so the chat's agent's `gh` can write as the user, or, without a Keychain, uses
+/// whatever login it finds. The chat still runs, since its agent builds datasets with `gh`.
 fn warn_github_login() {
     static WARNED: std::sync::Once = std::sync::Once::new();
     WARNED.call_once(|| {
-        eprintln!(
-            "golem daemon: warning: no read-only GitHub token is stored, so the chat's agent \
-             uses your full GitHub login, which can write; store one with `golem \
-             set-github-token`"
-        )
+        if crate::github_token::KEYCHAIN {
+            eprintln!(
+                "golem daemon: warning: no read-only GitHub token is stored, so the chat's agent \
+                 uses your full GitHub login, which can write; store one with `golem \
+                 set-github-token`"
+            )
+        } else {
+            eprintln!(
+                "golem daemon: this system has no Keychain for a read-only GitHub token, so the \
+                 chat's agent's gh uses whatever login it finds"
+            )
+        }
     });
 }
 

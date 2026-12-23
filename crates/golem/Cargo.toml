@@ -29,6 +29,9 @@ http = "1"
 bytes = "1"
 async-trait = "0.1"
 tar = { version = "0.4.46", default-features = false }
+# xz for experiment archives, built in (`static`, without bindgen's libclang), since Linux's tar
+# needs an `xz` program that Prompting Time's cloud image lacks.
+liblzma = { version = "0.4.9", default-features = false, features = ["static"] }
 # A git dependency pinned by rev; bump the rev to take a new eevee. Feature `fake`
 # builds the fake provider into the golem-fake-provider test binary; bins can't use dev-dependencies.
 eevee-sandbox = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "aef17f324e4df531fc3f7bb38aa1ebe90c7f8373", features = ["fake"] }

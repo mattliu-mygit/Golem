@@ -78,6 +78,10 @@ Golem neither reads nor writes the CoreWeave Evaluations service.
   written again after a resume keeps the earlier transcripts. Tools outside Golem read archives,
   for example to upload drafts and scores elsewhere.
 - **Telemetry**, off by default, exports each finished experiment as one OTLP trace.
+- **Where Golem runs**: on a Mac, or on Prompting Time's Linux x86_64 cloud instance, each from its
+  own release archive with the same start command. The cloud has no Keychain, so no read-only
+  GitHub token, and no Smol, so tool-using steps there need an execution provider; everything
+  else works the same.
 
 ## Trust boundaries and limits
 

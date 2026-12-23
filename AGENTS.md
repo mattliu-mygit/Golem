@@ -77,8 +77,16 @@ when the page is taller or wider than the window, which happens when something
 escapes the app's own scrollers, when a narrow window keeps the sidebar open
 beside the tab, or when the chat's experiment panel scrolls sideways.
 
-`scripts/build-release` (no tag) builds the release archive in `release/`; delete
-`release/` afterwards.
+`scripts/build-release` (no tag) builds the release archives in `release/`, the Mac's and,
+in Docker as linux/amd64, the Linux x86_64 one Prompting Time's cloud instance installs;
+`GOLEM_RELEASE_PLATFORMS=linux-x86_64` (or `macos`) builds one. Delete `release/` afterwards.
+
+Golem runs on macOS and on Linux x86_64, Prompting Time's cloud instance, where each plugin runs
+as a user of its own with no Keychain, Smol, Docker, or Cursor, and only its own folders and
+`/tmp` writable (README's "Run on Prompting Time's cloud instance"). Keep anything macOS-only
+behind `cfg!(target_os = "macos")` with a stated fallback, as `github_token::KEYCHAIN` is, and
+don't run a program Prompting Time's image (`deploy/Dockerfile` in prompting-time) lacks, such
+as `xz`, which is why archives are packed in process.
 
 Golden fixtures hold the retired Python implementation's answers: canonical JSON
 (`crates/eval/tests/fixtures/canonical-golden.json`) and the CLI judge clients
@@ -170,7 +178,7 @@ The entry point is `bin/golem` (the binary `libexec/golem`). Use command
   agents, from `eevee::fake` (a dev-dependency on `eevee` with its `fake` feature)
 - `set-github-token` and `github-token-status`, which the user runs by hand: the chat agent's
   read-only GitHub token in the Keychain (`github_token.rs`), which each chat's session gets as
-  `GH_TOKEN`. Tests put the stand-in `crates/golem/tests/fixtures/fake-security`
+  `GH_TOKEN`; on Linux, which has no Keychain, both refuse and no token is stored. Tests put the stand-in `crates/golem/tests/fixtures/fake-security`
   first on `PATH` for every daemon and action that reads it; never touch the real Keychain
 
 Commands exit 2 on a configuration error and 1 on any other error.

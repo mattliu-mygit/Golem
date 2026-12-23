@@ -10,6 +10,9 @@
 //! back, because when the two readings differ `security` stores an empty password and still exits
 //! 0. eevee's `coreweave-provider set-key` stores its key the same way. Golem reads the item with
 //! `security`, the program that created it, so the Keychain doesn't ask the user.
+//!
+//! Other systems, such as Prompting Time's Linux cloud instance, have no Keychain: there no token
+//! is stored, both actions refuse, and the agent's `gh` uses whatever login it finds.
 
 use std::io::{IsTerminal, Read, Write};
 use std::os::unix::process::CommandExt;
@@ -24,14 +27,22 @@ const NOT_FOUND: i32 = 44;
 /// How a fine-grained personal access token starts; only those can be limited to reading.
 const FINE_GRAINED: &str = "github_pat_";
 
+/// Whether this system has the macOS Keychain the token is stored in.
+pub const KEYCHAIN: bool = cfg!(target_os = "macos");
+const NO_KEYCHAIN: &str = "Golem stores the chat's GitHub token in the macOS Keychain, which this \
+     system doesn't have, so the chat's agent's gh uses whatever login it finds.";
+
 /// The last line `security` or `gh` wrote to stderr: its reason, never the token.
 fn reason(output: &Output) -> String {
     let stderr = String::from_utf8_lossy(&output.stderr);
     stderr.trim().lines().last().unwrap_or_default().to_string()
 }
 
-/// The stored token, or None when the Keychain has none.
+/// The stored token, or None when the Keychain has none or there is no Keychain.
 pub fn stored() -> std::result::Result<Option<String>, String> {
+    if !KEYCHAIN {
+        return Ok(None);
+    }
     let found = Command::new("security")
         .args(["find-generic-password", "-s", SERVICE, "-a", ACCOUNT, "-w"])
         .stdin(Stdio::null())
@@ -108,6 +119,9 @@ fn store(token: &str) -> Result<()> {
 
 /// `set-github-token`: stores the token on stdin's first line.
 pub fn set_from_stdin() -> Result<String> {
+    if !KEYCHAIN {
+        return Err(refused(NO_KEYCHAIN));
+    }
     let mut stdin = std::io::stdin();
     if stdin.is_terminal() {
         return Err(refused(
@@ -125,6 +139,9 @@ pub fn set_from_stdin() -> Result<String> {
 
 /// `github-token-status`: whether a token is stored and, by `gh api user` with it, whose it is.
 pub fn status() -> Result<String> {
+    if !KEYCHAIN {
+        return Err(refused(NO_KEYCHAIN));
+    }
     let Some(token) = stored().map_err(Failure::Other)? else {
         return Err(refused(
             "No GitHub token is stored, so the chat's agent uses your own gh login. Store a \

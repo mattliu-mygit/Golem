@@ -37,7 +37,8 @@ ranges say how sure the answer is. When an arm wins, `skill-install` writes its 
 confirm, with a backup and an undo command.
 
 Golem is one Rust binary with a Solid page. It runs as a plugin of
-[Prompting Time](https://github.com/mattliu-mygit/prompting-time).
+[Prompting Time](https://github.com/mattliu-mygit/prompting-time), on a Mac or on Prompting Time's
+Linux cloud instance ([below](#run-on-prompting-times-cloud-instance)).
 
 ## What it does
 
@@ -182,7 +183,9 @@ that can only read, so its `gh`, `gh api` with fields included, can't write as y
 1. Create a [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new)
    with access to the repositories to mine and only these repository permissions, read-only:
    Contents, Pull requests, and Issues.
-2. Copy it and store it in the macOS Keychain (service `golem.github-read`, account `token`).
+2. Copy it and store it in the macOS Keychain (service `golem.github-read`, account `token`). Only
+   macOS has the Keychain: elsewhere both commands below refuse, and the agent's `gh` uses whatever
+   login it finds.
    `set-github-token` reads it from stdin, never from an argument, so no process list or shell
    history shows it:
 
@@ -378,27 +381,64 @@ start, 10 to list, and 5 for one that failed to exit. A setting that can't be us
 that fails to start, list, or delete, is logged to the daemon's stderr and skipped; the daemon
 serves anyway.
 
+## Run on Prompting Time's cloud instance
+
+Prompting Time's cloud instance runs each plugin on Linux x86_64 as a user of its own, with
+`HOME` a folder of its own, its state under `/data`, which is snapshotted, and the network limited
+to the hosts its sandbox allows. Install `golem-<version>-linux-x86_64.tar.gz` there from its
+release URL; the start command and actions are the same as on the Mac.
+
+What works and what doesn't there:
+
+- **Works:** the page, settings, experiments, chats, and archives. Chats and steps run the CLIs
+  in Prompting Time's image (Claude Code, Codex, and Devin; there is no Cursor), signed in from
+  the Providers tab into the plugin's own `HOME`. A CLI prints its sign-in link, and the page shows
+  it to open in your own browser, since the instance has none.
+- **Tool-using steps** (`"tools": true`) need `tool_calls` on an execution provider: the instance
+  has no Smol CLI or virtualization, so with Smol a plan reports `missing_sandbox_runtime`.
+- **No read-only GitHub token:** there is no Keychain, and Prompting Time keeps its own GitHub
+  login from plugins, so the chat's agent's `gh` has no login and reads public repositories only.
+- **`skill-install`** writes into `~/.claude/skills/` of the plugin's own `HOME`, which no agent
+  on your Mac reads.
+
+Golem keeps everything in its state folder, `$XDG_STATE_HOME/golem`: the run database, settings,
+experiment and chat folders, archives, and Devin's chat sessions, which a resumed chat needs. It
+keeps nothing regenerable worth a cache, so it doesn't use `XDG_CACHE_HOME`; a call's CLI home is
+a temporary folder in `/tmp`, removed when the call ends.
+
+The hosts it reaches: each CLI's API and sign-in hosts for the CLIs you use (`api.anthropic.com`
+for Claude; `chatgpt.com` and `api.openai.com` for Codex, and `auth.openai.com` to sign in;
+`api.devin.ai` and `app.devin.ai` for Devin, and the servers a Devin login names in
+`api_server_url`, `devin_webapp_host`, and `devin_api_url`), `api.github.com` for the agent's `gh`,
+the execution provider's API (`api.cwsandbox.com` for CoreWeave) when the eevee config places calls
+on one, and the OpenTelemetry endpoint when the export is on.
+
 ## Releases
 
-A release is `golem-<version>.tar.gz` and its SHA-256, attached to the GitHub release of the tag
-`v<version>`, where `<version>` is `prompting-time-plugin.json`'s. Prompting Time installs that
-archive, so the Mac needs neither Rust nor Node. The archive holds one folder, `golem-<version>/`:
-the manifest, `bin/`, `schemas/`, `README.md`, `LICENSE`, `libexec/golem` (universal: Apple silicon
-and Intel), and `page/dist`, the plugin's page, with its fonts' license as `fonts-OFL.txt`.
+A release is two archives, each with its SHA-256, attached to the GitHub release of the tag
+`v<version>`, where `<version>` is `prompting-time-plugin.json`'s: `golem-<version>.tar.gz` for the
+Mac, whose `libexec/golem` is universal (Apple silicon and Intel), and
+`golem-<version>-linux-x86_64.tar.gz` for Prompting Time's cloud instance. Prompting Time installs
+one, so the machine needs neither Rust nor Node. Each holds one folder, `golem-<version>/`: the
+manifest, `bin/`, `schemas/`, `README.md`, `LICENSE`, `libexec/golem`, and `page/dist`, the
+plugin's page, with its fonts' license as `fonts-OFL.txt`.
 
-GitHub Actions are off for this repository, so releases are built on a Mac. After the checks under
-Development pass, at the tagged commit:
+GitHub Actions are off for this repository, so releases are built on a Mac with Docker, which
+builds the Linux binary as linux/amd64 in Debian trixie's Rust image, the Debian release Prompting
+Time's image runs. After the checks under Development pass, at the tagged commit:
 
 ```sh
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
 git tag v<version> && git push origin v<version>
 scripts/build-release v<version>
 gh release create v<version> --verify-tag --title "Golem <version>" --generate-notes \
-  release/golem-<version>.tar.gz release/golem-<version>.tar.gz.sha256
+  release/golem-<version>.tar.gz release/golem-<version>.tar.gz.sha256 \
+  release/golem-<version>-linux-x86_64.tar.gz release/golem-<version>-linux-x86_64.tar.gz.sha256
 ```
 
-`page/package.json` may not install a `file:` package. `.github/workflows/release.yml` does the same
-steps if Actions are turned back on.
+`GOLEM_RELEASE_PLATFORMS=linux-x86_64` (or `macos`) builds one archive. `page/package.json` may
+not install a `file:` package. `.github/workflows/release.yml` does the same steps if Actions are
+turned back on, building the Linux archive on an Ubuntu runner.
 
 ## Development
 

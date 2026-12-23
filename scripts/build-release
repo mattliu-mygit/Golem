@@ -1,18 +1,33 @@
 #!/usr/bin/env bash
-# Builds Golem's release archive, which Prompting Time installs, pinned by its tag and SHA-256, so
-# the user's Mac needs no Node or Rust:
+# Builds Golem's release archives, which Prompting Time installs, pinned by its tag and SHA-256, so
+# the machine it runs on needs no Node or Rust:
 #
 #   scripts/build-release [<tag>]
 #
-# It writes release/golem-<version>.tar.gz, where <version> is prompting-time-plugin.json's, and
-# release/golem-<version>.tar.gz.sha256 beside it, as shasum -a 256 prints it. The archive holds
-# one folder, golem-<version>/, as Prompting Time requires: what HEAD tracks of the files the
-# plugin runs from (the manifest, bin/, schemas/, README.md, and LICENSE), plus page/dist, the
-# plugin's page, which npm ci and npm run build make, with its fonts' license as
-# page/dist/fonts-OFL.txt, and libexec/golem, the Rust binary every action runs, built for Apple
-# silicon and Intel and joined with lipo. Those files must have no changes git sees, so the build and
-# files are HEAD's. With a tag, as .github/workflows/release.yml passes it, the tag must be
-# v<version>.
+# It writes, where <version> is prompting-time-plugin.json's, each with its SHA-256 beside it in
+# <archive>.sha256, as shasum -a 256 prints it:
+#
+#   release/golem-<version>.tar.gz                for the Mac: libexec/golem built for Apple
+#                                                 silicon and Intel and joined with lipo
+#   release/golem-<version>-linux-x86_64.tar.gz   for Prompting Time's cloud instance: libexec/golem
+#                                                 built in Docker (linux/amd64)
+#
+# Each holds one folder, golem-<version>/, as Prompting Time requires: what HEAD tracks of the
+# files the plugin runs from (the manifest, bin/, schemas/, README.md, and LICENSE), plus
+# page/dist, the plugin's page, which npm ci and npm run build make, with its fonts' license as
+# page/dist/fonts-OFL.txt, and libexec/golem, the Rust binary every action runs. The archives
+# differ only in that binary, so the manifest's start command, bin/golem-run, is the same in both.
+# Those files must have no changes git sees, so the build and files are HEAD's. With a tag, as
+# .github/workflows/release.yml passes it, the tag must be v<version>.
+#
+# GOLEM_RELEASE_PLATFORMS names the archives to build, "macos linux-x86_64" by default; the Mac
+# archive needs macOS, and the Linux one Docker.
+#
+# The Linux binary builds in the Rust image Prompting Time's own server builds in (its
+# deploy/Dockerfile's RUST_IMAGE): Debian trixie, the release its cloud image runs, so the binary
+# asks for no newer glibc than the cloud has. Docker runs it as linux/amd64, under Rosetta or QEMU
+# on Apple silicon. Its crates and build stay between runs in the Docker volume
+# golem-release-cargo and in target/linux-x86_64.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -29,32 +44,70 @@ if [[ -n "$(git status --porcelain -- "${files[@]}" page crates Cargo.toml Cargo
   git status --short -- "${files[@]}" page crates Cargo.toml Cargo.lock >&2
   exit 1
 fi
-(cd page && npm ci --no-audit --no-fund && npm run build)
-for target in aarch64-apple-darwin x86_64-apple-darwin; do
-  cargo build --release --locked --target "$target" -p golem
+platforms="${GOLEM_RELEASE_PLATFORMS:-macos linux-x86_64}"
+for platform in $platforms; do
+  case "$platform" in
+    macos | linux-x86_64) ;;
+    *) echo "build-release: GOLEM_RELEASE_PLATFORMS names $platform; it takes macos and linux-x86_64" >&2; exit 1 ;;
+  esac
 done
+linux_image="rust:1.98.1-trixie"
+
+(cd page && npm ci --no-audit --no-fund && npm run build)
 [[ -f "$entry" ]] || { echo "build-release: the build left no $entry, the page prompting-time-plugin.json names" >&2; exit 1; }
 
 name="golem-$version"
-# The traps come before the stage folder, so no signal leaves it behind.
-stage=""
-trap 'rm -rf "$stage"' EXIT
+# The traps come before the stage folders, so no signal leaves one behind.
+stages=()
+# (The +form keeps bash 3.2's set -u from refusing an empty list.)
+trap 'rm -rf ${stages[@]+"${stages[@]}"}' EXIT
 trap 'exit 130' INT TERM HUP
-stage="$(trap '' INT TERM HUP; mktemp -d)"
-git archive --format=tar --prefix="$name/" HEAD -- "${files[@]}" | tar -x -C "$stage"
-mkdir -p "$stage/$name/page"
-cp -R page/dist "$stage/$name/page/dist"
-# The page's Katagami fonts come from solid-ditto under the SIL Open Font License, which must
-# travel with them.
-cp page/node_modules/solid-ditto/fonts/OFL.txt "$stage/$name/page/dist/fonts-OFL.txt"
-mkdir -p "$stage/$name/libexec"
-lipo -create -output "$stage/$name/libexec/golem" target/aarch64-apple-darwin/release/golem \
-  target/x86_64-apple-darwin/release/golem
-lipo -info "$stage/$name/libexec/golem"
-"$stage/$name/libexec/golem" --help > /dev/null
-mkdir -p release
-# COPYFILE_DISABLE keeps macOS's tar from adding ._ files for extended attributes.
-COPYFILE_DISABLE=1 tar -czf "release/$name.tar.gz" -C "$stage" "$name"
-(cd release && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256")
-echo "release/$name.tar.gz"
-echo "release/$name.tar.gz.sha256"
+
+# Builds libexec/golem for $1 and sets binary to its path.
+build() {
+  case "$1" in
+    macos)
+      for target in aarch64-apple-darwin x86_64-apple-darwin; do
+        cargo build --release --locked --target "$target" -p golem
+      done
+      mkdir -p target/universal-apple-darwin/release
+      lipo -create -output target/universal-apple-darwin/release/golem \
+        target/aarch64-apple-darwin/release/golem target/x86_64-apple-darwin/release/golem
+      lipo -info target/universal-apple-darwin/release/golem
+      target/universal-apple-darwin/release/golem --help > /dev/null
+      binary=target/universal-apple-darwin/release/golem
+      ;;
+    linux-x86_64)
+      mkdir -p target/linux-x86_64
+      docker run --rm --platform linux/amd64 \
+        -v "$root:/src:ro" -v "$root/target/linux-x86_64:/target" \
+        -v golem-release-cargo:/cargo -e CARGO_HOME=/cargo -e CARGO_TARGET_DIR=/target -w /src \
+        "$linux_image" sh -c 'cargo build --release --locked -p golem && /target/release/golem --help > /dev/null'
+      binary=target/linux-x86_64/release/golem
+      ;;
+  esac
+}
+
+for platform in $platforms; do
+  build "$platform"
+  archive="$name.tar.gz"
+  [[ "$platform" == macos ]] || archive="$name-$platform.tar.gz"
+  stage="$(trap '' INT TERM HUP; mktemp -d)"
+  stages+=("$stage")
+  git archive --format=tar --prefix="$name/" HEAD -- "${files[@]}" | tar -x -C "$stage"
+  mkdir -p "$stage/$name/page"
+  cp -R page/dist "$stage/$name/page/dist"
+  # The page's Katagami fonts come from solid-ditto under the SIL Open Font License, which must
+  # travel with them.
+  cp page/node_modules/solid-ditto/fonts/OFL.txt "$stage/$name/page/dist/fonts-OFL.txt"
+  mkdir -p "$stage/$name/libexec"
+  install -m 755 "$binary" "$stage/$name/libexec/golem"
+  mkdir -p release
+  # COPYFILE_DISABLE keeps macOS's tar from adding ._ files for extended attributes, and
+  # --no-xattrs from adding them as headers, such as com.apple.provenance, which GNU tar on Linux
+  # warns about at every file.
+  COPYFILE_DISABLE=1 tar --no-xattrs -czf "release/$archive" -C "$stage" "$name"
+  (cd release && shasum -a 256 "$archive" > "$archive.sha256")
+  echo "release/$archive"
+  echo "release/$archive.sha256"
+done
