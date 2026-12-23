@@ -1,10 +1,17 @@
-//! Host commands the Smol CLI runs (`subprocess.run(..., capture_output=True, timeout=...)`):
-//! output captured, a deadline after which the command is killed.
+//! Host commands the Smol CLI runs: output captured, and a deadline after which the command and
+//! everything it started are stopped (`eevee_os::process::run`). A machine's VM process starts a
+//! session of its own and outlives the CLI command that started it, so stopping what is left of
+//! the command's tree never stops a machine.
 
-use std::io::Read;
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
+
+use eevee_os::process::{Limits, RunError};
+
+/// The most of each of a command's stdout and stderr kept: far more than a listing or a version
+/// prints.
+const OUTPUT_LIMIT: usize = 16 * 1024 * 1024;
 
 /// A finished command: its exit code (None when a signal ended it) and output.
 #[derive(Debug, Clone, PartialEq)]
@@ -15,7 +22,8 @@ pub struct Output {
 }
 
 /// Runs `argv` in `cwd`, with exactly `env` when given (else the parent's environment), and
-/// waits up to `timeout`; a command still running then is killed and reported as timed out.
+/// waits up to `timeout`; a command still running then is stopped, with what it started, and
+/// reported as timed out.
 pub fn run(
     argv: &[&str],
     cwd: Option<&Path>,
@@ -23,11 +31,7 @@ pub fn run(
     timeout: Duration,
 ) -> Result<Output, String> {
     let mut command = Command::new(argv[0]);
-    command
-        .args(&argv[1..])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    command.args(&argv[1..]);
     if let Some(cwd) = cwd {
         command.current_dir(cwd);
     }
@@ -37,49 +41,23 @@ pub fn run(
             command.env(name, value);
         }
     }
-    let mut child = command.spawn().map_err(|e| e.to_string())?;
-    let pipe = |stream: Option<Box<dyn Read + Send>>| {
-        std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            if let Some(mut stream) = stream {
-                let _ = stream.read_to_end(&mut bytes);
-            }
-            String::from_utf8_lossy(&bytes).into_owned()
-        })
+    let limits = Limits {
+        limit: Some(timeout),
+        stop: None,
     };
-    let stdout = pipe(
-        child
-            .stdout
-            .take()
-            .map(|s| Box::new(s) as Box<dyn Read + Send>),
-    );
-    let stderr = pipe(
-        child
-            .stderr
-            .take()
-            .map(|s| Box::new(s) as Box<dyn Read + Send>),
-    );
-    let deadline = Instant::now() + timeout;
-    let status = loop {
-        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
-            break status;
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(format!(
-                "Command '{}' timed out after {} seconds",
-                argv[0],
-                timeout.as_secs()
-            ));
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    };
-    Ok(Output {
-        code: status.code(),
-        stdout: stdout.join().unwrap_or_default(),
-        stderr: stderr.join().unwrap_or_default(),
-    })
+    match eevee_os::process::run(&mut command, None, OUTPUT_LIMIT, limits) {
+        Ok(ran) => Ok(Output {
+            code: ran.status.code(),
+            stdout: String::from_utf8_lossy(&ran.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&ran.stderr).into_owned(),
+        }),
+        Err(RunError::TimedOut | RunError::Stopped) => Err(format!(
+            "Command '{}' timed out after {} seconds",
+            argv[0],
+            timeout.as_secs()
+        )),
+        Err(RunError::Spawn(error) | RunError::Output(error)) => Err(error.to_string()),
+    }
 }
 
 /// `" ".join(text.split())[:500]`: a one-line excerpt of a command's error output.
@@ -94,6 +72,8 @@ pub fn excerpt(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Instant;
+
     use super::*;
 
     #[test]
@@ -119,5 +99,38 @@ mod tests {
                 .contains("timed out")
         );
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_timeout_stops_what_the_command_started_too() {
+        let folder = tempfile::tempdir().unwrap();
+        let pid_file = folder.path().join("grandchild");
+        let script = "sleep 30 & echo $! >\"$1\"; wait";
+        let started = Instant::now();
+        let ran = run(
+            &["/bin/sh", "-c", script, "sh", pid_file.to_str().unwrap()],
+            None,
+            None,
+            Duration::from_millis(500),
+        );
+        assert!(ran.unwrap_err().contains("timed out"));
+        assert!(started.elapsed() < Duration::from_secs(10));
+        let pid: libc::pid_t = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        // SAFETY: signal 0 only checks whether the process exists.
+        let alive = || unsafe { libc::kill(pid, 0) } == 0;
+        let until = Instant::now() + Duration::from_secs(2);
+        while alive() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let left = alive();
+        if left {
+            // SAFETY: the grandchild this test started, which outlived the timeout.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+        assert!(!left, "the grandchild {pid} outlived the command's timeout");
     }
 }

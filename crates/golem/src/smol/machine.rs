@@ -32,6 +32,8 @@ const FILE_TRANSFER_ATTEMPTS: usize = 3;
 const TRANSFER_ENV: &str = "GOLEM_TRANSFER_CHUNK";
 /// The CLI enforces `--timeout` itself; the host stops waiting this long after it.
 const HOST_TIMEOUT_GRACE: Duration = Duration::from_secs(60);
+/// How long a cancelled or late CLI gets between `SIGTERM` and `SIGKILL`.
+const STOP_GRACE: Duration = Duration::from_secs(5);
 const MAX_CAPTURE_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_CAPTURE_FILE_BYTES: u64 = MAX_CAPTURE_BYTES / 2;
 /// The largest file `read_file` reads.
@@ -432,20 +434,6 @@ fn capture_limit_reached(files: [&std::fs::File; 2]) -> bool {
         || sizes.iter().sum::<u64>() > MAX_CAPTURE_BYTES
 }
 
-fn stop(child: &mut std::process::Child) {
-    // SAFETY: signals our own child.
-    unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < deadline {
-        if matches!(child.try_wait(), Ok(Some(_))) {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    let _ = child.kill();
-    let _ = child.wait();
-}
-
 impl Machine for CliMachine {
     fn write_file(
         &self,
@@ -543,56 +531,61 @@ impl Machine for CliMachine {
         let mut stdout = tempfile::tempfile().map_err(|e| ExecError::Other(e.to_string()))?;
         let mut stderr = tempfile::tempfile().map_err(|e| ExecError::Other(e.to_string()))?;
         let blocks = (MAX_CAPTURE_FILE_BYTES / 512).max(1);
-        let mut child = Command::new("/bin/sh")
-            .arg("-c")
-            .arg(format!("ulimit -f {blocks}; exec \"$@\""))
-            .arg("sh")
-            .args(&args)
-            .envs(secrets)
-            .stdin(Stdio::null())
-            .stdout(
-                stdout
-                    .try_clone()
-                    .map_err(|e| ExecError::Other(e.to_string()))?,
-            )
-            .stderr(
-                stderr
-                    .try_clone()
-                    .map_err(|e| ExecError::Other(e.to_string()))?,
-            )
-            .spawn()
-            .map_err(|e| ExecError::Other(e.to_string()))?;
+        let mut child = eevee_os::process::spawn_in_group(
+            Command::new("/bin/sh")
+                .arg("-c")
+                .arg(format!("ulimit -f {blocks}; exec \"$@\""))
+                .arg("sh")
+                .args(&args)
+                .envs(secrets)
+                .stdin(Stdio::null())
+                .stdout(
+                    stdout
+                        .try_clone()
+                        .map_err(|e| ExecError::Other(e.to_string()))?,
+                )
+                .stderr(
+                    stderr
+                        .try_clone()
+                        .map_err(|e| ExecError::Other(e.to_string()))?,
+                ),
+        )
+        .map_err(|e| ExecError::Other(e.to_string()))?;
+        let pid = child.id();
+        let over_limit =
+            || ExecError::Other("Smol agent process exceeded the host capture limit".into());
         let deadline = Instant::now() + Duration::from_secs(options.timeout) + HOST_TIMEOUT_GRACE;
-        let status = loop {
-            if let Some(status) = child
-                .try_wait()
-                .map_err(|e| ExecError::Other(e.to_string()))?
-            {
-                if capture_limit_reached([&stdout, &stderr]) {
-                    return Err(ExecError::Other(
-                        "Smol agent process exceeded the host capture limit".into(),
-                    ));
-                }
-                break status;
+        let stopped = loop {
+            if eevee_os::process::exited(pid) {
+                break None;
             }
             if capture_limit_reached([&stdout, &stderr]) {
-                stop(&mut child);
-                return Err(ExecError::Other(
-                    "Smol agent process exceeded the host capture limit".into(),
-                ));
+                break Some(over_limit());
             }
-            let cancelled = (options.cancelled)();
-            if cancelled || Instant::now() >= deadline {
-                stop(&mut child);
-                if cancelled {
-                    return Err(ExecError::Cancelled);
-                }
-                return Err(ExecError::Timeout(
+            if (options.cancelled)() {
+                break Some(ExecError::Cancelled);
+            }
+            if Instant::now() >= deadline {
+                break Some(ExecError::Timeout(
                     "Smol CLI did not return after its timeout".into(),
                 ));
             }
             std::thread::sleep(Duration::from_millis(250));
         };
+        // What the CLI left running goes with it; a machine's VM is in a session of its own.
+        let grace = if stopped.is_some() {
+            STOP_GRACE
+        } else {
+            Duration::ZERO
+        };
+        eevee_os::process::stop_tree(pid, grace);
+        let status = child.wait().map_err(|e| ExecError::Other(e.to_string()))?;
+        if let Some(error) = stopped {
+            return Err(error);
+        }
+        if capture_limit_reached([&stdout, &stderr]) {
+            return Err(over_limit());
+        }
         if status.code() == Some(124) {
             return Err(ExecError::Timeout(
                 "Smol agent execution reached its timeout".into(),
@@ -961,6 +954,45 @@ mod tests {
             Err(ExecError::Cancelled)
         );
         assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn a_cancelled_exec_stops_what_the_cli_started_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("grandchild");
+        let machine = cli_machine(&stand_in(
+            dir.path(),
+            &format!("sleep 30 & echo $! >{}; wait", pid_file.display()),
+        ));
+        let started = Instant::now();
+        let cancel = || started.elapsed() > Duration::from_millis(500);
+        let options = ExecOptions {
+            env: BTreeMap::new(),
+            workdir: "/",
+            timeout: 30,
+            cancelled: &cancel,
+        };
+        assert_eq!(
+            machine.exec(&argv(&["x"]), Some(&options)),
+            Err(ExecError::Cancelled)
+        );
+        let pid: libc::pid_t = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        // SAFETY: signal 0 only checks whether the process exists.
+        let alive = || unsafe { libc::kill(pid, 0) } == 0;
+        let until = Instant::now() + Duration::from_secs(2);
+        while alive() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let left = alive();
+        if left {
+            // SAFETY: the grandchild this test started, which outlived the cancel.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+        assert!(!left, "the grandchild {pid} outlived the cancelled exec");
     }
 
     #[test]
