@@ -3,24 +3,6 @@
 //! contract with each environment as a folder on the Mac. `scripts/build-release` ships only
 //! `golem`, never this.
 
-use std::path::Path;
-use std::process::ExitCode;
-
-fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if args != ["serve"] {
-        eprintln!("usage: golem-fake-provider serve");
-        return ExitCode::from(2);
-    }
-    let Some(state) = std::env::var_os("FAKE_PROVIDER_STATE") else {
-        eprintln!("golem-fake-provider: set FAKE_PROVIDER_STATE to the folder for its state");
-        return ExitCode::from(2);
-    };
-    match eevee_sandbox::fake::serve(Path::new(&state)) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(e) => {
-            eprintln!("golem-fake-provider: {e}");
-            ExitCode::FAILURE
-        }
-    }
+fn main() -> std::process::ExitCode {
+    eevee_sandbox::fake::serve_main("golem-fake-provider")
 }
