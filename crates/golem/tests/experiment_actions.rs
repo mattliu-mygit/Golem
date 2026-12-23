@@ -196,7 +196,29 @@ fn an_experiment_is_planned_through_its_problems_then_started_cancelled_and_resu
     );
     assert_eq!(start(&["--expect", &fingerprint]).code, 13);
     let fingerprint = start(&["--print"]).fingerprint();
-    let started = start(&["--expect", &fingerprint]).json();
+    // A process a chat's agent started (eevee-chat's host sets EEVEE_CHAT_AGENT in its session)
+    // can't confirm, so the user starts the experiment on the page.
+    let expect = [
+        "experiment-start",
+        "--item",
+        id.as_str(),
+        "--revision",
+        "3",
+        "--expect",
+        &fingerprint,
+    ];
+    for chat in ["0123456789abcdef0123456789abcdef", ""] {
+        let refused = plugin.run_with(&expect, &[("EEVEE_CHAT_AGENT", chat)]);
+        assert_eq!(refused.code, 1, "{}", refused.err);
+        assert!(
+            refused.err.contains("The chat's agent can't confirm"),
+            "{}",
+            refused.err
+        );
+    }
+    let status = plugin.run(&["experiment-status", "--item", &id]).json();
+    assert_eq!(status["status"], "draft");
+    let started = plugin.run(&expect).json();
     assert_eq!(
         started,
         json!({"format": 1, "experiment_id": id, "status": "pilot",

@@ -474,6 +474,27 @@ fn an_answer_runs_only_as_confirmed_and_guidance_steers_the_turn() {
         "allow",
     ];
     assert_eq!(world.plugin.run(bare).code, 2);
+    // The chat's agent can't confirm its own answer from its shell.
+    let confirmed = [
+        "chat-approve",
+        "--item",
+        &id,
+        "--request",
+        &request,
+        "--option",
+        "allow",
+        "--expect",
+        &fingerprint,
+    ];
+    let by_agent = world
+        .plugin
+        .run_with(&confirmed, &[("EEVEE_CHAT_AGENT", id.as_str())]);
+    assert_eq!(by_agent.code, 1, "{}", by_agent.err);
+    assert!(
+        by_agent.err.contains("The chat's agent can't confirm"),
+        "{}",
+        by_agent.err
+    );
     let other = world.plugin.run(&[
         "chat-approve",
         "--item",

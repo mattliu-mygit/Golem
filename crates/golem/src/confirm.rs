@@ -7,7 +7,12 @@
 //!
 //! Anyone who can run the binary can print and then expect, so the confirmation holds only where
 //! the user, not the caller, runs `--expect`: Prompting Time after its dialog. The chat's agent
-//! gets Golem's actions as tools (`chat::tools`), and no confirmed action is one.
+//! gets Golem's actions as tools (`chat::tools`), and no confirmed action is one; its shell could
+//! still run `golem`, so `--expect` is refused in a process the chat's agent started
+//! (`eevee_chat::started_by_agent`, which eevee-chat's host marks in every session's
+//! environment), and the agent asks the user to press Start, Resume, or Install on the page. That
+//! stops an agent that tries by mistake or because a text it read told it to; one that unsets the
+//! variable first isn't stopped by it.
 
 use golem_eval::canonical_json::{INDENTED, dumps};
 use serde_json::Value;
@@ -71,6 +76,13 @@ pub fn confirmed(action: &str, text: &str, flags: &Flags, what: &str) -> Result<
         );
         println!("fingerprint: {}", fingerprint(text));
         return Ok(false);
+    }
+    if eevee_chat::started_by_agent() {
+        return Err(refused(format!(
+            "The chat's agent can't confirm the request to {what}: ask the user to do it on \
+             Golem's page, such as Start, Resume, or Install on the experiment, where Prompting \
+             Time asks them to confirm. Nothing ran."
+        )));
     }
     if flags.expect.as_deref() != Some(fingerprint(text).as_str()) {
         return Err(Failure::RequestChanged(format!(

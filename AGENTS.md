@@ -207,7 +207,12 @@ Commands exit 2 on a configuration error and 1 on any other error.
   which run without asking at every level, and eevee-chat's read-only commands (`du`, `ls`,
   `git status`, `gh pr view`, …), which run without asking at `ask` too. A confirmed action is
   never a tool: the agent asks the user to press Start, Resume, or Install on the page, where
-  Prompting Time asks them to confirm.
+  Prompting Time asks them to confirm. Since an agent at `full` could run `golem ... --print`
+  and then `--expect` from its shell, every confirmed action refuses `--expect` (exit 1) in a
+  process the chat's agent started: eevee-chat's host sets `EEVEE_CHAT_AGENT` in each session's
+  environment (`eevee_chat::started_by_agent`, checked in `confirm::confirmed`). It stops an
+  agent that tries by mistake or because a text told it to; one that unsets the variable isn't
+  stopped, so it isn't a boundary.
 - A refused action prints its reason to stderr and exits 1, or 13 when a
   confirmed request changed, so Prompting Time previews it again and asks.
 - `experiment-plan` and `experiment-start` name the plan revision the caller
