@@ -38,6 +38,13 @@ pub struct ChatResponse {
     pub created_at: String,
     pub experiments: Vec<String>,
     pub harness: String,
+    /// The chat's AI, model, effort, and context budget, which the picker changes; null for a
+    /// chat that keeps none (cursor, a custom command, or one from before).
+    #[ts(type = "AgentChoice | null")]
+    pub choice: Option<eevee_chat::choice::Choice>,
+    /// The level its agent runs at; null on a harness the level doesn't change.
+    #[ts(type = r#""full" | "ask" | null"#)]
+    pub level: Option<String>,
     /// The chat in eevee-chat's format, which solid-ditto's AgentChat draws.
     #[ts(type = "ChatState")]
     pub chat: eevee_chat::format::Chat,
@@ -480,7 +487,7 @@ pub struct SafeguardExceptionResponse {
     pub reason: String,
     pub safeguard: String,
 }
-const HEADER: &str = "// Generated from crates/golem/src/page_types.rs by ts-rs; don't edit. Regenerate with\n// `npm run generate:types`.\n\nimport type { ChatState } from \"solid-ditto/chat\";\n";
+const HEADER: &str = "// Generated from crates/golem/src/page_types.rs by ts-rs; don't edit. Regenerate with\n// `npm run generate:types`.\n\nimport type { AgentChoice, ChatState } from \"solid-ditto/chat\";\n";
 
 /// page/src/shared/api.gen.ts as the types render now.
 pub fn render() -> String {
@@ -732,7 +739,7 @@ mod tests {
         let view = actions::view(&store, &chat).unwrap();
         assert_eq!(view["chat"]["queue"].as_array().map(Vec::len), Some(1));
         check::<ChatResponse>(&view, "a chat");
-        let [listed] = store.list().unwrap().try_into().ok().unwrap();
+        let [listed] = store.newest_first().unwrap().try_into().ok().unwrap();
         let list = json!({"format": 1, "chats": [actions::card(&store, &listed).unwrap()]});
         assert_eq!(list["chats"][0]["title"], "Make my reviews shorter");
         assert_eq!(list["chats"][0]["status"], "waiting");

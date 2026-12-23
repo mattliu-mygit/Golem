@@ -1,6 +1,7 @@
 import { createSignal, createStore, reconcile } from "solid-js";
 import { connectHost, type HostLink } from "solid-ditto/plugin-page";
 import type { ProviderCheck, Settings } from "./actions";
+import type { AgentChoices, Ai, ChatList as ChatPage } from "solid-ditto/chat";
 import type { ChatDetail, ChatList, NewChat } from "./hillclimb/chatTypes";
 import type { Experiment, ExperimentCard, ExperimentList, ExperimentPlan, ExperimentResults } from "./shared/types";
 
@@ -330,10 +331,28 @@ export function createPageStore(link: HostLink) {
       });
       void readPlace();
     },
-    /** Starts a chat with the orchestrator agent and opens it. */
-    newChat: async () => {
-      const made = (await holding(() => call("chat-new"))) as NewChat;
+    /** Starts a chat with the orchestrator agent and opens it: with the agent the settings choose,
+     * or with `ai` at its default model, as the chat's picker starts one on another AI. */
+    newChat: async (ai?: Ai) => {
+      const made = (await holding(() => call("chat-new", ai ? ["--ai", ai] : []))) as NewChat;
       open(`/hillclimbs/chat/${encodeURIComponent(made.chat_id)}`);
+    },
+    /** A page of the chats for the chat's history, newest activity first: those whose title holds
+     * `query`, after the cursor `before`. */
+    chatList: (query: string, before: string | null) =>
+      call("chat-list", [...(query ? ["--query", query] : []), ...(before ? ["--before", before] : [])]) as Promise<ChatPage>,
+    /** The models `ai` offers the chat's picker; `refresh` reads them from its CLI now. */
+    chatChoices: (ai: Ai, refresh: boolean) => call("chat-choices", [ai, ...(refresh ? ["--refresh"] : [])]) as Promise<AgentChoices>,
+    /** Switches how the chat's agent runs, from its next message: to full through chat-level, which
+     * Prompting Time confirms, and to ask at once through save-settings. Both set chat_level too.
+     * Reads the chat again after it, failed or not. */
+    chatLevel: async (chatId: string, level: "full" | "ask") => {
+      try {
+        if (level === "full") await call("chat-level", ["--item", chatId, "full"]);
+        else await call("save-settings", ["--item", chatId, JSON.stringify({ chat_level: "ask" })]);
+      } finally {
+        await readPlace();
+      }
     },
     /** Asks Prompting Time to delete the chat, which it does only after the user confirms, and goes
      * to the Hill climbs list. Rejects with the host's message, such as a cancelled confirmation. */
@@ -347,7 +366,7 @@ export function createPageStore(link: HostLink) {
      * Reads the chat again after it, failed or not, and only then resolves with what the action
      * printed or rejects, so a caller sees the chat as it is now. Not held like the other actions,
      * since none opens another item. */
-    chatAction: async (action: "chat-send" | "chat-approve" | "chat-cancel" | "chat-queue-edit" | "chat-queue-remove" | "chat-queue-resume" | "chat-steer", chatId: string, args: string[] = []) => {
+    chatAction: async (action: "chat-send" | "chat-approve" | "chat-cancel" | "chat-choose" | "chat-queue-edit" | "chat-queue-remove" | "chat-queue-resume" | "chat-steer", chatId: string, args: string[] = []) => {
       try {
         return await call(action, ["--item", chatId, ...args]);
       } finally {

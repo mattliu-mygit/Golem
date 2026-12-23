@@ -103,7 +103,9 @@ Prompting Time's Settings tab and the page's Settings tab both edit:
   [Smol CLI](https://smolmachines.com/docs/installation), 1.35.0 or newer.
 - **OpenTelemetry export** and **OpenTelemetry prompts and answers**, below.
 - **Chat agent**, **Chat agent model**, and **Chat agent command**: the agent new chats run. Claude
-  and Codex run at high effort; Devin's and Cursor's model names carry theirs.
+  and Codex run at high effort; Devin's and Cursor's model names carry theirs. In a devin, claude,
+  or codex chat, the picker by Send chooses the model, effort, and the size the agent compacts at,
+  from the chat's next message, or starts a chat on another AI.
 - **Chat agent permissions** (`chat_level`): `full`, the default, or `ask`. See below.
 
 ### What the chat's agent may not do
@@ -121,8 +123,11 @@ claude agents ask in the chat before anything their mode needs permission for, a
 still applies to them; you answer in the chat, and Prompting Time asks you to confirm each answer,
 since it lets the agent run what it asked to. Golem's own actions, as the agent's tools, run
 without asking on every agent, and read-only commands such as `ls`, `git status`, and
-`gh pr view` run without asking on devin and claude. The setting applies when a chat's agent next
-starts.
+`gh pr view` run without asking on devin and claude. A new devin or claude chat keeps the
+setting as its own level; the chip in the chat's composer switches that chat's level, and
+`chat_level` with it, from the chat's next message: to Ask at once, and to Full after Prompting
+Time asks you to confirm. A chat made before chats kept a level runs at the setting when its agent
+next starts.
 
 The devin and claude agents are refused, at every level; a codex chat isn't, and cursor and a
 custom agent ask before any of it:

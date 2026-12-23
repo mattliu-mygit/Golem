@@ -318,6 +318,70 @@ describe("a chat", () => {
   });
 });
 
+describe("a chat's header and composer", () => {
+  it("lists past chats from chat-list, newest activity first, opens one, and starts a chat with New chat", async () => {
+    const host = renderWithFakeHost({ openOnReady: "/hillclimbs/chat/chat-000ask1" });
+    expect(await screen.findByRole("heading", { name: "Chat with Devin" })).toBeInTheDocument();
+    await waitFor(() => expect(host.calls()).toContainEqual(["chat-list"]));
+    fireEvent.click(screen.getByRole("button", { name: "Chat history" }));
+    const search = await screen.findByRole("combobox", { name: "Search chats" });
+    await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(3));
+    expect(screen.getAllByRole("option")[0]).toHaveTextContent("Golem's Hill climbs chat");
+    fireEvent.input(search, "past replies");
+    await waitFor(() => expect(host.calls()).toContainEqual(["chat-list", "--query", "past replies"]));
+    await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(1));
+    fireEvent.click(screen.getByRole("option", { name: /Do past replies help/ }));
+    expect(await screen.findByRole("heading", { name: "Chat with Claude" })).toBeInTheDocument();
+    expect(host.calls()).toContainEqual(["chat-read", "--item", "chat-000done"]);
+
+    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    await waitFor(() => expect(host.calls()).toContainEqual(["chat-read", "--item", "chat-0000new1"]));
+    expect(host.calls()).toContainEqual(["chat-new"]);
+  });
+
+  it("switches the level to Ask at once and to Full through Prompting Time's confirmation", async () => {
+    const confirm = vi.fn(() => true);
+    const host = renderWithFakeHost({ confirm, openOnReady: "/hillclimbs/chat/chat-000ask1" });
+    fireEvent.click(await screen.findByRole("button", { name: "Permissions: Full" }));
+    expect(await screen.findByRole("button", { name: "Permissions: Ask" })).toBeInTheDocument();
+    expect(host.calls()).toContainEqual(["save-settings", "--item", "chat-000ask1", '{"chat_level":"ask"}']);
+    expect(confirm).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Permissions: Ask" }));
+    expect(await screen.findByRole("button", { name: "Permissions: Full" })).toBeInTheDocument();
+    expect(confirm).toHaveBeenCalledWith("chat-level", ["--item", "chat-000ask1", "full"]);
+  });
+
+  it("stays at Ask, saying nothing, when going to Full is cancelled", async () => {
+    const host = renderWithFakeHost({ confirm: () => false, openOnReady: "/hillclimbs/chat/chat-000ask1" });
+    fireEvent.click(await screen.findByRole("button", { name: "Permissions: Full" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Permissions: Ask" }));
+    await waitFor(() => expect(host.calls()).toContainEqual(["chat-level", "--item", "chat-000ask1", "full"]));
+    expect(screen.getByRole("button", { name: "Permissions: Ask" })).toBeInTheDocument();
+    expect(screen.queryByText("Not changed:")).not.toBeInTheDocument();
+  });
+
+  it("chooses the model and the size it compacts at from chat-choices, and another AI starts a chat on it", async () => {
+    const host = renderWithFakeHost({ openOnReady: "/hillclimbs/chat/chat-000ask1" });
+    await waitFor(() => expect(host.calls()).toContainEqual(["chat-choices", "devin"]));
+    const picker = await screen.findByRole("button", { name: /^Agent: / });
+    fireEvent.click(picker);
+    const model = within(await screen.findByRole("group", { name: /^Model/ }));
+    fireEvent.click(model.getByRole("menuitemradio", { name: "SWE 2" }));
+    await waitFor(() => expect(host.calls().some((call) => call[0] === "chat-choose")).toBe(true));
+    const chosen = host.calls().find((call) => call[0] === "chat-choose")!;
+    expect(chosen.slice(0, 3)).toEqual(["chat-choose", "--item", "chat-000ask1"]);
+    expect(JSON.parse(chosen[3])).toMatchObject({ ai: "devin", model: expect.stringMatching(/^swe-2-/) });
+    const sizes = within(await screen.findByRole("group", { name: /^Compacts at/ }));
+    fireEvent.click(sizes.getAllByRole("menuitemradio")[1]);
+    await waitFor(() => expect(host.calls().filter((call) => call[0] === "chat-choose").at(-1)![3]).toMatch(/context_budget/));
+    fireEvent.click(within(screen.getByRole("group", { name: /^AI/ })).getByRole("menuitemradio", { name: "Codex" }));
+    await waitFor(() => expect(host.calls()).toContainEqual(["chat-new", "--ai", "codex"]));
+    expect(await screen.findByRole("heading", { name: "Chat with Codex" })).toBeInTheDocument();
+    // Codex runs in its sandbox: no level to switch.
+    expect(screen.queryByRole("button", { name: /^Permissions/ })).not.toBeInTheDocument();
+  });
+});
+
 describe("a chat's experiment panel", () => {
   const study = fixtures.thinkingStudyCard();
   const studyChat = fixtures.thinkingStudyChat();

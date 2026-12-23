@@ -37,9 +37,9 @@ Golem neither reads nor writes the CoreWeave Evaluations service.
 
 - **Plugin actions** (`bin/golem <action>`) read and write local state only and never start paid
   work. Paid, destructive, and file-installing actions (`experiment-start`, `experiment-resume`,
-  `skill-install`, `chat-delete`, `sign-in`) go through Prompting Time's confirmation, which binds
-  the request's fingerprint; chat messages are the exception, since confirming every message would
-  make the chat unusable.
+  `skill-install`, `chat-delete`, `sign-in`), and loosening a chat's agent to `full`
+  (`chat-level`), go through Prompting Time's confirmation, which binds the request's fingerprint;
+  chat messages are the exception, since confirming every message would make the chat unusable.
 - **The daemon** claims waiting experiments (at most three at a time) and hosts each chat that has
   a message waiting. It is the only process that calls models or starts an agent. One daemon serves
   a run database and a state folder.
@@ -65,7 +65,11 @@ Golem neither reads nor writes the CoreWeave Evaluations service.
   call 25–32 s end to end, environment included.
 - **Chats** run on eevee-chat, eevee's chat layer, with the agent the `chat_harness` setting
   names; the agent drives experiments with the `hill-climb` skill and Golem's actions as its tools,
-  and its `experiment_new` tool links the experiments it creates to the chat.
+  and its `experiment_new` tool links the experiments it creates to the chat. A chat on Devin,
+  Claude, or Codex keeps eevee-chat's choice of model, effort, and the context size its agent
+  compacts at, which the chat's picker changes, and on Devin and Claude its own level, which its
+  chip switches; either change applies from the chat's next message. The chat's history lists
+  past chats, newest activity first.
 - **Transcripts and archives**: every CLI run of a draft call leaves its transcript as an ATIF
   file in the experiment's `transcripts/` folder, failed runs included. When an experiment ends
   (done, failed, or cancelled), the daemon packs its run database rows, folder, transcripts, and a

@@ -8,6 +8,15 @@
 //! {"chat_harness": "custom", "chat_harness_command": ["my-agent", "--acp"]}
 //! ```
 //!
+//! A chat on devin, claude, or codex keeps eevee-chat's choice as its settings, with its own
+//! level on devin and claude: `{"ai": "devin", "model": "swe-2-high", "level": "full"}`. The
+//! chat's picker changes its model, effort, and context budget (`chat-choose`, eevee-chat's
+//! `choose`), which `Golem::open` applies with `eevee_chat::choice::apply`; without a budget, a
+//! model whose window is 1M tokens or more compacts at 500k (the host's
+//! `choice::default_budget`, from the lists `Plan::choices` names). A chat made before chats kept
+//! a choice holds the preset's name, or `{"preset": …, "model": …}`, and runs as it did, with no
+//! choice to change.
+//!
 //! The presets are eevee's own sessions of each CLI: Devin's and Cursor's over ACP (`devin acp`,
 //! Cursor's `agent acp`), Claude Code's print mode, and Codex's app-server. `chat_harness_model`
 //! picks the devin or cursor preset's model, whose name carries its effort (such as
@@ -20,7 +29,11 @@
 //! earlier messages are gone (eevee-chat's host).
 //!
 //! `chat_level`, `full` (the default) or `ask`, chooses whether the agent asks the user before
-//! what its mode needs permission for (`Harness::level`): at `full` Devin runs in its bypass
+//! what its mode needs permission for (`Harness::level`). A new chat on devin or claude keeps it
+//! as its own `level`, which the chat's chip changes (`chat-level`, confirmed going to full;
+//! `save-settings --item` going to ask), and the session opens again with it, resuming, at the
+//! chat's next message (`eevee_chat::actions::set_setting`); a chat without one, from before,
+//! runs at `chat_level`. At `full` Devin runs in its bypass
 //! mode and Claude in bypassPermissions, each with Golem's deny list. Codex runs at `auto` (its
 //! workspace-write sandbox, `on-request` approval policy) at both: it has no rules that deny a
 //! command by name, so with the network on, which the agent reads GitHub and downloads with, it
@@ -60,6 +73,7 @@ use eevee::spec::{
     Additions, Agent, ClaudeOptions, CodexOptions, CursorOptions, DevinOptions, Effort, Level,
     Login, Placement, Profile, RunSpec, Settings,
 };
+use eevee_chat::choice::{CHOICE_KEYS, Choice};
 use eevee_chat::tools::ToolServer;
 use eevee_chat::{ChatId, Opening, Plan, Product, deny};
 use serde_json::{Value, json};
@@ -100,6 +114,30 @@ pub fn chosen_level(settings: &Value) -> Result<Level, String> {
     }
 }
 
+/// The key of a chat's settings that holds its own level, `full` or `ask`.
+pub const LEVEL: &str = "level";
+
+/// The level a chat's settings `setting` hold ([`LEVEL`]); none for a chat without one, which
+/// runs at `chat_level`.
+pub fn own_level(setting: &Value) -> Result<Option<Level>, String> {
+    match setting.get(LEVEL) {
+        None => Ok(None),
+        Some(level) => match level.as_str() {
+            Some("full") => Ok(Some(Level::Full)),
+            Some("ask") => Ok(Some(Level::Ask)),
+            _ => Err(format!("a chat's level must be full or ask, not {level}")),
+        },
+    }
+}
+
+/// The word for `level` in settings, `full` or `ask`, for the levels a chat chooses between.
+pub fn level_word(level: Level) -> &'static str {
+    match level {
+        Level::Full => "full",
+        _ => "ask",
+    }
+}
+
 /// The agent a chat runs.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Harness {
@@ -136,6 +174,22 @@ impl Harness {
     pub fn from_setting(value: &Value) -> Result<Harness, String> {
         match value {
             Value::String(name) => Harness::preset(name, None),
+            Value::Object(fields) if fields.contains_key("ai") => {
+                if let Some(key) = (fields.keys())
+                    .find(|key| !CHOICE_KEYS.contains(&key.as_str()) && *key != LEVEL)
+                {
+                    return Err(format!(
+                        "chat_harness.{key} is not one of ai, model, effort, context_budget, \
+                         and level"
+                    ));
+                }
+                own_level(value)?;
+                let choice = Choice::of(value)?.expect("settings with an ai");
+                Ok(Harness::Preset {
+                    name: choice.ai.name(),
+                    model: choice.model,
+                })
+            }
             Value::Object(fields) if fields.contains_key("preset") => {
                 if let Some(key) = fields
                     .keys()
@@ -218,10 +272,17 @@ impl Harness {
         }
     }
 
-    /// The setting a chat keeps: the preset's name, the preset and its model, or the command and
-    /// its environment.
+    /// The setting a chat keeps: eevee-chat's choice of AI and model for devin, claude, and codex;
+    /// cursor's name, or its name and model; or the command and its environment.
     pub fn setting(&self) -> Value {
         match self {
+            Harness::Preset { name, model } if *name != "cursor" => {
+                let mut setting = json!({"ai": name});
+                if let Some(model) = model {
+                    setting["model"] = json!(model);
+                }
+                setting
+            }
             Harness::Preset { name, model: None } => json!(name),
             Harness::Preset {
                 name,
@@ -242,6 +303,11 @@ impl Harness {
             "codex" => Level::Auto,
             _ => Level::Ask,
         }
+    }
+
+    /// Whether the user's level decides how this harness runs: on devin and claude.
+    pub fn takes_level(&self) -> bool {
+        matches!(self.name(), "devin" | "claude")
     }
 
     /// The agent eevee runs, with the deny rules `rules` renders for Devin and Claude.
@@ -338,27 +404,33 @@ pub struct Golem;
 impl Product for Golem {
     fn open(&self, opening: &Opening) -> Result<Plan, String> {
         let golem = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("golem"));
+        let mut spec = spec(opening.chat, opening.settings)?;
+        eevee_chat::choice::apply(opening.settings, &mut spec)?;
         Ok(Plan {
             tools: vec![ToolServer {
                 name: super::tools::SERVER.into(),
                 command: vec![golem.display().to_string(), "mcp".into()],
             }],
             reads: true,
-            ..Plan::new(spec(opening.chat, opening.settings)?)
+            choices: Some(super::lists()),
+            ..Plan::new(spec)
         })
     }
 }
 
-/// The spec chat `chat`'s session runs, from the harness setting it keeps: at the level
-/// `chat_level` gives it, with the user's settings and Golem's deny list, in the chat's folder,
-/// with no turn timeout.
-pub fn spec(chat: &ChatId, harness: &Value) -> Result<RunSpec, String> {
+/// The spec chat `chat`'s session runs, from the harness setting it keeps: at the chat's own
+/// level, else the one `chat_level` gives it, with the user's settings and Golem's deny list, in
+/// the chat's folder, with no turn timeout. `Golem::open` applies the chat's choice to it.
+pub fn spec(chat: &ChatId, setting: &Value) -> Result<RunSpec, String> {
     let id = row_id(chat).ok_or_else(|| format!("{chat} isn't a Golem chat"))?;
-    let harness = Harness::from_setting(harness)?;
+    let harness = Harness::from_setting(setting)?;
     let workdir = make_folder(&id)
         .map_err(|error| format!("Couldn't create {}: {error}", super::folder(&id).display()))?;
     let settings = crate::settings::load().map_err(|error| error.to_string())?;
-    let level = harness.level(chosen_level(&settings)?);
+    let level = harness.level(match own_level(setting)? {
+        Some(level) => level,
+        None => chosen_level(&settings)?,
+    });
     let run_db = crate::settings::run_db_path(&settings);
     let rules = Rules {
         places: places(),
@@ -509,10 +581,39 @@ mod tests {
     #[test]
     fn a_preset_is_its_name_and_a_missing_setting_is_devin() {
         let devin = Harness::from_settings(&json!({})).unwrap();
-        assert_eq!(devin.setting(), json!("devin"));
-        assert_eq!(harness(json!(" claude ")).setting(), json!("claude"));
+        assert_eq!(devin.setting(), json!({"ai": "devin"}));
+        assert_eq!(
+            harness(json!(" claude ")).setting(),
+            json!({"ai": "claude"})
+        );
         let codex = Harness::from_settings(&json!({"chat_harness": "codex"})).unwrap();
         assert_eq!(codex.name(), "codex");
+        // A chat keeps eevee-chat's choice and its own level, which the harness reads back.
+        let kept = json!({"ai": "devin", "model": "swe-2-high", "context_budget": 500_000,
+                          "level": "ask"});
+        assert_eq!(
+            harness(kept.clone()),
+            Harness::Preset {
+                name: "devin",
+                model: Some("swe-2-high".into())
+            }
+        );
+        assert_eq!(own_level(&kept), Ok(Some(Level::Ask)));
+        assert_eq!(own_level(&json!("devin")), Ok(None));
+        for (value, message) in [
+            (
+                json!({"ai": "devin", "level": "auto"}),
+                "a chat's level must be",
+            ),
+            (
+                json!({"ai": "devin", "env": {}}),
+                "chat_harness.env is not one of ai",
+            ),
+            (json!({"ai": "cursor"}), "the chat's settings choose no AI"),
+        ] {
+            let error = Harness::from_setting(&value).unwrap_err();
+            assert!(error.starts_with(message), "{value}: {error}");
+        }
     }
 
     #[test]
@@ -533,7 +634,11 @@ mod tests {
         let codex =
             Harness::from_settings(&json!({"chat_harness": "codex", "chat_harness_model": "m"}))
                 .unwrap();
-        assert_eq!(codex.setting(), json!("codex"));
+        assert_eq!(codex.setting(), json!({"ai": "codex"}));
+        let devin =
+            Harness::from_settings(&json!({"chat_harness": "devin", "chat_harness_model": "m"}))
+                .unwrap();
+        assert_eq!(devin.setting(), json!({"ai": "devin", "model": "m"}));
         for (value, message) in [
             (
                 json!({"preset": "cursor", "model": 3}),

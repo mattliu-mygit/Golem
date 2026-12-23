@@ -1,8 +1,8 @@
 import * as fixtures from "./fixtures";
 import { CallError, createFakeHost, type FakeHost, type PageMessage } from "solid-ditto/plugin-page";
-import type { ChatItem, ChatState } from "solid-ditto/chat";
+import type { AgentChoice, AgentChoices, ChatItem, ChatState, ChatSummary } from "solid-ditto/chat";
 import type { ProviderCheck, SignIn } from "./actions";
-import type { ChatCard } from "./hillclimb/chatTypes";
+import type { ChatCard, ChatDetail } from "./hillclimb/chatTypes";
 import type { ExperimentCard } from "./shared/types";
 
 type QueueItem = ChatState["queue"][number];
@@ -77,8 +77,12 @@ const DECLARED = [
   "experiment-resume",
   "skill-install",
   "chats",
+  "chat-list",
   "chat-new",
   "chat-read",
+  "chat-choices",
+  "chat-choose",
+  "chat-level",
   "chat-send",
   "chat-approve",
   "chat-cancel",
@@ -88,7 +92,35 @@ const DECLARED = [
   "chat-delete",
   "chat-steer",
 ];
-const CONFIRM = ["sign-in", "experiment-start", "experiment-resume", "skill-install", "chat-approve", "chat-delete"];
+const CONFIRM = ["sign-in", "experiment-start", "experiment-resume", "skill-install", "chat-approve", "chat-delete", "chat-level"];
+
+/** The models chat-choices lists for each AI, as eevee-chat reads them from its CLI. */
+function modelsOf(ai: AgentChoice["ai"]): AgentChoices {
+  const families: Record<AgentChoice["ai"], AgentChoices["families"]> = {
+    devin: [
+      {
+        id: "swe-2",
+        label: "SWE 2",
+        options: [
+          { model: "swe-2-medium", label: "SWE 2 Medium", effort: "medium", fast: false, window: 1_000_000 },
+          { model: "swe-2-high", label: "SWE 2 High", effort: "high", fast: false, window: 1_000_000 },
+        ],
+      },
+    ],
+    claude: [
+      {
+        id: "opus",
+        label: "Opus",
+        options: [
+          { model: "opus", label: "Opus", effort: "medium", fast: false, window: null },
+          { model: "opus", label: "Opus", effort: "high", fast: false, window: null },
+        ],
+      },
+    ],
+    codex: [{ id: "gpt-5.5", label: "GPT-5.5", options: [{ model: "gpt-5.5", label: "GPT-5.5", effort: "high", fast: false, window: null }] }],
+  };
+  return { ai, families: families[ai], fetchedAt: "2026-12-04T19:00:00Z", stale: false };
+}
 
 /** A refusal at a confirm action's --print, as Prompting Time reports it: Golem printed reason
  * on stderr and exited 1, and the confirmation showed it. */
@@ -113,6 +145,8 @@ export function createFakeGolem(options: FakeHostOptions = {}) {
   const chatItems = new Map<string, ChatItem[]>();
   /** Each chat's queue, and whether Stop holds it, by chat ID. */
   const chatQueues = new Map<string, { queue: QueueItem[]; held: boolean }>(Object.entries(options.chatQueues ?? {}).map(([id, queue]) => [id, { queue, held: false }]));
+  /** Each chat's choice and level after chat-choose or chat-level changed them, by chat ID. */
+  const chatSettings = new Map<string, Pick<ChatDetail, "choice" | "level">>();
   let made = 0;
   const changed = (file: string) => queueMicrotask(() => link.send({ type: "changed", files: [file] }));
 
@@ -149,7 +183,23 @@ export function createFakeGolem(options: FakeHostOptions = {}) {
   }
   const itemsOf = (card: ChatCard) => chatItems.get(card.chat_id) ?? (options.chatItems?.[card.chat_id] ?? ((items: ChatItem[]) => items))(fixtures.chatItems(card));
   const queueOf = (card: ChatCard) => chatQueues.get(card.chat_id) ?? { queue: [], held: false };
-  const detailOf = (card: ChatCard) => fixtures.chatDetail(card, itemsOf(card), queueOf(card).queue, queueOf(card).held);
+  const detailOf = (card: ChatCard): ChatDetail => ({ ...fixtures.chatDetail(card, itemsOf(card), queueOf(card).queue, queueOf(card).held), ...chatSettings.get(card.chat_id) });
+  /** The chat as chat-list lists it, its last activity its newest item's time, else when it was made. */
+  function summaryOf(card: ChatCard): ChatSummary {
+    const detail = detailOf(card);
+    const times = detail.chat.items.flatMap((entry) => ("at" in entry && typeof entry.at === "number" ? [entry.at] : "started_at" in entry && typeof entry.started_at === "number" ? [entry.started_at] : []));
+    const started = Date.parse(card.created_at);
+    return {
+      id: card.chat_id,
+      title: card.title || "Golem's Hill climbs chat",
+      started_at: started,
+      last_at: Math.max(started, ...times),
+      ai: detail.choice?.ai ?? null,
+      model: detail.choice?.model ?? null,
+      status: card.status,
+      messages: detail.chat.items.filter((entry) => entry.kind === "user").length,
+    };
+  }
   /** Saves the chat's items, status, and queue, as the action and then the daemon write them,
    * reports the change as Golem's runs-changed file does, and prints the chat, as each action does. */
   function moveChat(card: ChatCard, items: ChatItem[], status: ChatCard["status"], queue = queueOf(card), title = card.title) {
@@ -188,6 +238,7 @@ export function createFakeGolem(options: FakeHostOptions = {}) {
       if (card.status !== "done") throw refusal(`Experiment ${card.experiment_id} is ${card.status}; only a finished experiment's arm installs.`);
     }
     if (action === "chat-delete") chatOf(item(args));
+    if (action === "chat-level" && detailOf(chatOf(item(args))).level === null) throw refusal(`Chat ${item(args)} runs ${chatOf(item(args)).harness}, whose level Golem doesn't change.`);
     if (action === "chat-approve") waitingOn(chatOf(item(args)), flag(args, "--request"), args);
     return (await options.confirm?.(action, args)) ?? false;
   }
@@ -270,9 +321,42 @@ export function createFakeGolem(options: FakeHostOptions = {}) {
       }
       case "chats":
         return { format: 1, chats };
+      case "chat-list": {
+        // Newest activity first, a page of --limit, with --query matching titles, as eevee-chat lists them.
+        const query = args.includes("--query") ? flag(args, "--query").toLowerCase() : "";
+        const limit = args.includes("--limit") ? Number(flag(args, "--limit")) : 50;
+        const before = args.includes("--before") ? Number(flag(args, "--before")) : Infinity;
+        const listed = chats
+          .map(summaryOf)
+          .filter((chat) => (chat.title ?? "").toLowerCase().includes(query))
+          .sort((one, two) => two.last_at - one.last_at)
+          .filter((chat) => chat.last_at < before);
+        const page = listed.slice(0, limit);
+        return { chats: page, next: listed.length > limit ? String(page[page.length - 1].last_at) : null };
+      }
+      case "chat-choices":
+        return modelsOf(args[0] as AgentChoice["ai"]);
+      case "chat-choose": {
+        const card = chatOf(item(args));
+        const choice = JSON.parse(args[args.length - 1]) as AgentChoice;
+        const was = detailOf(card);
+        if (was.choice?.ai !== choice.ai) throw refuse(`this chat runs ${card.harness}; start a new chat to run ${choice.ai}`);
+        chatSettings.set(card.chat_id, { choice, level: was.level });
+        changed("runs-changed");
+        return detailOf(card);
+      }
+      case "chat-level": {
+        const card = chatOf(item(args));
+        const level = args[args.length - 1] as "full" | "ask";
+        chatSettings.set(card.chat_id, { choice: detailOf(card).choice, level });
+        settings = { ...settings, chat_level: level };
+        changed("runs-changed");
+        return detailOf(card);
+      }
       case "chat-new": {
         const chat_id = `chat-0000new${++made}`;
-        chats = [{ chat_id, created_at: "2026-12-04T20:00:00+00:00", harness: "devin", status: "idle", title: "", experiments: [] }, ...chats];
+        const ai = args.includes("--ai") ? flag(args, "--ai") : "devin";
+        chats = [{ chat_id, created_at: "2026-12-04T20:00:00+00:00", harness: ai, status: "idle", title: "", experiments: [] }, ...chats];
         chatItems.set(chat_id, []);
         changed("runs-changed");
         return detailOf(chatOf(chat_id));
@@ -334,9 +418,16 @@ export function createFakeGolem(options: FakeHostOptions = {}) {
       case "get-settings":
         return settings;
       case "save-settings": {
-        // Checks crates/golem/src/settings.rs makes, refused as it does.
-        const changes = JSON.parse(args[0]) as Record<string, unknown>;
+        // Checks crates/golem/src/settings.rs makes, refused as it does; with --item, as the chat's
+        // chip goes to ask, the chat's own level goes too.
+        const changes = JSON.parse(args[args.length - 1]) as Record<string, unknown>;
         const refuse = (reason: string) => new CallError(reason, { stage: "run", exit_code: 2, stderr: `Configuration error: ${reason}\n` });
+        if (args.includes("--item")) {
+          const card = chatOf(item(args));
+          const why = "A chat goes to full through chat-level, which Prompting Time asks you to confirm; nothing was saved.";
+          if (changes.chat_level !== "ask") throw new CallError(why, { stage: "run", exit_code: 1, stderr: `${why}\n` });
+          chatSettings.set(card.chat_id, { choice: detailOf(card).choice, level: "ask" });
+        }
         for (const key of ["otel_export", "otel_export_content"])
           if (key in changes && changes[key] !== "off" && changes[key] !== "on") throw refuse(`${key} must be off or on`);
         if (typeof changes.sandbox_runtime === "string" && changes.sandbox_runtime.startsWith("/no/such/"))

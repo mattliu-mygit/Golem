@@ -1,13 +1,22 @@
 // Generated from crates/golem/src/page_types.rs by ts-rs; don't edit. Regenerate with
 // `npm run generate:types`.
 
-import type { ChatState } from "solid-ditto/chat";
+import type { AgentChoice, ChatState } from "solid-ditto/chat";
 
 export type ChatCardResponse = { chat_id: string, created_at: string, harness: string, status: "idle" | "waiting" | "running" | "needs_you" | "stopping", title: string, experiments: Array<string>, };
 
 export type ChatListResponse = { chats: Array<ChatCardResponse>, format: 1, };
 
 export type ChatResponse = { chat_id: string, created_at: string, experiments: Array<string>, harness: string, 
+/**
+ * The chat's AI, model, effort, and context budget, which the picker changes; null for a
+ * chat that keeps none (cursor, a custom command, or one from before).
+ */
+choice: AgentChoice | null, 
+/**
+ * The level its agent runs at; null on a harness the level doesn't change.
+ */
+level: "full" | "ask" | null, 
 /**
  * The chat in eevee-chat's format, which solid-ditto's AgentChat draws.
  */

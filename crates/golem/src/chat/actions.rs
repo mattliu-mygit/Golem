@@ -1,20 +1,25 @@
 //! The plugin actions the page drives its chat with, each a call into eevee-chat's actions on
 //! `ChatStore`: create a chat, list chats, read one, send the agent a message or queue it, edit,
-//! remove, or steer a queued message, stop its turn, answer its approval or question, and
-//! delete the chat. Each writes the run database and exits; the daemon's host does the agent's
-//! work, so no action spends anything. `chat-send` and `chat-steer` start a paid agent turn
-//! without confirmation, since confirming every message would make the chat unusable; an answer
-//! lets the agent run what it asked to, so `chat-approve` is confirmed, as `chat-delete` is.
+//! remove, or steer a queued message, stop its turn, answer its approval or question, choose its
+//! model, change its level, and delete the chat. Each writes the run database and exits; the
+//! daemon's host does the agent's work, so no action spends anything. `chat-send` and
+//! `chat-steer` start a paid agent turn without confirmation, since confirming every message
+//! would make the chat unusable; an answer lets the agent run what it asked to, so
+//! `chat-approve` is confirmed, as `chat-delete` is, and as `chat-level` is, since going to
+//! full lets the agent run without asking.
 
 use std::path::Path;
 
+use eevee::spec::Level;
+use eevee_chat::choice::Choice;
+use eevee_chat::choices::Ai;
 use eevee_chat::store::{Reply, Steer};
 use eevee_chat::{ChatId, Kind, actions};
 use prompting_time_plugin::confirm::Mode;
 use serde_json::{Value, json};
 
-use super::spec::Harness;
-use super::{ChatStore, Deletion, Listed, chat_id, folder, remove_folder, row_id};
+use super::spec::{Harness, LEVEL, chosen_level, level_word, own_level};
+use super::{ChatStore, Deletion, Listed, chat_id, folder, lists, remove_folder, row_id};
 use crate::confirm;
 use crate::failure::{Failure, Result, configuration, refused};
 
@@ -47,8 +52,19 @@ fn harness_name(setting: &Value) -> String {
         .map_or_else(|_| "unknown".into(), |harness| harness.name().into())
 }
 
+/// The level a chat's agent runs at, `full` or `ask`, as its chip shows and changes it: the
+/// chat's own. None on a harness the level doesn't change (codex, cursor, a custom command), and
+/// for a chat made before chats kept a level, which runs at `chat_level`.
+fn level_of(setting: &Value) -> Option<&'static str> {
+    let harness = Harness::from_setting(setting).ok()?;
+    let level = own_level(setting).ok().flatten()?;
+    harness.takes_level().then(|| level_word(level))
+}
+
 /// `chat-read`, which every other chat action prints too: the chat's id, when it was made, its
-/// harness, the experiments its agent created, newest first, and the chat in eevee-chat's
+/// harness, its choice of AI, model, effort, and context budget (none for a chat that keeps no
+/// choice: cursor, a custom command, or one made before chats kept one), the level its agent
+/// runs at, the experiments its agent created, newest first, and the chat in eevee-chat's
 /// format, which the page's AgentChat draws.
 // Prints every item; if long chats near the 8 MiB Prompting Time passes to a page, print only
 // the newest items and how many came before.
@@ -59,6 +75,8 @@ pub fn view(store: &ChatStore, chat: &ChatId) -> Result<Value> {
         "chat_id": listed.id,
         "created_at": listed.created_at,
         "harness": harness_name(&listed.harness),
+        "choice": Choice::of(&listed.harness).ok().flatten(),
+        "level": level_of(&listed.harness),
         "experiments": store.experiments(&listed.id).map_err(refusal)?,
         "chat": read,
     }))
@@ -93,17 +111,48 @@ pub fn card(store: &ChatStore, listed: &Listed) -> Result<Value> {
 
 pub fn list(path: &Path) -> Result<Value> {
     let store = open(path)?;
-    let chats = (store.list().map_err(refusal)?.iter())
+    let chats = (store.newest_first().map_err(refusal)?.iter())
         .map(|listed| card(&store, listed))
         .collect::<Result<Vec<_>>>()?;
     Ok(json!({"format": 1, "chats": chats}))
 }
 
-/// `chat-new`: an idle chat with the harness the settings choose now, and its folder.
-pub fn new_chat(path: &Path, settings: &Value) -> Result<Value> {
-    let harness = Harness::from_settings(settings).map_err(configuration)?;
+/// `chat-list`: a page of the chats, newest activity first, as eevee-chat lists them
+/// (`eevee_chat::format::ChatList`), for the chat's history: at most `limit`, those after the
+/// cursor `before`, and with `query` only those whose title holds it. Each chat's `id` is
+/// Golem's, `chat-` and 8 hex digits, which the other chat actions take.
+pub fn history(
+    path: &Path,
+    limit: usize,
+    before: Option<&str>,
+    query: Option<&str>,
+) -> Result<Value> {
     let store = open(path)?;
-    let chat = actions::new_chat(&store, harness.setting(), Some(CONTEXT)).map_err(refusal)?;
+    let page = actions::list(&store, limit, before, query).map_err(refusal)?;
+    let mut page = serde_json::to_value(page).expect("a chat list encodes");
+    for chat in page["chats"].as_array_mut().into_iter().flatten() {
+        let id = chat["id"].as_str().and_then(|id| id.parse().ok());
+        chat["id"] = json!(id.as_ref().and_then(row_id));
+    }
+    Ok(page)
+}
+
+/// `chat-new`: an idle chat with the harness the settings choose now, or with `ai` at its CLI's
+/// default model, as the picker starts one; on devin and claude it keeps `chat_level` as its own
+/// level. Makes its folder.
+pub fn new_chat(path: &Path, settings: &Value, ai: Option<&str>) -> Result<Value> {
+    let harness = match ai {
+        Some(ai) => Harness::from_setting(&json!({"ai": parse_ai(ai)?.name()})),
+        None => Harness::from_settings(settings),
+    }
+    .map_err(configuration)?;
+    let mut setting = harness.setting();
+    if harness.takes_level() {
+        let level = chosen_level(settings).map_err(configuration)?;
+        setting[LEVEL] = json!(level_word(level));
+    }
+    let store = open(path)?;
+    let chat = actions::new_chat(&store, setting, Some(CONTEXT)).map_err(refusal)?;
     std::fs::create_dir_all(folder(&row_id(&chat).expect("a Golem chat")))?;
     let _ = crate::notify_runs_changed();
     view(&store, &chat)
@@ -111,6 +160,123 @@ pub fn new_chat(path: &Path, settings: &Value) -> Result<Value> {
 
 pub fn read(path: &Path, id: &str) -> Result<Value> {
     view(&open(path)?, &parse(id)?)
+}
+
+fn parse_ai(name: &str) -> Result<Ai> {
+    name.parse().map_err(refusal)
+}
+
+/// `chat-choices <ai> [--refresh]`: the models and efforts the chat's picker offers for `ai`
+/// (`eevee_chat::choices`), kept in `<state>/chat-choices/`; with `--refresh`, read from the CLI
+/// now, as the page asks once a list it got is stale. Runs the CLI's model list, never an agent.
+pub fn choices(ai: &str, refresh: bool) -> Result<Value> {
+    let list = actions::choices(&lists(), parse_ai(ai)?, refresh).map_err(refusal)?;
+    Ok(serde_json::to_value(list).expect("a model list encodes"))
+}
+
+/// `chat-choose`: chooses the chat's model, effort, and context budget, given as eevee-chat's
+/// choice in JSON, such as `{"ai": "devin", "model": "swe-2-high", "context_budget": 500000}`,
+/// which its next message runs with. Refused for another AI than the chat's, for a chat that
+/// keeps no choice, and for what the AI doesn't take (`eevee_chat::actions::choose`).
+pub fn choose(path: &Path, id: &str, choice: &str) -> Result<Value> {
+    let choice: Choice = serde_json::from_str(choice).map_err(|error| {
+        refused(format!(
+            "The choice isn't an AI, model, and effort: {error}"
+        ))
+    })?;
+    change(path, id, |store, chat| {
+        actions::choose(store, chat, choice, &lists())
+    })
+}
+
+/// The chat-level request the user confirms: the chat, the level, and what it lets its agent do.
+fn level_request(store: &ChatStore, chat: &ChatId, level: Level) -> Result<String> {
+    let listed = store.listed(chat).map_err(refusal)?;
+    let harness = Harness::from_setting(&listed.harness).map_err(Failure::Other)?;
+    if !harness.takes_level() {
+        return Err(refused(format!(
+            "Chat {} runs {}, whose level Golem doesn't change: codex runs in its sandbox, and \
+             cursor and a custom command ask.",
+            listed.id,
+            harness.name()
+        )));
+    }
+    if level_of(&listed.harness).is_none() {
+        return Err(refused(format!(
+            "Chat {} was made before chats kept a level; it runs at chat_level, in Settings.",
+            listed.id
+        )));
+    }
+    let does = match level {
+        Level::Full => {
+            "nothing asks: the agent runs every command and edit itself, refused only what \
+             Golem's deny list names (Devin in bypass mode, Claude in bypassPermissions mode)"
+        }
+        _ => {
+            "the agent runs Golem's tools and read-only commands itself and asks in the chat \
+             before anything else"
+        }
+    };
+    let word = level_word(level);
+    Ok(format!(
+        "Run chat {} at {word}, and new chats too (chat_level = \"{word}\")\n  {does}\n  it \
+         applies from the chat's next message\n",
+        listed.id
+    ))
+}
+
+fn parse_level(level: &str) -> Result<Level> {
+    match level {
+        "full" => Ok(Level::Full),
+        "ask" => Ok(Level::Ask),
+        other => Err(refused(format!("{other} isn't a level: full or ask"))),
+    }
+}
+
+/// `chat-level <full|ask>`, which Prompting Time confirms, as the chat's chip switches it: sets
+/// `chat_level`, which new chats start at, and the chat's own level, which its session opens
+/// again with, resuming, at its next message (`eevee_chat::actions::set_setting`). Going to full
+/// lets the agent run without asking, so `--expect` is refused in a process the chat's agent
+/// started (`confirm::confirmed`). Refused on a harness whose level Golem doesn't change.
+pub fn set_level(path: &Path, id: &str, level: &str, mode: &Mode) -> Result<Option<Value>> {
+    let level = parse_level(level)?;
+    let (store, chat) = (open(path)?, parse(id)?);
+    let text = level_request(&store, &chat, level)?;
+    if !confirm::confirmed("chat-level", &text, mode)? {
+        return Ok(None);
+    }
+    crate::settings::save(&json!({"chat_level": level_word(level)}).to_string())?;
+    level_of_chat(&store, &chat, level)?;
+    let _ = crate::notify_runs_changed();
+    view(&store, &chat).map(Some)
+}
+
+/// `save-settings --item <chat>` with `chat_level = "ask"`, as the chat's chip goes to ask
+/// without a confirmation: the chat's own level becomes ask too. Going to full that way is
+/// refused; it is `chat-level`, which Prompting Time confirms.
+pub fn tighten(path: &Path, id: &str, changes: &Value) -> Result<()> {
+    match changes
+        .get("chat_level")
+        .and_then(Value::as_str)
+        .map(str::trim)
+    {
+        Some("ask") => {}
+        Some(_) => {
+            return Err(refused(
+                "A chat goes to full through chat-level, which Prompting Time asks you to \
+                 confirm; nothing was saved.",
+            ));
+        }
+        None => return Err(refused("save-settings --item changes only chat_level.")),
+    }
+    let (store, chat) = (open(path)?, parse(id)?);
+    level_request(&store, &chat, Level::Ask)?;
+    level_of_chat(&store, &chat, Level::Ask)
+}
+
+/// Makes `level` the chat's own, from its next message.
+pub fn level_of_chat(store: &ChatStore, chat: &ChatId, level: Level) -> Result<()> {
+    actions::set_setting(store, chat, LEVEL, json!(level_word(level))).map_err(refusal)
 }
 
 /// Makes `change` to chat `id` and prints the chat.

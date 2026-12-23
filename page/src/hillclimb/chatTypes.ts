@@ -1,4 +1,4 @@
-import type { ChatState, ChatStatus as FormatStatus } from "solid-ditto/chat";
+import type { AgentChoice, ChatState, ChatStatus as FormatStatus } from "solid-ditto/chat";
 import type { ChatCardResponse, ChatResponse } from "../shared/api.gen";
 
 // What the chat actions print, as the page reads it: `chats`, `chat-new`, and `chat-read`
@@ -11,12 +11,17 @@ import type { ChatCardResponse, ChatResponse } from "../shared/api.gen";
  * after Stop until the agent stops, or `idle` once the turn ended. */
 export type ChatStatus = FormatStatus;
 
-/** What `chat-read --item <chat>` prints. `experiments` are the experiments the chat's agent made,
- * newest first; `chat` is the chat itself. */
+/** What `chat-read --item <chat>` prints. `choice` is the chat's AI, model, effort, and context
+ * budget, which its picker changes, or null for a chat that keeps none (cursor, a custom command,
+ * or one from before); `level` is how its agent runs, which its chip switches, or null where Golem
+ * doesn't change it. `experiments` are the experiments the chat's agent made, newest first; `chat`
+ * is the chat itself. */
 export interface ChatDetail {
   chat_id: string;
   created_at: string;
   harness: string;
+  choice: AgentChoice | null;
+  level: "full" | "ask" | null;
   experiments: string[];
   chat: ChatState;
 }

@@ -1056,3 +1056,175 @@ fn sigusr1_restarts_the_daemon_in_place_once_no_chat_turn_runs() {
     world.ended(&id, 2);
     stop(daemon);
 }
+
+#[test]
+fn the_chat_history_lists_chats_newest_activity_first_with_golems_ids() {
+    let world = World::new(json!({}));
+    let first = world.new_chat();
+    let second = world.new_chat();
+    std::thread::sleep(Duration::from_millis(5));
+    world.send(&first, "  \nMake my reviews shorter\nand kinder");
+    let page = world.act(&["chat-list"]);
+    let ids: Vec<&str> = (page["chats"].as_array().unwrap().iter())
+        .map(|chat| chat["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, [first.as_str(), second.as_str()], "{page:#}");
+    let listed = &page["chats"][0];
+    assert_eq!(listed["title"], "Make my reviews shorter");
+    assert_eq!(
+        (&listed["ai"], &listed["messages"]),
+        (&json!("devin"), &json!(1))
+    );
+    assert_eq!(listed["status"], "waiting");
+    // An untitled chat shows what it is for.
+    assert_eq!(page["chats"][1]["title"], "Golem's Hill climbs chat");
+    assert_eq!(page["next"], Value::Null);
+    let found = world.act(&["chat-list", "--query", "REVIEWS"]);
+    assert_eq!(found["chats"].as_array().unwrap().len(), 1, "{found:#}");
+    let one = world.act(&["chat-list", "--limit", "1"]);
+    let cursor = one["next"].as_str().unwrap();
+    let rest = world.act(&["chat-list", "--limit", "1", "--before", cursor]);
+    assert_eq!(rest["chats"][0]["id"], second.as_str());
+    assert_eq!(rest["next"], Value::Null);
+    // Claude Code's models are eevee's own list, which no CLI is asked for.
+    let models = world.act(&["chat-choices", "claude"]);
+    assert_eq!(models["ai"], "claude", "{models:#}");
+    assert!(
+        !models["families"].as_array().unwrap().is_empty(),
+        "{models:#}"
+    );
+    assert_eq!(world.plugin.run(&["chat-choices", "gpt"]).code, 1);
+    // chat-read takes --chat as another name for --item.
+    let read = world.act(&["chat-read", "--chat", &first]);
+    assert_eq!(read["chat_id"], first.as_str());
+    assert_eq!(read["choice"], json!({"ai": "devin"}));
+    assert_eq!(read["level"], "full");
+}
+
+#[test]
+fn a_chosen_model_and_context_budget_run_from_the_chats_next_message() {
+    let world = World::new(json!({}));
+    let daemon = world.daemon();
+    let id = world.new_chat();
+    world.send(&id, "Hello");
+    world.ended(&id, 1);
+    let choice = json!({"ai": "devin", "model": "swe-2-high", "context_budget": 300_000});
+    let chosen = world.act(&["chat-choose", "--item", &id, &choice.to_string()]);
+    assert_eq!(chosen["choice"], choice);
+    for (refused, why) in [
+        (json!({"ai": "claude"}), "new chat"),
+        (
+            json!({"ai": "devin", "context_budget": 1_000}),
+            "context_budget",
+        ),
+        (json!({"ai": "devin", "effort": "high"}), "effort"),
+    ] {
+        let ran = world
+            .plugin
+            .run(&["chat-choose", "--item", &id, &refused.to_string()]);
+        assert_eq!(ran.code, 1, "{refused}: {}", ran.err);
+        assert!(ran.err.contains(why), "{refused}: {}", ran.err);
+    }
+    world.send(&id, "Again");
+    world.ended(&id, 2);
+    let started = world.events(&id, "started");
+    assert_eq!(started.len(), 2, "{started:#?}");
+    let argv: Vec<String> = serde_json::from_value(started[1]["argv"].clone()).unwrap();
+    assert!(argv.contains(&"--model=swe-2-high".to_string()), "{argv:?}");
+    let config = devin_config(&started[1]);
+    assert_eq!(
+        config["agent"]["compaction_threshold_tokens"], 300_000,
+        "{config:#}"
+    );
+    // The resumed session keeps its deny list.
+    let deny = config["permissions"]["deny"].as_array().unwrap();
+    assert!(deny.contains(&json!("Exec(sudo)")), "{config:#}");
+    stop(daemon);
+}
+
+#[test]
+fn chat_level_confirms_going_to_full_and_the_chip_goes_to_ask_from_the_chats_next_message() {
+    let world = World::asking();
+    let daemon = world.daemon();
+    let id = world.new_chat();
+    assert_eq!(world.read(&id)["level"], "ask");
+    world.send(&id, "Hello");
+    world.ended(&id, 1);
+
+    let print = world
+        .plugin
+        .run(&["chat-level", "--item", &id, "full", "--print"]);
+    let fingerprint = print.fingerprint();
+    let shown =
+        std::fs::read_to_string(world.plugin.state().join("chat-level-request.json")).unwrap();
+    assert!(
+        shown.contains("applies from the chat's next message"),
+        "{shown}"
+    );
+    let expect = [
+        "chat-level",
+        "--item",
+        &id,
+        "full",
+        "--expect",
+        &fingerprint,
+    ];
+    let by_agent = world.plugin.run_with(
+        &expect,
+        &[("EEVEE_CHAT_AGENT", "0123456789abcdef0123456789abcdef")],
+    );
+    assert_eq!(by_agent.code, 1, "{}", by_agent.err);
+    assert!(
+        by_agent.err.contains("an agent started this"),
+        "{}",
+        by_agent.err
+    );
+    assert_eq!(world.read(&id)["level"], "ask");
+    let full = world.act(&expect);
+    assert_eq!(full["level"], "full");
+    assert_eq!(world.act(&["get-settings"])["chat_level"], "full");
+    world.send(&id, "Again");
+    world.ended(&id, 2);
+
+    // The chip goes to ask without a confirmation; going to full that way is refused, as is
+    // chat_level from a process a chat's agent started.
+    let loosen = world
+        .plugin
+        .run(&["save-settings", "--item", &id, r#"{"chat_level": "full"}"#]);
+    assert_eq!(loosen.code, 1, "{}", loosen.err);
+    let agent = world.plugin.run_with(
+        &["save-settings", r#"{"chat_level": "ask"}"#],
+        &[("EEVEE_CHAT_AGENT", "0123456789abcdef0123456789abcdef")],
+    );
+    assert_eq!(agent.code, 1, "{}", agent.err);
+    assert_eq!(world.act(&["get-settings"])["chat_level"], "full");
+    world.act(&["save-settings", "--item", &id, r#"{"chat_level": "ask"}"#]);
+    assert_eq!(world.read(&id)["level"], "ask");
+    assert_eq!(world.act(&["get-settings"])["chat_level"], "ask");
+    world.send(&id, "Once more");
+    world.ended(&id, 3);
+
+    // Each change opened the session again, resuming it, at the chat's new level: bypass only
+    // for the second message.
+    let started = world.events(&id, "started");
+    assert_eq!(started.len(), 3, "{started:#?}");
+    let modes: Vec<Value> = (world.events(&id, "mode").iter())
+        .map(|entry| entry["params"]["modeId"].clone())
+        .collect();
+    assert_eq!(modes, [json!("bypass")], "{modes:?}");
+    assert_eq!(
+        world.events(&id, "load").len(),
+        2,
+        "{:#?}",
+        world.agent_log(&id)
+    );
+    // A codex chat's level isn't Golem's to change.
+    world.act(&["save-settings", r#"{"chat_harness": "codex"}"#]);
+    let codex = world.new_chat();
+    assert_eq!(world.read(&codex)["level"], Value::Null);
+    let refused = world
+        .plugin
+        .run(&["chat-level", "--item", &codex, "full", "--print"]);
+    assert_eq!(refused.code, 1, "{}", refused.err);
+    stop(daemon);
+}

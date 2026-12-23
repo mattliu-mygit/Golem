@@ -20,8 +20,14 @@
 //   skill-install* --item <id> --arm <arm> --name <skill> --label <label>
 //                              writes an arm's SKILL.md after backing up the skill's folder
 //   chats                      every chat with the orchestrator agent, newest first
-//   chat-new                   starts a chat with the agent the settings choose
-//   chat-read --item <chat id> one chat: its items, status, queue, and hill climbs
+//   chat-list [--query <text>] [--before <cursor>]
+//                              a page of chats, newest activity first, for the chat's history
+//   chat-new [--ai <ai>]       starts a chat with the agent the settings choose, or on <ai>
+//   chat-read --item <chat id> one chat: its choice, level, items, status, queue, and hill climbs
+//   chat-choices <ai> [--refresh], chat-choose --item <id> <choice JSON>
+//                              the models the picker offers, and the chat's choice of them
+//   chat-level* --item <id> full, save-settings --item <id> '{"chat_level":"ask"}'
+//                              switches how the chat's agent runs, from its next message
 //   chat-send --item <id> <text>, chat-approve --item <id> --request <id> --option <id>,
 //   chat-cancel --item <id>    sends a message, answers the agent's request, or stops its turn;
 //                              the daemon relays each to the agent

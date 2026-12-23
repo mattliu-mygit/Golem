@@ -31,23 +31,23 @@ async-trait = "0.1"
 tar = { version = "0.4.46", default-features = false }
 # A git dependency pinned by rev; bump the rev to take a new eevee. Feature `fake`
 # builds the fake provider into the golem-fake-provider test binary; bins can't use dev-dependencies.
-eevee-sandbox = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "e5cd6a1eae7e2d09e45a91977492a40854bd38ef", features = ["fake"] }
-eevee = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "e5cd6a1eae7e2d09e45a91977492a40854bd38ef" }
+eevee-sandbox = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "f51938880422f0551d2bbac593c863861546197b", features = ["fake"] }
+eevee = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "f51938880422f0551d2bbac593c863861546197b" }
 # eevee's chat layer (`chat/`), from the same rev: bump every eevee rev here and in
 # crates/eval together.
-eevee-chat = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "e5cd6a1eae7e2d09e45a91977492a40854bd38ef" }
+eevee-chat = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "f51938880422f0551d2bbac593c863861546197b" }
 # The operating-system plumbing eevee's crates and the plugins share (the run lock, signals, the
 # time-limited runner, whole-file writes, the state folder), from the same rev.
-eevee-os = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "e5cd6a1eae7e2d09e45a91977492a40854bd38ef" }
+eevee-os = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "f51938880422f0551d2bbac593c863861546197b" }
 # The plugin side of Prompting Time's contract (confirm actions, status format 2, its schemas),
 # pinned at a commit whose eevee-os is the rev above.
-prompting-time-plugin = { git = "https://github.com/mattliu-mygit/prompting-time", rev = "288bef07db5cc253e77a0b6d6a319d9767b37545" }
+prompting-time-plugin = { git = "https://github.com/mattliu-mygit/prompting-time", rev = "9a45a4a4d6a8af3a020279eb86bd6e9af1e3fef7" }
 
 [dev-dependencies]
 # eevee's stand-in CLIs (`eevee::fake`), which the chat tests run as the agents.
-eevee = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "e5cd6a1eae7e2d09e45a91977492a40854bd38ef", features = ["fake"] }
+eevee = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "f51938880422f0551d2bbac593c863861546197b", features = ["fake"] }
 # The store contract every eevee-chat store must pass, run over `chat::ChatStore`.
-eevee-chat = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "e5cd6a1eae7e2d09e45a91977492a40854bd38ef", features = ["contract"] }
+eevee-chat = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "f51938880422f0551d2bbac593c863861546197b", features = ["contract"] }
 opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["trace", "testing"] }
 jsonschema = { version = "0.63", default-features = false }
 tempfile = "3"

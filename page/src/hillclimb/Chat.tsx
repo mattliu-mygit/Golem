@@ -1,6 +1,6 @@
-import { createMemo, createSignal, flush, For, onSettled, Show } from "solid-js";
-import { AgentChat, EmptyState, ErrorNotice, type ChatReply } from "solid-ditto/chat";
-import { Markdown } from "solid-ditto";
+import { createEffect, createMemo, createSignal, flush, For, onSettled, Show } from "solid-js";
+import { AgentChat, AgentPicker, ChatHistory, ComposerChip, CONTEXT_BUDGETS, EmptyState, ErrorNotice, NewChatButton, type AgentChoice, type AgentChoices, type Ai, type ChatReply, type ChatSummary } from "solid-ditto/chat";
+import { Markdown, ShieldIcon } from "solid-ditto";
 import { VIEW_FENCE, ViewBlock } from "solid-ditto/viz";
 import { PageHeader } from "../PageHeader";
 import { CallError } from "solid-ditto/plugin-page";
@@ -24,6 +24,26 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 const FENCES = {
   [VIEW_FENCE]: (fence: { code: string; closed: boolean }) => <ViewBlock source={fence.code} streaming={!fence.closed} mode="compact" />,
 };
+
+/** The AIs the chat's picker and history name, as eevee-chat names them. */
+const AIS = [
+  { id: "claude", label: "Claude Code" },
+  { id: "codex", label: "Codex" },
+  { id: "devin", label: "Devin" },
+] as const;
+
+/** The composer's chip for each level a chat's agent runs at: its word, and what the level lets the
+ * agent do. */
+const LEVELS = {
+  full: {
+    word: "Full",
+    says: "Full: nothing asks; Golem's deny list is all that stops the agent. Click to have it ask first. It applies from the chat's next message, and new chats start at it.",
+  },
+  ask: {
+    word: "Ask",
+    says: "Ask: the agent runs Golem's tools and read-only commands on its own and asks you in the chat before anything else. Click to let it run on its own, which Prompting Time asks you to confirm. It applies from the chat's next message, and new chats start at it.",
+  },
+} as const;
 
 /** The arguments of chat-approve for `reply`. */
 function answerArgs(request: string, reply: ChatReply): string[] {
@@ -65,6 +85,14 @@ export function ChatPage(props: { store: PageStore; chatId: string }) {
  * in the ⋯ menu, deletes the chat after Prompting Time's confirmation and goes to the Hill climbs
  * list; its hill climbs stay. Too narrow for both side by side, the panel starts folded whatever
  * the choice, and opened it covers the chat until Fold.
+ *
+ * The chat's own header holds the past chats (Ditto's ChatHistory over `chat-list`, searching
+ * with --query and loading more with --before; one picked opens its page) and New chat. The
+ * composer's chip says how the agent runs, Full or Ask, on devin and claude, and switches it: to
+ * Ask at once, to Full through Prompting Time's confirmation. The picker by Send chooses the
+ * model, effort, and the size the agent compacts at (Ditto's compact AgentPicker), from the chat's
+ * next message, or starts a chat on another AI; Ditto draws how full the agent's context is beside
+ * it. A chat that keeps no choice (cursor, a custom command, or one from before) has no picker.
  */
 function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
   const chat = () => props.chat;
@@ -91,6 +119,86 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
     return picked !== null && chat().experiments.includes(picked) ? picked : (chat().experiments[0] ?? null);
   };
   const climb = () => props.store.state.chatClimb;
+
+  // The picker's models: the chat's AI's list, read when the AI changes; a stale list is read
+  // again from the CLI once a visit.
+  const [choices, setChoices] = createSignal<AgentChoices | undefined>(undefined);
+  const [loadingModels, setLoadingModels] = createSignal(false);
+  const [listError, setListError] = createSignal<string | null>(null);
+  const refreshed = new Set<Ai>();
+  const listModels = async (ai: Ai, refresh: boolean) => {
+    if (refresh) setLoadingModels(true);
+    try {
+      const listed = await props.store.chatChoices(ai, refresh);
+      setListError(null);
+      if (chat().choice?.ai === ai) setChoices(listed);
+      if (listed.stale && !refreshed.has(ai)) {
+        refreshed.add(ai);
+        void listModels(ai, true);
+      }
+    } catch (error) {
+      setListError(`Can't list ${AIS.find((known) => known.id === ai)?.label ?? ai}'s models: ${message(error)}`);
+    } finally {
+      if (refresh) setLoadingModels(false);
+    }
+  };
+  let asked: Ai | undefined;
+  createEffect(
+    () => chat().choice?.ai,
+    (ai) => {
+      if (ai === undefined || ai === asked) return;
+      asked = ai;
+      void listModels(ai, false);
+    },
+  );
+  const choose = (picked: AgentChoice) => void act("Not chosen:", "chat-choose", [JSON.stringify(picked)]);
+
+  // The past chats: the first page for the search, read again when the chat or its status
+  // changes, so the list's times and running dots keep up; Load more appends older pages.
+  const [chats, setChats] = createSignal<readonly ChatSummary[]>([]);
+  const [older, setOlder] = createSignal<string | null>(null);
+  const [listing, setListing] = createSignal(false);
+  const [historyError, setHistoryError] = createSignal<string | null>(null);
+  let query = "";
+  let listings = 0;
+  const listChats = async (more: boolean) => {
+    const number = ++listings;
+    setListing(true);
+    try {
+      const page = await props.store.chatList(query, more ? older() : null);
+      if (number !== listings) return;
+      setChats(more ? [...chats(), ...page.chats] : page.chats);
+      setOlder(page.next);
+      setHistoryError(null);
+    } catch (error) {
+      if (number === listings) setHistoryError(`Can't list the chats: ${message(error)}`);
+    } finally {
+      if (number === listings) setListing(false);
+    }
+  };
+  createEffect(
+    () => `${chat().chat_id} ${chat().chat.status}`,
+    () => void listChats(false),
+  );
+  /** Starts a chat, on `ai` when the picker chose another AI, and opens it. */
+  const startChat = async (ai?: Ai) => {
+    if (props.store.heldNow()) return;
+    setNotice(null);
+    try {
+      await props.store.newChat(ai);
+    } catch (failure) {
+      setNotice({ title: "No chat started:", why: message(failure) });
+    }
+  };
+  /** Switches the chat's level; cancelling Prompting Time's confirmation is the user's choice. */
+  const switchLevel = async (level: "full" | "ask") => {
+    setNotice(null);
+    try {
+      await props.store.chatLevel(chat().chat_id, level);
+    } catch (failure) {
+      if (!(failure instanceof CallError && failure.failure.stage === "cancelled")) setNotice({ title: "Not changed:", why: message(failure) });
+    }
+  };
   // Whether the experiment's panel is open or folded to its rail, as rememberedOpen keeps it.
   const [panelChosen, setPanelChosen] = rememberedOpen(PANEL_KEY);
   const fit = createNarrowFold(PANEL_FITS_REM);
@@ -213,8 +321,60 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
       <div class="m-hc-railed" ref={fit.observe} data-panel={!panelOpen() ? "folded" : fit.narrow() ? "cover" : "open"}>
         <section class="m-hc-chat" aria-label="Chat">
           <Show when={notice()}>{(shown) => <ErrorNotice title={shown().title}>{shown().why}</ErrorNotice>}</Show>
+          <Show when={listError() ?? historyError()}>
+            {(error) => (
+              <p class="m-error" role="status">
+                {error()}
+              </p>
+            )}
+          </Show>
           <AgentChat
             state={chat().chat}
+            placeholder="Ask for a hill climb, or about a result…"
+            header={
+              <>
+                <h2 class="m-hc-chat-heading">Chat with {agent()}</h2>
+                <ChatHistory
+                  chats={chats()}
+                  current={chat().chat_id}
+                  ais={AIS}
+                  loading={listing()}
+                  onOpen={(id) => props.store.open(`/hillclimbs/chat/${encodeURIComponent(id)}`)}
+                  onSearch={(text) => {
+                    query = text;
+                    void listChats(false);
+                  }}
+                  onMore={older() ? () => void listChats(true) : undefined}
+                />
+                <NewChatButton disabled={props.store.held()} onClick={() => void startChat()} />
+              </>
+            }
+            composerToolbar={
+              <Show when={chat().level}>
+                {(level) => (
+                  <ComposerChip icon={<ShieldIcon />} label={`Permissions: ${LEVELS[level()].word}`} title={LEVELS[level()].says} onClick={() => void switchLevel(level() === "full" ? "ask" : "full")}>
+                    {LEVELS[level()].word}
+                  </ComposerChip>
+                )}
+              </Show>
+            }
+            composerToolbarEnd={
+              <Show when={chat().choice}>
+                {(choice) => (
+                  <AgentPicker
+                    variant="compact"
+                    ais={AIS}
+                    choice={choice()}
+                    choices={choices()}
+                    budgets={CONTEXT_BUDGETS[choice().ai]}
+                    loading={loadingModels()}
+                    onChoose={choose}
+                    onNewChat={(ai) => void startChat(ai)}
+                    onRefresh={() => void listModels(choice().ai, true)}
+                  />
+                )}
+              </Show>
+            }
             renderText={(text) => <Markdown content={text()} fences={FENCES} />}
             empty={
               <EmptyState title="What do you want agents to do better?">

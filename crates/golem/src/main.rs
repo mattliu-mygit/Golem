@@ -123,13 +123,53 @@ enum Action {
     },
     /// Every chat with the hill-climb agent, newest first
     Chats,
-    /// Create a chat with the hill-climb agent, in the harness the chat_harness setting names
-    ChatNew,
-    /// A chat's messages, tool calls, approvals, and questions, its queue, and the experiments
-    /// its agent created
+    /// A page of the chats, newest activity first, for the chat's history
+    ChatList {
+        /// The most chats the page holds, 1 to 200
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+        /// The cursor of the page before, its `next`
+        #[arg(long)]
+        before: Option<String>,
+        /// Only chats whose title holds this, ignoring case
+        #[arg(long)]
+        query: Option<String>,
+    },
+    /// Create a chat with the hill-climb agent, in the harness the chat_harness setting names, or
+    /// with --ai at its CLI's default model
+    ChatNew {
+        /// devin, claude, or codex
+        #[arg(long)]
+        ai: Option<String>,
+    },
+    /// A chat's messages, tool calls, approvals, and questions, its queue, its choice and level,
+    /// and the experiments its agent created
     ChatRead {
+        #[arg(long = "item", visible_alias = "chat", value_name = "CHAT_ID")]
+        item: String,
+    },
+    /// The models and efforts the chat's picker offers for an AI; --refresh reads them from its
+    /// CLI now
+    ChatChoices {
+        /// devin, claude, or codex
+        ai: String,
+        #[arg(long)]
+        refresh: bool,
+    },
+    /// Choose a chat's model, effort, and context budget, from its next message
+    ChatChoose {
         #[arg(long = "item", value_name = "CHAT_ID")]
         item: String,
+        /// The choice as JSON, such as {"ai": "devin", "model": "swe-2-high"}
+        choice: String,
+    },
+    /// Set the level a chat's agent runs at, full or ask, and chat_level, after Prompting
+    /// Time's confirmation
+    ChatLevel {
+        #[arg(long = "item", value_name = "CHAT_ID")]
+        item: String,
+        #[arg(value_parser = ["full", "ask"])]
+        level: String,
     },
     /// Send the agent a message; the daemon runs its turn, or queues it while a turn runs
     ChatSend {
@@ -236,6 +276,9 @@ enum Action {
     GetSettings,
     /// Check and save changed settings
     SaveSettings {
+        /// With chat_level ask: the chat whose own level becomes ask too
+        #[arg(long = "item", value_name = "CHAT_ID")]
+        item: Option<String>,
         /// The changed settings as one JSON object
         changes: String,
     },
@@ -269,12 +312,13 @@ pub fn notify_runs_changed() -> Result<()> {
 
 /// The actions `prompting-time-plugin.json` marks `confirm: true`, whose last arguments are
 /// `--print` or `--expect <fingerprint>`.
-const CONFIRMED: [&str; 6] = [
+const CONFIRMED: [&str; 7] = [
     "experiment-start",
     "experiment-resume",
     "skill-install",
     "chat-approve",
     "chat-delete",
+    "chat-level",
     "sign-in",
 ];
 
@@ -346,7 +390,28 @@ fn run(action: Action, mode: Option<Mode>) -> Result<()> {
             }
         }
         Action::Chats => print_json(&chat::actions::list(&run_db)?),
-        Action::ChatNew => print_json(&chat::actions::new_chat(&run_db, &settings)?),
+        Action::ChatList {
+            limit,
+            before,
+            query,
+        } => print_json(&chat::actions::history(
+            &run_db,
+            limit,
+            before.as_deref(),
+            query.as_deref(),
+        )?),
+        Action::ChatNew { ai } => {
+            print_json(&chat::actions::new_chat(&run_db, &settings, ai.as_deref())?)
+        }
+        Action::ChatChoices { ai, refresh } => print_json(&chat::actions::choices(&ai, refresh)?),
+        Action::ChatChoose { item, choice } => {
+            print_json(&chat::actions::choose(&run_db, &item, &choice)?)
+        }
+        Action::ChatLevel { item, level } => {
+            if let Some(chat) = chat::actions::set_level(&run_db, &item, &level, &mode()?)? {
+                print_json(&chat);
+            }
+        }
         Action::ChatRead { item } => print_json(&chat::actions::read(&run_db, &item)?),
         Action::ChatSend { item, text } => print_json(&chat::actions::send(&run_db, &item, &text)?),
         Action::ChatQueueEdit { item, queue, text } => {
@@ -404,7 +469,20 @@ fn run(action: Action, mode: Option<Mode>) -> Result<()> {
         Action::SetGithubToken => eprintln!("{}", github_token::set_from_stdin()?),
         Action::GithubTokenStatus => println!("{}", github_token::status()?),
         Action::GetSettings => print_json(&settings),
-        Action::SaveSettings { changes } => print_json(&settings::save(&changes)?),
+        Action::SaveSettings { item, changes } => {
+            let parsed: Value = serde_json::from_str(&changes).unwrap_or_default();
+            // chat_level decides whether the chat's agent asks, so only the user changes it.
+            if parsed.get("chat_level").is_some() && eevee_os::agent::started_by_agent() {
+                return Err(failure::refused(
+                    "A chat's agent started this; only the user changes chat_level, in Settings \
+                     or on the chat's chip.",
+                ));
+            }
+            if let Some(item) = item {
+                chat::actions::tighten(&run_db, &item, &parsed)?;
+            }
+            print_json(&settings::save(&changes)?)
+        }
     }
     Ok(())
 }

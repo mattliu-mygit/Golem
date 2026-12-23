@@ -11,13 +11,14 @@
 //! | eevee-chat | the run database |
 //! | --- | --- |
 //! | a chat's id, 32 hex digits | `chats.chat_id`, `chat-` and 8 hex digits: the id is those 8 after 24 zeros |
-//! | settings, the chat's harness setting (`spec::Harness`) | `chats.harness` |
+//! | settings: the chat's harness setting (`spec::Harness`), its choice, and its level | `chats.harness` |
 //! | status | `chats.status`; stopping is `cancelling` |
 //! | claim, the host run that holds the chat | `chats.claim` |
 //! | session id | `chats.acp_session_id` |
 //! | queue, queue held | `chat_queue`, `chat_queue_held` |
-//! | context, the session's working folder, the approvals the turn waits on with their answers, a steer under way | the chat's `head` row: `chat_items` seq 0 |
-//! | items | `chat_items` from seq 1, each in eevee-chat's format with its kind in `kind` |
+//! | context, the session's working folder, the approvals the turn waits on with their answers, a steer under way, how full the session's context is | the chat's `head` row: `chat_items` seq 0 |
+//! | items | `chat_items` from seq 1, each in eevee-chat's format with its kind in `kind`, and `at` when it was last written |
+//! | summary, what a list of chats shows | none of its own: made from `chats.created_at` and the items each time the head is read (`summary`), so it can't disagree with them |
 //!
 //! `chat_experiments` links the experiments the chat's agent created through its
 //! `experiment_new` tool.
@@ -37,8 +38,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
-use eevee_chat::format::{Item, QueueItem, Status};
-use eevee_chat::store::{Change, Head, Step, Store, Stored, Waiting};
+use eevee_chat::format::{ContextTokens, Item, QueueItem, Status};
+use eevee_chat::store::{Change, Head, Step, Store, Stored, Summary, Waiting};
 use eevee_chat::{ChatId, Error, HostId};
 use golem_eval::canonical_json::dumps;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -135,6 +136,12 @@ pub fn make_folder(id: &str) -> std::io::Result<PathBuf> {
     Ok(workdir)
 }
 
+/// The folder of the model lists the chat's picker offers (`eevee_chat::choices`), read from
+/// each CLI and kept: `<state>/chat-choices/`.
+pub fn lists() -> PathBuf {
+    crate::state::state_dir().join("chat-choices")
+}
+
 /// Where eevee keeps the transcripts of the chat's sessions, outside the chat's folder.
 pub fn transcripts(id: &str) -> PathBuf {
     crate::state::state_dir()
@@ -175,6 +182,8 @@ struct Extra {
     waiting: Vec<Waiting>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     steering: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    context_tokens: Option<ContextTokens>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     deleting: bool,
 }
@@ -271,7 +280,8 @@ impl ChatStore {
     fn load(connection: &Connection, id: &str) -> eevee_chat::Result<Option<Loaded>> {
         let row = connection
             .query_row(
-                "SELECT harness, acp_session_id, status, claim FROM chats WHERE chat_id = ?",
+                "SELECT harness, acp_session_id, status, claim, created_at FROM chats \
+                 WHERE chat_id = ?",
                 params![id],
                 |row| {
                     Ok((
@@ -279,12 +289,13 @@ impl ChatStore {
                         row.get::<_, Option<String>>(1)?,
                         row.get::<_, String>(2)?,
                         row.get::<_, Option<String>>(3)?,
+                        row.get::<_, String>(4)?,
                     ))
                 },
             )
             .optional()
             .map_err(failed)?;
-        let Some((settings, session_id, status, claim)) = row else {
+        let Some((settings, session_id, status, claim, created_at)) = row else {
             return Ok(None);
         };
         let extra: Option<String> = connection
@@ -339,6 +350,8 @@ impl ChatStore {
                 queue_held,
                 waiting: extra.waiting,
                 steering: extra.steering,
+                summary: Some(Self::summary(connection, id, &created_at)?),
+                context_tokens: extra.context_tokens,
             },
             deleting: extra.deleting,
             status,
@@ -366,6 +379,15 @@ impl ChatStore {
                         head.session_id,
                         id
                     ],
+                )
+                .map_err(failed)?;
+        }
+        if head.settings != was.settings {
+            // A choice or a level the user changed (`Change::Choose`, `Change::Set`).
+            connection
+                .execute(
+                    "UPDATE chats SET harness = ? WHERE chat_id = ?",
+                    params![dumps(&head.settings, &SORTED), id],
                 )
                 .map_err(failed)?;
         }
@@ -402,6 +424,7 @@ impl ChatStore {
             workdir: head.workdir.clone(),
             waiting: head.waiting.clone(),
             steering: head.steering,
+            context_tokens: head.context_tokens,
             deleting,
         };
         let had = Extra {
@@ -409,6 +432,7 @@ impl ChatStore {
             workdir: was.workdir.clone(),
             waiting: was.waiting.clone(),
             steering: was.steering,
+            context_tokens: was.context_tokens,
             deleting: before.deleting,
         };
         if extra != had {
@@ -440,8 +464,8 @@ impl ChatStore {
             .map_err(failed)?;
         match found {
             Some(seq) => connection.execute(
-                "UPDATE chat_items SET json = ? WHERE chat_id = ? AND seq = ?",
-                params![text, id, seq],
+                "UPDATE chat_items SET json = ?, at = ? WHERE chat_id = ? AND seq = ?",
+                params![text, now(), id, seq],
             ),
             None => connection.execute(
                 "INSERT INTO chat_items (chat_id, seq, at, kind, json) VALUES \
@@ -452,6 +476,53 @@ impl ChatStore {
         }
         .map_err(failed)?;
         Ok(())
+    }
+
+    /// What a list of chats shows of chat `id`, made by `created_at`: its title from the first of
+    /// the user's messages that has one, how many the user sent, and its last activity, when an
+    /// item was last written, else when it was made. eevee-chat's head keeps the same as items
+    /// are added (`Change::apply`); Golem makes it from the rows instead, so the head row needs
+    /// no copy, and chats from before summaries have one too.
+    fn summary(connection: &Connection, id: &str, created_at: &str) -> eevee_chat::Result<Summary> {
+        let ms = |at: &str| {
+            at.parse::<jiff::Timestamp>()
+                .map(|at| at.as_millisecond().max(0) as u64)
+                .map_err(|e| Error::failed(format!("chat {id}'s time {at}: {e}")))
+        };
+        let started_at = ms(created_at)?;
+        let last: Option<String> = connection
+            .query_row(
+                "SELECT MAX(at) FROM chat_items WHERE chat_id = ? AND seq > 0",
+                params![id],
+                |row| row.get(0),
+            )
+            .map_err(failed)?;
+        let mut statement = connection
+            .prepare(
+                "SELECT json_extract(json, '$.text') FROM chat_items \
+                 WHERE chat_id = ? AND seq > 0 AND kind = 'user' ORDER BY seq",
+            )
+            .map_err(failed)?;
+        let texts = statement
+            .query_map(params![id], |row| row.get::<_, Option<String>>(0))
+            .map_err(failed)?;
+        let (mut title, mut messages) = (None, 0);
+        for text in texts {
+            let text = text.map_err(failed)?.unwrap_or_default();
+            messages += 1;
+            if title.is_none() {
+                title = eevee_chat::store::title(&text);
+            }
+        }
+        Ok(Summary {
+            started_at,
+            last_at: match last {
+                Some(at) => ms(&at)?.max(started_at),
+                None => started_at,
+            },
+            title,
+            messages,
+        })
     }
 
     /// The chat's items in order, in eevee-chat's format.
@@ -611,6 +682,27 @@ impl Store for ChatStore {
         Ok(active)
     }
 
+    /// Every chat but those being deleted, each with its head, made from one snapshot. A chat
+    /// whose rows can't be read is left out, as eevee-chat's contract asks.
+    fn list(&self) -> eevee_chat::Result<Vec<(ChatId, Head)>> {
+        let mut connection = self.lock();
+        let transaction = connection.transaction().map_err(failed)?;
+        let ids: Vec<String> = {
+            let mut statement = transaction
+                .prepare("SELECT chat_id FROM chats")
+                .map_err(failed)?;
+            let rows = statement.query_map([], |row| row.get(0)).map_err(failed)?;
+            rows.collect::<rusqlite::Result<_>>().map_err(failed)?
+        };
+        Ok(ids
+            .iter()
+            .filter_map(|id| {
+                let loaded = Self::load(&transaction, id).ok()??;
+                (!loaded.deleting).then_some((chat_id(id)?, loaded.head))
+            })
+            .collect())
+    }
+
     fn claim(&self, chat: &ChatId, host: &HostId) -> eevee_chat::Result<bool> {
         let id = row_id(chat).ok_or_else(|| not_found(chat))?;
         let connection = self.lock();
@@ -638,8 +730,8 @@ impl Store for ChatStore {
 /// What Golem keeps of its chats beside eevee-chat's store: the page's list, the experiments a
 /// chat's agent created, deletion, and whether a turn runs.
 impl ChatStore {
-    /// Every chat, newest first, without those being deleted.
-    pub fn list(&self) -> eevee_chat::Result<Vec<Listed>> {
+    /// Every chat, newest first, without those being deleted, for the `chats` action.
+    pub fn newest_first(&self) -> eevee_chat::Result<Vec<Listed>> {
         let connection = self.lock();
         let mut statement = connection
             .prepare(
@@ -779,6 +871,26 @@ mod tests {
     }
 
     #[test]
+    fn a_choice_and_a_set_setting_are_kept_in_the_chats_settings() {
+        let (folder, store) = store();
+        let chat = store.create(json!({"ai": "devin"}), None).unwrap();
+        let choice = eevee_chat::choice::Choice {
+            ai: eevee_chat::choices::Ai::Devin,
+            model: Some("swe-2-high".into()),
+            effort: None,
+            context_budget: Some(300_000),
+        };
+        actions::choose(&store, &chat, choice, folder.path()).unwrap();
+        actions::set_setting(&store, &chat, "level", json!("ask")).unwrap();
+        let settings = json!({"ai": "devin", "model": "swe-2-high", "context_budget": 300_000,
+                              "level": "ask"});
+        assert_eq!(store.head(&chat).unwrap().settings, settings);
+        // Another connection, as an action's, reads the same.
+        let again = ChatStore::open(&folder.path().join("runs.db")).unwrap();
+        assert_eq!(again.read(&chat).unwrap().head.settings, settings);
+    }
+
+    #[test]
     fn a_golem_id_is_an_eevee_chat_id_of_its_8_digits_and_nothing_else_is() {
         let chat = chat_id("chat-d5fdfcbb").unwrap();
         assert_eq!(chat.as_str(), "000000000000000000000000d5fdfcbb");
@@ -830,7 +942,8 @@ mod tests {
             store.delete(&held).unwrap_err().kind,
             eevee_chat::Kind::NotFound
         );
-        assert!(store.list().unwrap().is_empty());
+        assert!(store.newest_first().unwrap().is_empty());
+        assert!(Store::list(&store).unwrap().is_empty());
         let [(chat, head)] = store.active().unwrap().try_into().unwrap();
         assert_eq!((chat, head.status), (held.clone(), Status::Stopping));
         assert!(store.busy().unwrap());
