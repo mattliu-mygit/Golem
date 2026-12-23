@@ -7,6 +7,7 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
+use prompting_time_plugin::confirm::Mode;
 use serde_json::{Value, json};
 
 use super::actions::{experiment, open};
@@ -21,7 +22,7 @@ pub fn install(
     arm: &str,
     name: &str,
     label: &str,
-    flags: &confirm::Flags,
+    mode: &Mode,
 ) -> Result<Option<Value>> {
     for (flag, value) in [("--name", name), ("--label", label)] {
         if !is_id(value) {
@@ -85,8 +86,7 @@ pub fn install(
         "new": text,
     });
     let text_request = confirm::request_text(&request);
-    let what = format!("install {arm} from {id} as {name}");
-    if !confirm::confirmed("skill-install", &text_request, flags, &what)? {
+    if !confirm::confirmed("skill-install", &text_request, mode)? {
         return Ok(None);
     }
     if let Some(backup) = &backup {

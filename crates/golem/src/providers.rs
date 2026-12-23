@@ -24,6 +24,7 @@ use eevee::once::status_env;
 use golem_eval::canonical_json::{INDENTED_ASCII, dumps};
 use golem_eval::judges::cli::{ADDED_ENV, Provider};
 use jiff::{SignedDuration, Timestamp};
+use prompting_time_plugin::status::{Blocker, Dot};
 use serde_json::{Value, json};
 
 use crate::failure::Result as Outcome;
@@ -298,7 +299,7 @@ pub fn parse_time(text: &str) -> Result<Timestamp, String> {
 
 /// Status-format blockers for the providers a check in the last day found signed out, or too
 /// old for eevee to run.
-pub fn blockers(now: Timestamp) -> Result<Vec<Value>, String> {
+pub fn blockers(now: Timestamp) -> Result<Vec<Blocker>, String> {
     let check = last_check();
     let Some(checked_at) = check
         .get("checked_at")
@@ -320,17 +321,14 @@ pub fn blockers(now: Timestamp) -> Result<Vec<Value>, String> {
             "outdated" => "needs an update",
             _ => continue,
         };
-        let title = format!(
-            "{} {words}",
-            provider.get("title").and_then(Value::as_str).unwrap_or("")
-        );
-        found.push(json!({
-            "id": format!("{id}-{}", state.replace('_', "-")),
-            "title": title,
-            "dot": "error",
-            "route": "/providers",
-            "action": "check-providers",
-        }));
+        let title = provider.get("title").and_then(Value::as_str).unwrap_or("");
+        found.push(Blocker {
+            id: format!("{id}-{}", state.replace('_', "-")),
+            title: format!("{title} {words}"),
+            dot: Dot::Error,
+            route: "/providers".into(),
+            action: Some("check-providers".into()),
+        });
     }
     Ok(found)
 }

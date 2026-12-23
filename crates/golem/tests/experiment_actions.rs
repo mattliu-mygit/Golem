@@ -211,7 +211,7 @@ fn an_experiment_is_planned_through_its_problems_then_started_cancelled_and_resu
         let refused = plugin.run_with(&expect, &[("EEVEE_CHAT_AGENT", chat)]);
         assert_eq!(refused.code, 1, "{}", refused.err);
         assert!(
-            refused.err.contains("The chat's agent can't confirm"),
+            refused.err.contains("an agent started this"),
             "{}",
             refused.err
         );
@@ -683,4 +683,26 @@ fn a_provider_placement_with_no_image_is_a_problem_before_the_start() {
     assert_eq!(codes(&planned), ["invalid_eevee_config"], "{planned}");
     let message = planned["problems"][0]["message"].as_str().unwrap();
     assert!(message.contains("[golem] calls_image"), "{message}");
+}
+
+#[test]
+fn a_confirmed_action_runs_only_with_the_flag_prompting_time_adds_last() {
+    // Prompting Time adds --print or --expect last and never elsewhere, so arguments that end
+    // otherwise, or hold either flag before the end, run nothing, whatever the action's options.
+    let plugin = Plugin::new();
+    let start = ["experiment-start", "--item", "exp-none", "--revision", "1"];
+    for tail in [
+        &[][..],
+        &["--print", "--print"],
+        &["--expect=0", "--print"],
+        &["--expect", "not-a-fingerprint"],
+    ] {
+        let ran = plugin.run(&[&start[..], tail].concat());
+        assert_eq!(ran.code, 1, "{tail:?}: {}", ran.err);
+        assert!(ran.err.ends_with("nothing ran\n"), "{tail:?}: {}", ran.err);
+    }
+    // --help still explains the action.
+    let help = plugin.run(&["experiment-start", "--help"]);
+    assert_eq!(help.code, 0, "{}", help.err);
+    assert!(help.out.contains("--revision"), "{}", help.out);
 }

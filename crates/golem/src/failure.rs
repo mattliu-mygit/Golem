@@ -7,7 +7,8 @@ use std::fmt;
 pub enum Failure {
     /// The action did nothing, for the reason given (Python's `Refused`): exit 1.
     Refused(String),
-    /// A confirmed request changed after the user confirmed it (`RequestChanged`): exit 13.
+    /// A confirmed request changed after the user confirmed it: exit 13
+    /// (`prompting_time_plugin::confirm::CHANGED_EXIT`), so Prompting Time previews it again.
     RequestChanged(String),
     /// Missing or invalid settings (`ConfigurationError`): exit 2.
     Configuration(String),
@@ -26,7 +27,7 @@ impl Failure {
     pub fn exit_code(&self) -> i32 {
         match self {
             Failure::Refused(_) | Failure::Other(_) => 1,
-            Failure::RequestChanged(_) => 13,
+            Failure::RequestChanged(_) => prompting_time_plugin::confirm::CHANGED_EXIT,
             Failure::RevisionConflict(_) => 10,
             Failure::Configuration(_) => 2,
             Failure::Silent(code) => *code,

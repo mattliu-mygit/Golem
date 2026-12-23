@@ -10,6 +10,7 @@ use std::path::Path;
 
 use eevee_chat::store::{Reply, Steer};
 use eevee_chat::{ChatId, Kind, actions};
+use prompting_time_plugin::confirm::Mode;
 use serde_json::{Value, json};
 
 use super::spec::Harness;
@@ -185,7 +186,7 @@ pub fn approve(
     option: Option<&str>,
     guidance: Option<&str>,
     answers: Vec<String>,
-    flags: &confirm::Flags,
+    mode: &Mode,
 ) -> Result<Option<Value>> {
     let reply = match (option, answers.is_empty()) {
         (Some(option), true) => Reply::Option {
@@ -202,8 +203,7 @@ pub fn approve(
     };
     let (store, chat) = (open(path)?, parse(id)?);
     let text = actions::answer_text(&store, &chat, request, &reply).map_err(refusal)?;
-    let what = format!("answer the agent in chat {id}");
-    if !confirm::confirmed("chat-approve", &text, flags, &what)? {
+    if !confirm::confirmed("chat-approve", &text, mode)? {
         return Ok(None);
     }
     let fingerprint = actions::fingerprint(&text);
@@ -272,10 +272,10 @@ fn delete_request(path: &Path, store: &ChatStore, chat: &ChatId) -> Result<Value
 /// `chat-delete`, after Prompting Time's confirmation: deletes the chat's items, queue, and folder,
 /// and the link from its experiments, which stay. A chat the daemon's host holds is left for the
 /// host, which stops its turn and session first, and every action treats it as gone from now on.
-pub fn delete(path: &Path, id: &str, flags: &confirm::Flags) -> Result<()> {
+pub fn delete(path: &Path, id: &str, mode: &Mode) -> Result<()> {
     let (store, chat) = (open(path)?, parse(id)?);
     let text = confirm::request_text(&delete_request(path, &store, &chat)?);
-    if !confirm::confirmed("chat-delete", &text, flags, &format!("delete {id}"))? {
+    if !confirm::confirmed("chat-delete", &text, mode)? {
         return Ok(());
     }
     let deletion = store.delete(&chat).map_err(refusal)?;

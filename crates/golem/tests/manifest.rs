@@ -4,7 +4,7 @@
 use serde_json::Value;
 
 const MANIFEST: &str = include_str!("../../../prompting-time-plugin.json");
-const SCHEMA: &str = include_str!("../../../schemas/prompting-time-plugin.json");
+const SCHEMA: &str = prompting_time_plugin::schemas::MANIFEST;
 
 fn manifest() -> Value {
     serde_json::from_str(MANIFEST).unwrap()

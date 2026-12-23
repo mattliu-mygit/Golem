@@ -3,26 +3,22 @@
 //! chats show on its page.
 
 use jiff::Timestamp;
-use serde_json::{Value, json};
+use prompting_time_plugin::status::{Agent, Dot, Status};
 
 use crate::failure::{Failure, Result};
 use crate::providers::blockers;
 
-pub fn status(now: Timestamp) -> Result<Value> {
+pub fn status(now: Timestamp) -> Result<Status> {
     let found = blockers(now).map_err(Failure::Other)?;
     let (words, dot) = match found.as_slice() {
-        [] => ("Idle".to_string(), "idle"),
-        [one] => (
-            format!("Idle · {}", one["title"].as_str().unwrap_or_default()),
-            "error",
-        ),
-        many => (format!("Idle · {} blockers", many.len()), "error"),
+        [] => ("Idle".to_string(), Dot::Idle),
+        [one] => (format!("Idle · {}", one.title), Dot::Error),
+        many => (format!("Idle · {} blockers", many.len()), Dot::Error),
     };
-    Ok(json!({
-        "format": 2,
-        "agent": {"words": words, "dot": dot},
-        "blockers": found,
-        "items": [],
-        "truncated": false,
-    }))
+    Ok(Status::new(
+        Some(Agent { words, dot }),
+        found,
+        Vec::new(),
+        false,
+    ))
 }

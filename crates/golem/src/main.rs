@@ -23,6 +23,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use golem_eval::canonical_json::{PRINTED, dumps};
+use prompting_time_plugin::confirm::Mode;
 use serde_json::Value;
 
 use crate::failure::{Failure, Result};
@@ -31,7 +32,9 @@ use crate::failure::{Failure, Result};
 #[command(
     name = "golem",
     about = "Golem: hill-climb agent skills with experiments, as a Prompting Time plugin",
-    after_help = "Exit codes: 1 for an error, 2 for a configuration error."
+    after_help = "Exit codes: 1 for an error, 2 for a configuration error, 13 when a confirmed \
+                  request changed. A confirmed action's last arguments are --print or --expect \
+                  <fingerprint>."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -68,8 +71,6 @@ enum Action {
         /// The plan revision read
         #[arg(long)]
         revision: i64,
-        #[command(flatten)]
-        confirm: confirm::Flags,
     },
     /// An experiment's plan, progress counts, newest events, and comparison
     ExperimentStatus {
@@ -111,8 +112,6 @@ enum Action {
     ExperimentResume {
         #[arg(long = "item", value_name = "EXPERIMENT_ID")]
         item: String,
-        #[command(flatten)]
-        confirm: confirm::Flags,
     },
     /// Install a finished experiment's arm as ~/.claude/skills/<name>/SKILL.md, backing up the
     /// skill's folder first
@@ -127,8 +126,6 @@ enum Action {
         /// Names the backup: ~/.claude/skill-backups/<date>-before-<label>/
         #[arg(long)]
         label: String,
-        #[command(flatten)]
-        confirm: confirm::Flags,
     },
     /// Every chat with the hill-climb agent, newest first
     Chats,
@@ -196,8 +193,6 @@ enum Action {
         /// The question's answers, one per question in order
         #[arg(long = "answer", value_name = "TEXT")]
         answer: Vec<String>,
-        #[command(flatten)]
-        confirm: confirm::Flags,
     },
     /// Stop the agent's turn, or drop a message the daemon hasn't sent
     ChatCancel {
@@ -208,8 +203,6 @@ enum Action {
     ChatDelete {
         #[arg(long = "item", value_name = "CHAT_ID")]
         item: String,
-        #[command(flatten)]
-        confirm: confirm::Flags,
     },
     /// Run experiments and host chats until stopped (Prompting Time's start command, through
     /// bin/golem-run)
@@ -228,8 +221,6 @@ enum Action {
         /// Codex only: sign in with a one-time code entered in any browser
         #[arg(long)]
         device_auth: bool,
-        #[command(flatten)]
-        confirm: confirm::Flags,
     },
     /// Type a pasted code into the waiting sign-in
     SignInCode {
@@ -280,12 +271,32 @@ pub fn notify_runs_changed() -> Result<()> {
     )
 }
 
-fn run(action: Action) -> Result<()> {
+/// The actions `prompting-time-plugin.json` marks `confirm: true`, whose last arguments are
+/// `--print` or `--expect <fingerprint>`.
+const CONFIRMED: [&str; 6] = [
+    "experiment-start",
+    "experiment-resume",
+    "skill-install",
+    "chat-approve",
+    "chat-delete",
+    "sign-in",
+];
+
+/// Runs `action`; `mode` is the `--print` or `--expect` a confirmed action was given.
+fn run(action: Action, mode: Option<Mode>) -> Result<()> {
+    let mode = || {
+        mode.clone().ok_or_else(|| {
+            Failure::Other("a confirmed action runs with --print or --expect".into())
+        })
+    };
     let settings = settings::load()?;
     settings::apply(&settings);
     let run_db = settings::run_db_path(&settings);
     match action {
-        Action::Status => print_json(&status::status(jiff::Timestamp::now())?),
+        Action::Status => {
+            let status = status::status(jiff::Timestamp::now())?;
+            print_json(&serde_json::to_value(status).expect("a status encodes"));
+        }
         Action::Experiments => print_json(&experiments::actions::list(&run_db)?),
         Action::ExperimentNew { question } => print_json(&experiments::actions::new_experiment(
             &run_db,
@@ -300,12 +311,8 @@ fn run(action: Action) -> Result<()> {
             &item,
             plan.as_deref().zip(revision),
         )?),
-        Action::ExperimentStart {
-            item,
-            revision,
-            confirm,
-        } => {
-            if let Some(found) = experiments::actions::start(&run_db, &item, revision, &confirm)? {
+        Action::ExperimentStart { item, revision } => {
+            if let Some(found) = experiments::actions::start(&run_db, &item, revision, &mode()?)? {
                 print_json(&found);
             }
         }
@@ -327,8 +334,8 @@ fn run(action: Action) -> Result<()> {
         Action::ExperimentCancel { item } => {
             print_json(&experiments::actions::cancel(&run_db, &item)?)
         }
-        Action::ExperimentResume { item, confirm } => {
-            if let Some(found) = experiments::actions::resume(&run_db, &item, &confirm)? {
+        Action::ExperimentResume { item } => {
+            if let Some(found) = experiments::actions::resume(&run_db, &item, &mode()?)? {
                 print_json(&found);
             }
         }
@@ -337,10 +344,9 @@ fn run(action: Action) -> Result<()> {
             arm,
             name,
             label,
-            confirm,
         } => {
             if let Some(found) =
-                experiments::install::install(&run_db, &item, &arm, &name, &label, &confirm)?
+                experiments::install::install(&run_db, &item, &arm, &name, &label, &mode()?)?
             {
                 print_json(&found);
             }
@@ -368,17 +374,16 @@ fn run(action: Action) -> Result<()> {
             option,
             guide,
             answer,
-            confirm,
         } => {
             let (option, guide) = (option.as_deref(), guide.as_deref());
             let answered =
-                chat::actions::approve(&run_db, &item, &request, option, guide, answer, &confirm)?;
+                chat::actions::approve(&run_db, &item, &request, option, guide, answer, &mode()?)?;
             if let Some(chat) = answered {
                 print_json(&chat);
             }
         }
         Action::ChatCancel { item } => print_json(&chat::actions::cancel(&run_db, &item)?),
-        Action::ChatDelete { item, confirm } => chat::actions::delete(&run_db, &item, &confirm)?,
+        Action::ChatDelete { item } => chat::actions::delete(&run_db, &item, &mode()?)?,
         Action::Daemon => {
             telemetry::init(&settings);
             let code = daemon::run(&run_db)?;
@@ -395,14 +400,9 @@ fn run(action: Action) -> Result<()> {
             print_json(&check);
         }
         Action::CheckProviders => print_json(&providers::check_providers()?),
-        Action::SignIn {
-            item,
-            device_auth,
-            confirm,
-        } => {
+        Action::SignIn { item, device_auth } => {
             let text = signin::sign_in_request(&item, device_auth)?;
-            let what = format!("sign in to {}", providers::title(&item));
-            if confirm::confirmed("sign-in", &text, &confirm, &what)? {
+            if confirm::confirmed("sign-in", &text, &mode()?)? {
                 print_json(&signin::sign_in(&item, device_auth)?);
             }
         }
@@ -435,9 +435,34 @@ fn load_dotenv() {
 
 fn main() -> ExitCode {
     load_dotenv();
-    let cli = Cli::parse();
+    let Ok(mut args) = std::env::args_os()
+        .map(std::ffi::OsString::into_string)
+        .collect::<std::result::Result<Vec<String>, _>>()
+    else {
+        eprintln!("golem: an argument isn't UTF-8");
+        return ExitCode::from(2);
+    };
+    let confirm = args
+        .get(1)
+        .is_some_and(|action| CONFIRMED.contains(&action.as_str()))
+        .then(|| prompting_time_plugin::confirm::parse(&mut args));
+    let parsed = Cli::try_parse_from(&args);
+    // `--help` explains a confirmed action too, though it has no --print or --expect.
+    if let Err(error) = &parsed
+        && !error.use_stderr()
+    {
+        error.exit();
+    }
+    let mode = match confirm.transpose() {
+        Ok(mode) => mode,
+        Err(refusal) => {
+            eprintln!("{refusal}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let cli = parsed.unwrap_or_else(|error| error.exit());
     state::migrate_legacy_state_dir();
-    match run(cli.action) {
+    match run(cli.action, mode) {
         Ok(()) => ExitCode::SUCCESS,
         Err(failure) => {
             if !matches!(failure, failure::Failure::Silent(_)) {
@@ -445,5 +470,22 @@ fn main() -> ExitCode {
             }
             ExitCode::from(failure.exit_code() as u8)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_confirmed_actions_are_the_ones_the_manifest_marks() {
+        let manifest: serde_json::Value =
+            serde_json::from_str(include_str!("../../../prompting-time-plugin.json")).unwrap();
+        let mut marked: Vec<&str> = (manifest["actions"].as_array().unwrap().iter())
+            .filter(|action| action["confirm"] == true)
+            .map(|action| action["name"].as_str().unwrap())
+            .collect();
+        let mut confirmed = super::CONFIRMED.to_vec();
+        marked.sort_unstable();
+        confirmed.sort_unstable();
+        assert_eq!(confirmed, marked);
     }
 }

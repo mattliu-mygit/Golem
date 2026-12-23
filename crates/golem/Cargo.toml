@@ -36,6 +36,12 @@ eevee = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "d413efae80
 # eevee's chat layer (`chat/`), from the same rev: bump every eevee rev here and in
 # crates/eval together.
 eevee-chat = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "d413efae800fff951d7fbe864b9bec6672802931" }
+# The operating-system plumbing eevee's crates and the plugins share (the run lock, signals, the
+# time-limited runner, whole-file writes, the state folder), from the same rev.
+eevee-os = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "d413efae800fff951d7fbe864b9bec6672802931" }
+# The plugin side of Prompting Time's contract (confirm actions, status format 2, its schemas),
+# pinned at a commit whose eevee-os is the rev above.
+prompting-time-plugin = { git = "https://github.com/mattliu-mygit/prompting-time", rev = "8b6d001d53c6e0920d0768844a48b98ac6dd8980" }
 
 [dev-dependencies]
 # The store contract every eevee-chat store must pass, run over `chat::ChatStore`.

@@ -473,7 +473,7 @@ fn an_answer_runs_only_as_confirmed_and_guidance_steers_the_turn() {
         "--option",
         "allow",
     ];
-    assert_eq!(world.plugin.run(bare).code, 2);
+    assert_eq!(world.plugin.run(bare).code, 1);
     // The chat's agent can't confirm its own answer from its shell.
     let confirmed = [
         "chat-approve",
@@ -491,7 +491,7 @@ fn an_answer_runs_only_as_confirmed_and_guidance_steers_the_turn() {
         .run_with(&confirmed, &[("EEVEE_CHAT_AGENT", id.as_str())]);
     assert_eq!(by_agent.code, 1, "{}", by_agent.err);
     assert!(
-        by_agent.err.contains("The chat's agent can't confirm"),
+        by_agent.err.contains("an agent started this"),
         "{}",
         by_agent.err
     );
@@ -973,7 +973,7 @@ fn deleting_an_idle_chat_confirms_first_removes_its_rows_and_folder_and_keeps_it
     world.send(&id, "And on easy ones?");
 
     // Without --print or --expect, nothing runs.
-    assert_eq!(world.plugin.run(&["chat-delete", "--item", &id]).code, 2);
+    assert_eq!(world.plugin.run(&["chat-delete", "--item", &id]).code, 1);
     let (request, fingerprint) = print_delete(&world, &id);
     assert_eq!(
         request["summary"],

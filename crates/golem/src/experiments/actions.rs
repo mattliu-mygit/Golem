@@ -10,6 +10,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use prompting_time_plugin::confirm::Mode;
 use serde_json::{Value, json};
 
 use super::plan::Plan;
@@ -248,12 +249,7 @@ fn start_request(found: &Experiment, checked: &Checked, estimate: &cost::Estimat
 }
 
 /// `experiment-start`: hands a valid draft still at `revision` to the daemon.
-pub fn start(
-    path: &Path,
-    id: &str,
-    revision: i64,
-    flags: &confirm::Flags,
-) -> Result<Option<Value>> {
+pub fn start(path: &Path, id: &str, revision: i64, mode: &Mode) -> Result<Option<Value>> {
     let store = open(path)?;
     let found = experiment(&store, id)?;
     if found.status != "draft" {
@@ -279,7 +275,7 @@ pub fn start(
     let estimate = estimate(&store, &checked)?;
     let request = start_request(&found, &checked, &estimate);
     let text = confirm::request_text(&request);
-    if !confirm::confirmed("experiment-start", &text, flags, &format!("start {id}"))? {
+    if !confirm::confirmed("experiment-start", &text, mode)? {
         return Ok(None);
     }
     let started = store.start(id, revision).map_err(revision_conflict)?;
@@ -685,7 +681,7 @@ pub fn cancel(path: &Path, id: &str) -> Result<Value> {
 
 /// `experiment-resume`: hands a failed or cancelled experiment back to the daemon, which reruns
 /// only the calls that didn't succeed.
-pub fn resume(path: &Path, id: &str, flags: &confirm::Flags) -> Result<Option<Value>> {
+pub fn resume(path: &Path, id: &str, mode: &Mode) -> Result<Option<Value>> {
     let store = open(path)?;
     let found = experiment(&store, id)?;
     if !matches!(found.status.as_str(), "failed" | "cancelled") {
@@ -768,7 +764,7 @@ pub fn resume(path: &Path, id: &str, flags: &confirm::Flags) -> Result<Option<Va
         "cost_estimate": cost_estimate,
     });
     let text = confirm::request_text(&request);
-    if !confirm::confirmed("experiment-resume", &text, flags, &format!("resume {id}"))? {
+    if !confirm::confirmed("experiment-resume", &text, mode)? {
         return Ok(None);
     }
     let resumed = store.resume(id).map_err(refusal)?;

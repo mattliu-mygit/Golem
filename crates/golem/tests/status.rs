@@ -7,6 +7,12 @@ use serde_json::{Value, json};
 
 const MANIFEST: &str = include_str!("../../../prompting-time-plugin.json");
 
+/// Whether `status` fits Prompting Time's status format 2.
+fn fits(status: &Value) -> bool {
+    let schema: Value = serde_json::from_str(prompting_time_plugin::schemas::STATUS_V2).unwrap();
+    jsonschema::validator_for(&schema).unwrap().is_valid(status)
+}
+
 #[test]
 fn status_lists_no_items_and_fits_the_manifest() {
     let plugin = Plugin::new();
@@ -14,6 +20,7 @@ fn status_lists_no_items_and_fits_the_manifest() {
         "INSERT INTO runs (run_id, status, created_at) VALUES ('run-1', 'judging', '2026-11-05T22:00:00+00:00')",
     );
     let printed = plugin.run(&["status"]).json();
+    assert!(fits(&printed), "{printed}");
     assert_eq!(
         printed,
         json!({
@@ -47,6 +54,7 @@ fn a_recent_check_that_found_providers_signed_out_blocks_every_experiment() {
         ]),
     );
     let printed = plugin.run(&["status"]).json();
+    assert!(fits(&printed), "{printed}");
     assert_eq!(
         printed["blockers"],
         json!([

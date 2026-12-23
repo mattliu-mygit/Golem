@@ -160,9 +160,10 @@ Commands exit 2 on a configuration error and 1 on any other error.
 
 ## Prompting Time plugin
 
-- `prompting-time-plugin.json` must fit Prompting Time's manifest schema, which
-  rejects unknown keys. `schemas/prompting-time-*.json` are exact copies of
-  Prompting Time's schemas; recopy them rather than editing them.
+- The plugin side of Prompting Time's contract comes from Prompting Time's crate
+  `prompting-time-plugin`, pinned by rev: the confirmation (`confirm`), status format 2
+  (`status`), and the schemas Golem's tests check against (`schemas`).
+  `prompting-time-plugin.json` must fit its manifest schema, which rejects unknown keys.
 - Each action declares `timeout_seconds`, how long Prompting Time lets it run
   before it kills the action's process group: 120 for actions that only read or
   write local state, longer for `sign-in`. A child in a process group of its
@@ -181,7 +182,10 @@ Commands exit 2 on a configuration error and 1 on any other error.
   `XDG_STATE_HOME` at a temporary folder.
 - An action marked `confirm: true` must accept `--print`, which only saves and
   fingerprints its request, and `--expect <sha256>`, which runs only when the
-  request rebuilt now, never the saved file, still has that fingerprint. Mark
+  request rebuilt now, never the saved file, still has that fingerprint. `main` takes the
+  flag off the end of the arguments (`prompting_time_plugin::confirm::parse`) for each
+  action in its `CONFIRMED` list, which a test checks against the manifest, and refuses
+  arguments that hold either flag elsewhere. Mark
   paid, file-installing, and destructive actions confirm. Chats are the exception:
   `chat-send` and `chat-steer` start a paid agent turn without confirmation, because
   confirming every message would make the chat unusable. `chat-approve` is confirmed: an
@@ -216,7 +220,7 @@ Commands exit 2 on a configuration error and 1 on any other error.
   Prompting Time asks them to confirm. Since an agent at `full` could run `golem ... --print`
   and then `--expect` from its shell, every confirmed action refuses `--expect` (exit 1) in a
   process the chat's agent started: eevee-chat's host sets `EEVEE_CHAT_AGENT` in each session's
-  environment (`eevee_chat::started_by_agent`, checked in `confirm::confirmed`). It stops an
+  environment, which `prompting_time_plugin::confirm::confirm` checks). It stops an
   agent that tries by mistake or because a text told it to; one that unsets the variable isn't
   stopped, so it isn't a boundary.
 - A refused action prints its reason to stderr and exits 1, or 13 when a

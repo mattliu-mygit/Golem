@@ -691,6 +691,7 @@ dependencies = [
  "dotenvy",
  "eevee",
  "eevee-chat",
+ "eevee-os",
  "eevee-sandbox",
  "golem-eval",
  "hex",
@@ -702,6 +703,7 @@ dependencies = [
  "opentelemetry-http",
  "opentelemetry-otlp",
  "opentelemetry_sdk",
+ "prompting-time-plugin",
  "regex",
  "rusqlite",
  "serde",
@@ -1430,6 +1432,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "prompting-time-plugin"
+version = "0.1.0"
+source = "git+https://github.com/mattliu-mygit/prompting-time?rev=8b6d001d53c6e0920d0768844a48b98ac6dd8980#8b6d001d53c6e0920d0768844a48b98ac6dd8980"
+dependencies = [
+ "eevee-os",
+ "serde",
+ "sha2",
 ]
 
 [[package]]
