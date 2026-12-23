@@ -87,9 +87,11 @@ Golem neither reads nor writes the CoreWeave Evaluations service.
   list names: other users, pushes and gh's named GitHub writes, credentials and the Mac's
   settings, global installs, and writes to the user's keys, configs, and agent settings, installed
   skills, and Golem's state but its experiment and chat folders. At `chat_level` ask it asks in
-  the chat before anything its mode doesn't allow. A Codex, Cursor, or custom agent, which takes no
-  deny list, asks at both settings, so it pushes or reaches another machine only after the user's
-  confirmed answer. Golem's own actions run without asking on every agent. No agent can confirm a
+  the chat before anything its mode doesn't allow. A Codex agent, which takes no deny list, runs at
+  `auto` at both settings, in its workspace sandbox with the network on, so it can push (with the
+  user's git login) and reach another machine over `ssh` without asking; its `gh` writes fail when
+  the stored GitHub token is read-only. A Cursor or custom agent asks at both settings. Golem's own
+  actions run without asking on every agent. No agent can confirm a
   paid start, a resume, or an install itself; the user does those on the page. Its `gh` reads
   GitHub as the read-only token the user stored with `set-github-token` (`GH_TOKEN`); without one
   it uses the user's own login, which can write, and the daemon warns once per start.

@@ -802,7 +802,7 @@ fn a_devin_chat_runs_in_bypass_mode_with_golems_deny_list_by_default_and_warns_o
 }
 
 #[test]
-fn a_claude_chat_runs_at_full_with_the_deny_list_and_a_codex_chat_asks_both_at_high_effort() {
+fn a_claude_chat_runs_at_full_with_the_deny_list_and_a_codex_chat_at_auto_both_at_high_effort() {
     let world = World::new(json!({"chat_harness": "claude"}));
     let daemon = world.daemon();
     let claude = world.new_chat();
@@ -814,11 +814,11 @@ fn a_claude_chat_runs_at_full_with_the_deny_list_and_a_codex_chat_asks_both_at_h
     world.send(&codex, "Hello");
     world.ended(&claude, 1);
     // Codex's first input carries the skill, whose words make the stand-in ask to run a
-    // command, which waits for the user's confirmed answer.
+    // command, as it does at every level, which waits for the user's confirmed answer.
     let request = waiting(&world.wait_for(&codex, "needs_you"));
     world.answer(&codex, &request, &["--option", "accept"]);
     world.ended(&codex, 1);
-    // Golem's tool runs without asking, though the thread asks before an unapproved server's.
+    // Golem's tool runs without asking.
     world.send(
         &codex,
         r#"mcp golem experiment_new {"question": "Does more thinking help?"}"#,
@@ -846,9 +846,9 @@ fn a_claude_chat_runs_at_full_with_the_deny_list_and_a_codex_chat_asks_both_at_h
     let start = (log.iter())
         .find(|entry| entry["message"]["method"] == "thread/start")
         .unwrap_or_else(|| panic!("{log:#?}"));
-    // At the default chat_level, full, Codex asks (its untrusted policy) in its sandbox, with
-    // the network on, and Golem's server approved.
-    assert_eq!(start["message"]["params"]["approvalPolicy"], "untrusted");
+    // At the default chat_level, full, Codex runs at auto: its sandbox, with the network on,
+    // and Golem's server approved.
+    assert_eq!(start["message"]["params"]["approvalPolicy"], "on-request");
     assert_eq!(start["message"]["params"]["sandbox"], "workspace-write");
     assert_eq!(
         start["message"]["params"]["config"]["mcp_servers.golem"]["default_tools_approval_mode"],

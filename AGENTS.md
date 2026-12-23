@@ -196,11 +196,12 @@ Commands exit 2 on a configuration error and 1 on any other error.
   harmful". `full` is Devin's bypass mode with the deny list as eevee's `reject` rules
   (`DevinOptions::reject`: a hook that refuses the call and lets the turn go on, where a
   deny rule alone ends the turn with no answer), and Claude Code's bypassPermissions mode
-  with the list as `--disallowedTools`. Codex runs at `ask` (its `untrusted` approval policy) at
-  both settings, by Matt's decision of 2026-12-23: it has no rules by name, and at `auto` its
-  workspace sandbox, with the network on that the agent reads with, runs `git push` (with the
-  user's git login) and `ssh` without asking. Cursor, which has no such mode, and a custom
-  command ask too.
+  with the list as `--disallowedTools`. Codex runs at `auto`, its workspace sandbox, at both
+  settings, since it has no rules by name; with the network on that the agent reads with, it can
+  run `git push` (with the user's git login) and `ssh` without asking, and `gh` writes fail only
+  when the stored GitHub token is read-only. Matt decided on 2026-12-23 that Codex chats stay at
+  `auto` and may push rather than ask at every command. Cursor, which has no such mode, and a
+  custom command ask.
   The list is eevee-chat's (`eevee_chat::deny`) with Golem's state, of which only
   `experiments` stays writable, and the run database (`chat/spec.rs`); Golem renders it for
   Devin and Claude itself, since eevee-chat refuses a chat with its list on an agent that takes
@@ -210,7 +211,7 @@ Commands exit 2 on a configuration error and 1 on any other error.
   which run without asking at every level (on Codex because eevee-chat sets
   `approved_mcp_servers` for them), and on Devin and Claude eevee-chat's read-only commands
   (`du`, `ls`, `git status`, `gh pr view`, …), which run without asking at `ask` too; Codex takes
-  no such list and runs only the reads it trusts itself without asking. A confirmed action is
+  no such list, and its sandbox decides. A confirmed action is
   never a tool: the agent asks the user to press Start, Resume, or Install on the page, where
   Prompting Time asks them to confirm. Since an agent at `full` could run `golem ... --print`
   and then `--expect` from its shell, every confirmed action refuses `--expect` (exit 1) in a
