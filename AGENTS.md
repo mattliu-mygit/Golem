@@ -97,6 +97,23 @@ rewrites it.
 Prefer focused tests while iterating, then run all gates before declaring
 completion.
 
+## Taking a new eevee or Ditto
+
+Prompting Time and its plugins (Golem, Rotom, Whooper, Trubbish) move to the same eevee commit
+and the same Ditto version in one pass, so each lockfile has one `eevee-os` and one Ditto.
+
+- **eevee:** read `git log --oneline <old>..<new>` in rust-eevee; a subject with `!` changes
+  something Golem calls, and its message says what to do instead. Set the new rev on every eevee
+  crate in `crates/golem/Cargo.toml` (normal and dev dependencies) and `crates/eval/Cargo.toml`,
+  run `cargo update -p eevee -p eevee-sandbox -p eevee-chat -p eevee-os`, and pin
+  `prompting-time-plugin` at a Prompting Time commit whose `eevee-os` is the same rev, so
+  `Cargo.lock` holds one `eevee-os`. The chat tests' stand-in agents (`eevee::fake`) and
+  `golem-fake-provider` (`eevee_sandbox::fake::serve_main`) come with it; nothing is copied.
+- **Ditto:** read the release commits' messages in solid-ditto for breaking changes, then set
+  `solid-ditto` in `page/package.json` and run `npm install` in `page/`. The page's link to
+  Prompting Time and its fake host's protocol come from `solid-ditto/plugin-page`.
+- Then run the checks above.
+
 ## Architecture map
 
 - [`specs/DESIGN.md`](specs/DESIGN.md) — product purpose, parts, and boundaries
