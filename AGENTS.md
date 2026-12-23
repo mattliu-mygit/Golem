@@ -148,9 +148,7 @@ The entry point is `bin/golem` (the binary `libexec/golem`). Use command
   experiments stay, unlinked. `mcp` serves the agent Golem's tools (`chat/tools.rs`), which the
   agent's CLI starts: `experiment_new`, which links the experiment to the chat, and the plan,
   status, results, and view actions; never a confirmed action. Chat tests run eevee's stand-in
-  agents, copied into `crates/golem/tests/fixtures` (`acp-agent`, `claude-session`,
-  `codex-app-server` with `codex-app/`) from rust-eevee's `crates/eevee/tests/fixtures` at the
-  pinned rev; copy them again when a bump changes them
+  agents, from `eevee::fake` (a dev-dependency on `eevee` with its `fake` feature)
 - `set-github-token` and `github-token-status`, which the user runs by hand: the chat agent's
   read-only GitHub token in the Keychain (`github_token.rs`), which each chat's session gets as
   `GH_TOKEN`. Tests put the stand-in `crates/golem/tests/fixtures/fake-security`

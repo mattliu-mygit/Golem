@@ -1,9 +1,7 @@
 //! The chat end to end, through the binary and the daemon, which runs eevee-chat's host: the
-//! agents are eevee's stand-ins on the daemon's `PATH`, copied from rust-eevee's
-//! `crates/eevee/tests/fixtures` at the rev Golem pins (`acp-agent` as `devin` and, with
-//! `--cursor`, Cursor's `agent`; `claude-session` as `claude`; `codex-app-server`, with
-//! `codex-app/model_list.jsonl`, as `codex`), each logging what it saw to `agent-log.jsonl` in
-//! the chat's folder. A message streams the agent's reply and tool steps; an approval waits for
+//! agents are eevee's stand-ins (`eevee::fake`) on the daemon's `PATH` (`acp-agent` as `devin`
+//! and, with `--cursor`, Cursor's `agent`; `claude-session` as `claude`; `codex-app-server` as
+//! `codex`), each logging what it saw to `agent-log.jsonl` in the chat's folder. A message streams the agent's reply and tool steps; an approval waits for
 //! the answer Prompting Time confirmed (`chat-approve --print`, then `--expect`); after a daemon
 //! restart, and for a chat an earlier Golem wrote, the next message resumes the chat's session.
 //! A message sent during a turn waits in the queue, where it can be edited or removed, and runs
@@ -23,7 +21,6 @@ use std::time::{Duration, Instant};
 use common::Plugin;
 use serde_json::{Value, json};
 
-const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
 /// The stand-in for macOS's `security` every daemon here finds first, so no chat reads the user's
 /// Keychain.
 const FAKE_SECURITY: &str = include_str!("fixtures/fake-security");
@@ -57,35 +54,10 @@ impl World {
     fn new(settings: Value) -> World {
         let plugin = Plugin::new();
         plugin.write_state("settings.json", &settings);
-        let python = python().display().to_string();
-        let stand_in = |version: &str, fixture: &str, flags: &str| {
-            format!(
-                "#!/bin/sh\n[ \"$1\" = --version ] && echo '{version}' && exit 0\n\
-                 exec '{python}' '{FIXTURES}/{fixture}'{flags} \"$@\"\n"
-            )
-        };
-        common::fake_bin(
-            plugin.folder.path(),
-            &[
-                (
-                    "devin",
-                    &stand_in("devin 3000.11.234 (0a1b2c3)", "acp-agent", ""),
-                ),
-                (
-                    "agent",
-                    &stand_in("2026.12.04-0a1b2c3", "acp-agent", " --cursor"),
-                ),
-                (
-                    "claude",
-                    &stand_in("2.1.314 (Claude Code)", "claude-session", ""),
-                ),
-                (
-                    "codex",
-                    &stand_in("codex-cli 0.162.1", "codex-app-server", ""),
-                ),
-                ("security", FAKE_SECURITY),
-            ],
-        );
+        let stand_ins = eevee::fake::stand_ins(&plugin.folder.path().join("stand-ins")).unwrap();
+        let bin = plugin.folder.path().join("bin");
+        stand_ins.install(&bin, &python()).unwrap();
+        common::fake_bin(plugin.folder.path(), &[("security", FAKE_SECURITY)]);
         World {
             plugin,
             daemons: RefCell::default(),

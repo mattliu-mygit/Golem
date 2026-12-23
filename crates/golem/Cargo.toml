@@ -44,6 +44,8 @@ eevee-os = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "d413efa
 prompting-time-plugin = { git = "https://github.com/mattliu-mygit/prompting-time", rev = "8b6d001d53c6e0920d0768844a48b98ac6dd8980" }
 
 [dev-dependencies]
+# eevee's stand-in CLIs (`eevee::fake`), which the chat tests run as the agents.
+eevee = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "d413efae800fff951d7fbe864b9bec6672802931", features = ["fake"] }
 # The store contract every eevee-chat store must pass, run over `chat::ChatStore`.
 eevee-chat = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "d413efae800fff951d7fbe864b9bec6672802931", features = ["contract"] }
 opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["trace", "testing"] }
