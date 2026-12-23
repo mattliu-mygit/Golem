@@ -124,9 +124,9 @@ still applies to them; you answer in the chat, and Prompting Time asks you to co
 since it lets the agent run what it asked to. Golem's own actions, as the agent's tools, run
 without asking on every agent, and read-only commands such as `ls`, `git status`, and
 `gh pr view` run without asking on devin and claude. A new devin or claude chat keeps the
-setting as its own level; the chip in the chat's composer switches that chat's level, and
-`chat_level` with it, from the chat's next message: to Ask at once, and to Full after Prompting
-Time asks you to confirm. A chat made before chats kept a level runs at the setting when its agent
+setting as its own level. Saving Ask, in Settings or with the chip in a chat's composer, makes
+every chat ask from its next message; saving Full in Settings changes only new chats, and the
+chip takes its own chat to Full after Prompting Time asks you to confirm. A chat made before chats kept a level runs at the setting when its agent
 next starts.
 
 The devin and claude agents are refused, at every level; a codex chat isn't, and cursor and a

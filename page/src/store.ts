@@ -344,12 +344,12 @@ export function createPageStore(link: HostLink) {
     /** The models `ai` offers the chat's picker; `refresh` reads them from its CLI now. */
     chatChoices: (ai: Ai, refresh: boolean) => call("chat-choices", [ai, ...(refresh ? ["--refresh"] : [])]) as Promise<AgentChoices>,
     /** Switches how the chat's agent runs, from its next message: to full through chat-level, which
-     * Prompting Time confirms, and to ask at once through save-settings. Both set chat_level too.
-     * Reads the chat again after it, failed or not. */
+     * Prompting Time confirms, and to ask at once through save-settings, which makes every chat
+     * ask. Both set chat_level too. Reads the chat again after it, failed or not. */
     chatLevel: async (chatId: string, level: "full" | "ask") => {
       try {
         if (level === "full") await call("chat-level", ["--item", chatId, "full"]);
-        else await call("save-settings", ["--item", chatId, JSON.stringify({ chat_level: "ask" })]);
+        else await call("save-settings", [JSON.stringify({ chat_level: "ask" })]);
       } finally {
         await readPlace();
       }

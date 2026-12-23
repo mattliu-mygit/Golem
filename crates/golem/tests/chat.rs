@@ -1186,19 +1186,33 @@ fn chat_level_confirms_going_to_full_and_the_chip_goes_to_ask_from_the_chats_nex
     world.send(&id, "Again");
     world.ended(&id, 2);
 
-    // The chip goes to ask without a confirmation; going to full that way is refused, as is
-    // chat_level from a process a chat's agent started.
-    let loosen = world
-        .plugin
-        .run(&["save-settings", "--item", &id, r#"{"chat_level": "full"}"#]);
-    assert_eq!(loosen.code, 1, "{}", loosen.err);
+    // Saving full in Settings changes new chats only; saving ask, as the chip does without a
+    // confirmation, makes every chat at full ask. chat_level from a process a chat's agent
+    // started is refused.
+    let other = world.new_chat();
+    assert_eq!(world.read(&other)["level"], "full");
+    world.act(&["save-settings", r#"{"chat_level": "ask"}"#]);
+    world.act(&["save-settings", r#"{"chat_level": "full"}"#]);
+    assert_eq!(world.read(&other)["level"], "ask");
+    assert_eq!(world.read(&id)["level"], "ask");
+    world.act(&[
+        "chat-level",
+        "--item",
+        &id,
+        "full",
+        "--expect",
+        &world
+            .plugin
+            .run(&["chat-level", "--item", &id, "full", "--print"])
+            .fingerprint(),
+    ]);
     let agent = world.plugin.run_with(
         &["save-settings", r#"{"chat_level": "ask"}"#],
         &[("EEVEE_CHAT_AGENT", "0123456789abcdef0123456789abcdef")],
     );
     assert_eq!(agent.code, 1, "{}", agent.err);
     assert_eq!(world.act(&["get-settings"])["chat_level"], "full");
-    world.act(&["save-settings", "--item", &id, r#"{"chat_level": "ask"}"#]);
+    world.act(&["save-settings", r#"{"chat_level": "ask"}"#]);
     assert_eq!(world.read(&id)["level"], "ask");
     assert_eq!(world.act(&["get-settings"])["chat_level"], "ask");
     world.send(&id, "Once more");

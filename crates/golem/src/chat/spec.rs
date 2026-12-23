@@ -30,10 +30,11 @@
 //!
 //! `chat_level`, `full` (the default) or `ask`, chooses whether the agent asks the user before
 //! what its mode needs permission for (`Harness::level`). A new chat on devin or claude keeps it
-//! as its own `level`, which the chat's chip changes (`chat-level`, confirmed going to full;
-//! `save-settings --item` going to ask), and the session opens again with it, resuming, at the
-//! chat's next message (`eevee_chat::actions::set_setting`); a chat without one, from before,
-//! runs at `chat_level`. At `full` Devin runs in its bypass
+//! as its own `level`, which the chat's chip changes (`chat-level`, confirmed, going to full);
+//! saving `chat_level` ask, from Settings or the chip, makes every chat ask
+//! (`actions::tighten_all`). The session opens again with the new level, resuming, at the chat's
+//! next message (`eevee_chat::actions::set_setting`); a chat without one, from before, runs at
+//! `chat_level`. At `full` Devin runs in its bypass
 //! mode and Claude in bypassPermissions, each with Golem's deny list. Codex runs at `auto` (its
 //! workspace-write sandbox, `on-request` approval policy) at both: it has no rules that deny a
 //! command by name, so with the network on, which the agent reads GitHub and downloads with, it

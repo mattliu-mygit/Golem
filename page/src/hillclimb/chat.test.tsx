@@ -344,7 +344,7 @@ describe("a chat's header and composer", () => {
     const host = renderWithFakeHost({ confirm, openOnReady: "/hillclimbs/chat/chat-000ask1" });
     fireEvent.click(await screen.findByRole("button", { name: "Permissions: Full" }));
     expect(await screen.findByRole("button", { name: "Permissions: Ask" })).toBeInTheDocument();
-    expect(host.calls()).toContainEqual(["save-settings", "--item", "chat-000ask1", '{"chat_level":"ask"}']);
+    expect(host.calls()).toContainEqual(["save-settings", '{"chat_level":"ask"}']);
     expect(confirm).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Permissions: Ask" }));
     expect(await screen.findByRole("button", { name: "Permissions: Full" })).toBeInTheDocument();

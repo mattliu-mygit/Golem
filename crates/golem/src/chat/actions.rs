@@ -218,10 +218,13 @@ fn level_request(store: &ChatStore, chat: &ChatId, level: Level) -> Result<Strin
         }
     };
     let word = level_word(level);
+    let (which, whose) = match level {
+        Level::Full => (format!("chat {}", listed.id), "the chat's"),
+        _ => ("every chat".to_string(), "each chat's"),
+    };
     Ok(format!(
-        "Run chat {} at {word}, and new chats too (chat_level = \"{word}\")\n  {does}\n  it \
-         applies from the chat's next message\n",
-        listed.id
+        "Run {which} at {word}, and new chats too (chat_level = \"{word}\")\n  {does}\n  it \
+         applies from {whose} next message\n"
     ))
 }
 
@@ -233,9 +236,10 @@ fn parse_level(level: &str) -> Result<Level> {
     }
 }
 
-/// `chat-level <full|ask>`, which Prompting Time confirms, as the chat's chip switches it: sets
-/// `chat_level`, which new chats start at, and the chat's own level, which its session opens
-/// again with, resuming, at its next message (`eevee_chat::actions::set_setting`). Going to full
+/// `chat-level <full|ask>`, which Prompting Time confirms, as the chat's chip goes to full: sets
+/// `chat_level`, which new chats start at, and the chat's own level, or with ask every chat's
+/// ([`tighten_all`]), which its session opens again with, resuming, at its next message
+/// (`eevee_chat::actions::set_setting`). Going to full
 /// lets the agent run without asking, so `--expect` is refused in a process the chat's agent
 /// started (`confirm::confirmed`). Refused on a harness whose level Golem doesn't change.
 pub fn set_level(path: &Path, id: &str, level: &str, mode: &Mode) -> Result<Option<Value>> {
@@ -246,32 +250,30 @@ pub fn set_level(path: &Path, id: &str, level: &str, mode: &Mode) -> Result<Opti
         return Ok(None);
     }
     crate::settings::save(&json!({"chat_level": level_word(level)}).to_string())?;
-    level_of_chat(&store, &chat, level)?;
+    match level {
+        Level::Full => level_of_chat(&store, &chat, level)?,
+        _ => tighten_all(path)?,
+    }
     let _ = crate::notify_runs_changed();
     view(&store, &chat).map(Some)
 }
 
-/// `save-settings --item <chat>` with `chat_level = "ask"`, as the chat's chip goes to ask
-/// without a confirmation: the chat's own level becomes ask too. Going to full that way is
-/// refused; it is `chat-level`, which Prompting Time confirms.
-pub fn tighten(path: &Path, id: &str, changes: &Value) -> Result<()> {
-    match changes
-        .get("chat_level")
-        .and_then(Value::as_str)
-        .map(str::trim)
-    {
-        Some("ask") => {}
-        Some(_) => {
-            return Err(refused(
-                "A chat goes to full through chat-level, which Prompting Time asks you to \
-                 confirm; nothing was saved.",
-            ));
+/// `save-settings` with `chat_level = "ask"`, from Settings or the chat's chip: every chat at
+/// full asks too, from its next message, so one switch makes every agent ask. Going to full that
+/// way changes only new chats; a chat goes to full through `chat-level`, which Prompting Time
+/// confirms. A chat deleted meanwhile is skipped.
+pub fn tighten_all(path: &Path) -> Result<()> {
+    use eevee_chat::store::Store;
+    let store = open(path)?;
+    for (chat, head) in Store::list(&store).map_err(refusal)? {
+        if level_of(&head.settings) == Some("full") {
+            match level_of_chat(&store, &chat, Level::Ask) {
+                Err(Failure::Refused(_)) => {}
+                done => done?,
+            }
         }
-        None => return Err(refused("save-settings --item changes only chat_level.")),
     }
-    let (store, chat) = (open(path)?, parse(id)?);
-    level_request(&store, &chat, Level::Ask)?;
-    level_of_chat(&store, &chat, Level::Ask)
+    Ok(())
 }
 
 /// Makes `level` the chat's own, from its next message.

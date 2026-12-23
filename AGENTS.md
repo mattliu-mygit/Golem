@@ -160,8 +160,8 @@ The entry point is `bin/golem` (the binary `libexec/golem`). Use command
   turn and runs its message next; `chat-cancel` stops it and holds the queue. `chat-list` pages the
   chats for the chat's history (eevee-chat's list, with Golem's ids; each head's summary is made
   from the rows, not kept); `chat-choices` and `chat-choose` are the picker's models and the chat's
-  choice of them; `chat-level` (confirmed) and `save-settings --item` with ask switch the chat's
-  own level from its next message (eevee-chat's `set_setting`). `chat-approve` (confirmed) answers
+  choice of them; `chat-level` (confirmed) takes a chat to full and `save-settings` with
+  `chat_level` ask takes every chat to ask, from its next message (eevee-chat's `set_setting`). `chat-approve` (confirmed) answers
   what the agent waits on. `chat-delete` (confirmed) deletes a chat no host holds at once and
   marks a held one deleting, and the host stops its turn and session before deleting it;
   experiments stay, unlinked. `mcp` serves the agent Golem's tools (`chat/tools.rs`), which the
@@ -217,8 +217,9 @@ Commands exit 2 on a configuration error and 1 on any other error.
   takes from the `chat_level` setting (a chat from before runs at the setting): `full`, the
   default, where nothing asks and the deny list is all that stops it, or `ask`, where it asks in
   the chat before anything its mode doesn't allow. Going to `full` on a chat is `chat-level`,
-  confirmed; going to `ask` may skip the confirmation (`save-settings --item`, which refuses
-  `full`), and `save-settings` refuses `chat_level` from a process the chat's agent started.
+  confirmed; saving `chat_level` full in Settings changes only new chats, and saving ask, with no
+  confirmation, makes every chat ask. `save-settings` refuses `chat_level` from a process the
+  chat's agent started.
 - The chat's agent runs at `full` by default because Matt approved it as Whooper's
   reviews and fixes do (Whooper ruling W11): "probably never ask unless it's
   harmful". `full` is Devin's bypass mode with the deny list as eevee's `reject` rules

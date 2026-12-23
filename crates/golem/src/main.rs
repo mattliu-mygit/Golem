@@ -276,9 +276,6 @@ enum Action {
     GetSettings,
     /// Check and save changed settings
     SaveSettings {
-        /// With chat_level ask: the chat whose own level becomes ask too
-        #[arg(long = "item", value_name = "CHAT_ID")]
-        item: Option<String>,
         /// The changed settings as one JSON object
         changes: String,
     },
@@ -469,7 +466,7 @@ fn run(action: Action, mode: Option<Mode>) -> Result<()> {
         Action::SetGithubToken => eprintln!("{}", github_token::set_from_stdin()?),
         Action::GithubTokenStatus => println!("{}", github_token::status()?),
         Action::GetSettings => print_json(&settings),
-        Action::SaveSettings { item, changes } => {
+        Action::SaveSettings { changes } => {
             let parsed: Value = serde_json::from_str(&changes).unwrap_or_default();
             // chat_level decides whether the chat's agent asks, so only the user changes it.
             if parsed.get("chat_level").is_some() && eevee_os::agent::started_by_agent() {
@@ -478,10 +475,13 @@ fn run(action: Action, mode: Option<Mode>) -> Result<()> {
                      or on the chat's chip.",
                 ));
             }
-            if let Some(item) = item {
-                chat::actions::tighten(&run_db, &item, &parsed)?;
+            let saved = settings::save(&changes)?;
+            if parsed.get("chat_level").is_some()
+                && chat::spec::chosen_level(&saved) == Ok(eevee::spec::Level::Ask)
+            {
+                chat::actions::tighten_all(&run_db)?;
             }
-            print_json(&settings::save(&changes)?)
+            print_json(&saved)
         }
     }
     Ok(())

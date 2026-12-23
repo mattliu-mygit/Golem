@@ -37,11 +37,11 @@ const AIS = [
 const LEVELS = {
   full: {
     word: "Full",
-    says: "Full: nothing asks; Golem's deny list is all that stops the agent. Click to have it ask first. It applies from the chat's next message, and new chats start at it.",
+    says: "Full: nothing asks; Golem's deny list is all that stops the agent. Click to have every chat's agent ask first, from its next message; new chats start at it too.",
   },
   ask: {
     word: "Ask",
-    says: "Ask: the agent runs Golem's tools and read-only commands on its own and asks you in the chat before anything else. Click to let it run on its own, which Prompting Time asks you to confirm. It applies from the chat's next message, and new chats start at it.",
+    says: "Ask: the agent runs Golem's tools and read-only commands on its own and asks you in the chat before anything else. Click to let this chat's agent run on its own, which Prompting Time asks you to confirm. It applies from the chat's next message, and new chats start at it.",
   },
 } as const;
 
@@ -89,7 +89,7 @@ export function ChatPage(props: { store: PageStore; chatId: string }) {
  * The chat's own header holds the past chats (Ditto's ChatHistory over `chat-list`, searching
  * with --query and loading more with --before; one picked opens its page) and New chat. The
  * composer's chip says how the agent runs, Full or Ask, on devin and claude, and switches it: to
- * Ask at once, to Full through Prompting Time's confirmation. The picker by Send chooses the
+ * Ask at once, with every other chat, to Full through Prompting Time's confirmation. The picker by Send chooses the
  * model, effort, and the size the agent compacts at (Ditto's compact AgentPicker), from the chat's
  * next message, or starts a chat on another AI; Ditto draws how full the agent's context is beside
  * it. A chat that keeps no choice (cursor, a custom command, or one from before) has no picker.
