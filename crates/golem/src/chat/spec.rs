@@ -1,0 +1,673 @@
+//! What each chat's session runs: the agent the `chat_harness` setting chose when the chat was
+//! made, at the level `chat_level` gives it, with Golem's deny list, in the chat's folder; and
+//! the config eevee-chat's host in the daemon runs every chat with (`config`).
+//!
+//! ```json
+//! {"chat_harness": "devin"}
+//! {"chat_harness": "cursor", "chat_harness_model": "gemini-4-neon-high"}
+//! {"chat_harness": "custom", "chat_harness_command": ["my-agent", "--acp"]}
+//! ```
+//!
+//! The presets are eevee's own sessions of each CLI: Devin's and Cursor's over ACP (`devin acp`,
+//! Cursor's `agent acp`), Claude Code's print mode, and Codex's app-server. `chat_harness_model`
+//! picks the devin or cursor preset's model, whose name carries its effort (such as
+//! `swe-2-high`); Claude and Codex run their default model at high effort. A custom command is
+//! any program that speaks ACP over stdio, with the variables it adds. A chat keeps the harness
+//! it was made with, as the chat's settings (`Harness::setting`), since a session resumes only
+//! in the agent that started it. A chat made when the claude and codex presets ran npm's ACP
+//! adapters keeps the adapter's session id, which eevee's own session resumes only if its CLI
+//! takes it as its own; one it can't resume goes on in a new session, with a note saying the
+//! earlier messages are gone (eevee-chat's host).
+//!
+//! `chat_level`, `full` (the default) or `ask`, chooses whether the agent asks the user before
+//! what its mode needs permission for (`Harness::level`): at `full` Devin runs in its bypass
+//! mode and Claude in bypassPermissions, each with Golem's deny list; Codex runs at `auto`, its
+//! workspace sandbox, since it has no rules that deny a command by name; Cursor, which has no
+//! such mode, and a custom command, whose modes Golem can't know, ask. An approval waits in the
+//! chat for the user's answer, which Prompting Time confirms (`chat-approve`).
+//!
+//! The deny list is eevee-chat's (`eevee_chat::deny`) with Golem's state folder, of which only
+//! `experiments` stays writable, plus the run database, where the chats and their answers are
+//! when it lies outside the state folder. eevee-chat refuses its list to an agent that takes no
+//! rules (Cursor, a custom command), so Golem renders the rules for Devin and Claude itself rather
+//! than through the host's config; Cursor and a custom command run at `ask` without it, as they
+//! always have. The chat's own folder,
+//! in `<state>/chats/`, is refused to the agent's file tools too, since eevee-chat keeps answers
+//! there in a file store; the agent writes datasets and skills in its experiments' folders.
+//!
+//! The agent works with its own tools, login, and the daemon's environment (without Devin
+//! Desktop's ACP_BACKEND and WINDSURF_EXT_HOST_PID, as Whooper runs Devin), passed as the spec's
+//! `additions.env` over eevee's minimal environment: it is the user's agent, which builds
+//! datasets with `gh` and its own tools. A read-only GitHub token stored with `set-github-token`
+//! goes in as `GH_TOKEN`, so its `gh` reads with that token rather than the user's login; without
+//! one, the daemon warns once per start, and one it can't read stops the chat's turn. Golem's
+//! actions reach the agent as tools (`super::tools`), which every preset runs without asking,
+//! and the read-only commands of eevee-chat's preset (`du`, `ls`, `git status`, `gh pr view`, …)
+//! run without asking at `ask` too. eevee keeps each session's transcript in
+//! `<state>/chats/.transcripts/<id>/`, deleted with the chat.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use eevee::spec::{
+    Additions, Agent, ClaudeOptions, CodexOptions, CursorOptions, DevinOptions, Effort, Level,
+    Login, Placement, Profile, RunSpec, Settings,
+};
+use eevee_chat::tools::ToolServer;
+use eevee_chat::{ChatConfig, ChatId, deny};
+use serde_json::{Value, json};
+
+use super::{folder, row_id, transcripts};
+
+/// The harness when the setting is missing.
+pub const DEFAULT: &str = "devin";
+const PRESETS: [&str; 4] = ["devin", "claude", "codex", "cursor"];
+/// The presets whose model the settings choose; the others run their CLI's default.
+const MODEL_PRESETS: [&str; 2] = ["devin", "cursor"];
+const SHAPE: &str = "devin, claude, codex, cursor, or custom";
+
+/// How many chats hold a session at once. A chat with a message waiting while all of them run a
+/// turn waits for one to end; an idle one gives its session up for it.
+const CONCURRENCY: usize = 4;
+/// What a new session's first prompt carries before the user's text.
+const SKILL: &str = include_str!("../../../../skills/hill-climb/SKILL.md");
+/// How to write a chart in a reply, after the skill. A copy of solid-ditto's `AGENT_GUIDE`
+/// (`solid-ditto/viz`), which the page's chat draws with; copy it again when the page moves to
+/// a solid-ditto whose view format changed.
+const VIEW_GUIDE: &str = include_str!("view_guide.md");
+/// The daemon's variables the agent doesn't get.
+const WITHHELD: [&str; 3] = ["ACP_BACKEND", "WINDSURF_EXT_HOST_PID", "HOME"];
+/// What SQLite and the daemon keep beside the run database.
+const DB_SUFFIXES: [&str; 5] = ["", "-wal", "-shm", "-journal", ".daemon-lock"];
+
+/// The level the `chat_level` setting chooses: full when it is missing.
+pub fn chosen_level(settings: &Value) -> Result<Level, String> {
+    match settings
+        .get("chat_level")
+        .and_then(Value::as_str)
+        .map(str::trim)
+    {
+        None | Some("" | "full") => Ok(Level::Full),
+        Some("ask") => Ok(Level::Ask),
+        Some(_) => Err("chat_level must be full or ask".into()),
+    }
+}
+
+/// The agent a chat runs.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Harness {
+    /// One of `PRESETS`, with the model the settings chose for a preset that takes one.
+    Preset {
+        name: &'static str,
+        model: Option<String>,
+    },
+    /// A program that speaks ACP, its arguments, and the variables added to its environment.
+    Custom {
+        command: Vec<String>,
+        env: BTreeMap<String, String>,
+    },
+}
+
+impl Harness {
+    /// The preset `name`, running `model` when it is a preset that takes one.
+    fn preset(name: &str, model: Option<&str>) -> Result<Harness, String> {
+        let name = name.trim();
+        let name = *PRESETS
+            .iter()
+            .find(|preset| **preset == name)
+            .ok_or_else(|| format!("chat_harness must be {SHAPE}; {name} is none"))?;
+        let model = model
+            .map(str::trim)
+            .filter(|model| !model.is_empty() && MODEL_PRESETS.contains(&name));
+        Ok(Harness::Preset {
+            name,
+            model: model.map(str::to_string),
+        })
+    }
+
+    /// The harness a chat's settings hold; the error starts with the setting's name.
+    pub fn from_setting(value: &Value) -> Result<Harness, String> {
+        match value {
+            Value::String(name) => Harness::preset(name, None),
+            Value::Object(fields) if fields.contains_key("preset") => {
+                if let Some(key) = fields
+                    .keys()
+                    .find(|key| *key != "preset" && *key != "model")
+                {
+                    return Err(format!("chat_harness.{key} is not one of preset and model"));
+                }
+                let name = fields["preset"]
+                    .as_str()
+                    .ok_or("chat_harness.preset must be a preset's name")?;
+                let model = match fields.get("model") {
+                    None | Some(Value::Null) => None,
+                    Some(Value::String(model)) => Some(model.as_str()),
+                    Some(_) => return Err("chat_harness.model must be text".into()),
+                };
+                Harness::preset(name, model)
+            }
+            Value::Object(fields) => {
+                if let Some(key) = fields.keys().find(|key| *key != "command" && *key != "env") {
+                    return Err(format!("chat_harness.{key} is not one of command and env"));
+                }
+                let command = fields
+                    .get("command")
+                    .and_then(Value::as_array)
+                    .and_then(|words| {
+                        words
+                            .iter()
+                            .map(|word| word.as_str().map(str::to_string))
+                            .collect::<Option<Vec<_>>>()
+                    })
+                    .filter(|words| words.first().is_some_and(|program| !program.trim().is_empty()))
+                    .ok_or("chat_harness.command must be a program and its arguments, as a list of text")?;
+                let env = match fields.get("env") {
+                    None => BTreeMap::new(),
+                    Some(Value::Object(vars)) => vars
+                        .iter()
+                        .map(|(name, value)| {
+                            value.as_str().map(|text| (name.clone(), text.to_string()))
+                        })
+                        .collect::<Option<_>>()
+                        .ok_or("chat_harness.env must map each variable's name to text")?,
+                    Some(_) => {
+                        return Err("chat_harness.env must map each variable's name to text".into());
+                    }
+                };
+                Ok(Harness::Custom { command, env })
+            }
+            _ => Err(format!("chat_harness must be {SHAPE}")),
+        }
+    }
+
+    /// The harness the settings choose: the `chat_harness` preset, else devin, with the
+    /// `chat_harness_model` model when the preset takes one; `custom` runs
+    /// `chat_harness_command`.
+    pub fn from_settings(settings: &Value) -> Result<Harness, String> {
+        let model = settings.get("chat_harness_model").and_then(Value::as_str);
+        match settings
+            .get("chat_harness")
+            .and_then(Value::as_str)
+            .map(str::trim)
+        {
+            None | Some("") => Harness::preset(DEFAULT, model),
+            Some("custom") => {
+                let command = settings
+                    .get("chat_harness_command")
+                    .cloned()
+                    .unwrap_or(json!([]));
+                Harness::from_setting(&json!({"command": command}))
+                    .map_err(|_| "chat_harness_command must be the custom agent's program and its arguments, one per line".to_string())
+            }
+            Some(name) => Harness::preset(name, model),
+        }
+    }
+
+    /// The preset's name, or "custom".
+    pub fn name(&self) -> &str {
+        match self {
+            Harness::Preset { name, .. } => name,
+            Harness::Custom { .. } => "custom",
+        }
+    }
+
+    /// The setting a chat keeps: the preset's name, the preset and its model, or the command and
+    /// its environment.
+    pub fn setting(&self) -> Value {
+        match self {
+            Harness::Preset { name, model: None } => json!(name),
+            Harness::Preset {
+                name,
+                model: Some(model),
+            } => json!({"preset": name, "model": model}),
+            Harness::Custom { command, env } => json!({"command": command, "env": env}),
+        }
+    }
+
+    /// The level the agent runs at when the user chose `chosen`: chosen on devin and claude,
+    /// which take Golem's deny list; auto, its sandbox, on codex; ask on cursor, which has no
+    /// mode for full, and a custom command, which runs in its own default mode.
+    pub fn level(&self, chosen: Level) -> Level {
+        match self.name() {
+            "devin" | "claude" => chosen,
+            "codex" => Level::Auto,
+            _ => Level::Ask,
+        }
+    }
+
+    /// The agent eevee runs, with the deny rules `rules` renders for Devin and Claude.
+    fn agent(&self, rules: &Rules) -> Result<Agent, String> {
+        Ok(match self {
+            Harness::Preset {
+                name: "devin",
+                model,
+            } => Agent::Devin {
+                model: model.clone(),
+                options: DevinOptions {
+                    reject: rules.devin()?,
+                    ..DevinOptions::default()
+                },
+            },
+            Harness::Preset { name: "claude", .. } => Agent::Claude {
+                model: None,
+                options: ClaudeOptions {
+                    disallowed_tools: rules.claude()?,
+                    partial_messages: true,
+                    ..ClaudeOptions::default()
+                },
+            },
+            Harness::Preset { name: "codex", .. } => Agent::Codex {
+                model: None,
+                options: CodexOptions::default(),
+            },
+            Harness::Preset { model, .. } => Agent::Cursor {
+                model: model.clone(),
+                options: CursorOptions::default(),
+            },
+            Harness::Custom { command, env } => Agent::Acp {
+                command: command.clone(),
+                env: env.clone(),
+            },
+        })
+    }
+}
+
+/// Golem's deny list for one chat: eevee-chat's, with Golem's state, and the run database.
+struct Rules<'a> {
+    places: deny::Places,
+    run_db: &'a Path,
+    workdir: &'a Path,
+}
+
+impl Rules<'_> {
+    /// The run database and what SQLite and the daemon keep beside it, unless the state folder,
+    /// whose every entry eevee-chat's list names, holds it.
+    fn database(&self) -> Vec<String> {
+        if self.run_db.starts_with(&self.places.plugin_state) {
+            return Vec::new();
+        }
+        let db = self.run_db.display().to_string();
+        DB_SUFFIXES
+            .iter()
+            .map(|suffix| format!("{db}{suffix}"))
+            .collect()
+    }
+
+    fn devin(&self) -> Result<Vec<String>, String> {
+        let mut rules = deny::devin(&self.places, self.workdir)?;
+        rules.extend(self.database().iter().map(|path| format!("Write({path})")));
+        Ok(rules)
+    }
+
+    /// An absolute path starts with `//` in Claude Code's rules.
+    fn claude(&self) -> Result<Vec<String>, String> {
+        let mut rules = deny::claude(&self.places, self.workdir)?;
+        rules.extend(self.database().iter().map(|path| format!("Edit(/{path})")));
+        Ok(rules)
+    }
+}
+
+/// Golem's state folder, of which the agent may write only experiment folders.
+fn places() -> deny::Places {
+    deny::Places {
+        plugin_state: crate::state::state_dir(),
+        writable: vec!["experiments".into()],
+    }
+}
+
+/// The config of eevee-chat's host in the daemon: each chat's session runs `spec`'s spec, with
+/// Golem's tools (`golem mcp`, as `golem`) and the read-only commands allowed, at most
+/// `CONCURRENCY` at once.
+pub fn config() -> ChatConfig {
+    let mut config = ChatConfig::new(spec);
+    config.concurrency = CONCURRENCY;
+    let golem = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("golem"));
+    config.tools = Some(ToolServer {
+        name: super::tools::SERVER.into(),
+        command: vec![golem.display().to_string(), "mcp".into()],
+    });
+    config.reads = true;
+    config
+}
+
+/// The spec chat `chat`'s session runs, from the harness setting it keeps: at the level
+/// `chat_level` gives it, with the user's settings and Golem's deny list, in the chat's folder,
+/// with no turn timeout.
+pub fn spec(chat: &ChatId, harness: &Value) -> Result<RunSpec, String> {
+    let id = row_id(chat).ok_or_else(|| format!("{chat} isn't a Golem chat"))?;
+    let harness = Harness::from_setting(harness)?;
+    let workdir = folder(&id);
+    std::fs::create_dir_all(&workdir)
+        .map_err(|error| format!("Couldn't create {}: {error}", workdir.display()))?;
+    let settings = crate::settings::load().map_err(|error| error.to_string())?;
+    let level = harness.level(chosen_level(&settings)?);
+    let run_db = crate::settings::run_db_path(&settings);
+    let rules = Rules {
+        places: places(),
+        run_db: &run_db,
+        workdir: &workdir,
+    };
+    let agent = harness.agent(&rules)?;
+    let effort =
+        matches!(agent, Agent::Claude { .. } | Agent::Codex { .. }).then_some(Effort::High);
+    if level == Level::Full {
+        warn_full();
+    }
+    Ok(RunSpec {
+        agent,
+        profile: Profile {
+            level,
+            settings: Settings::User,
+            folders: Vec::new(),
+            network: true,
+            web: true,
+            effort,
+            keep_session: true,
+        },
+        workdir: workdir.clone(),
+        placement: Placement::Local,
+        login: Login::Stored,
+        additions: Additions {
+            env: harness_env(&harness)?,
+            ..Additions::default()
+        },
+        system_prompt: Some(preamble(&rules.places)),
+        answer_schema: None,
+        resume: None,
+        // A turn too long to have a deadline: a chat's turn runs until it ends or is stopped.
+        timeout: Duration::MAX,
+        transcript_dir: transcripts(&id),
+        // The user's own setting, chat_level, chose full on this Mac.
+        allow_full_locally: level == Level::Full,
+        parent_env: None,
+        before: Vec::new(),
+        services: Vec::new(),
+        after: Vec::new(),
+    })
+}
+
+/// What a new session's first prompt opens with: the skill, the chart guide, and what the deny
+/// list refuses.
+fn preamble(places: &deny::Places) -> String {
+    format!(
+        "You are the agent in the chat on Golem's Hill climbs page, and the user writes to you \
+         there. Follow the skill below; Golem's actions are your `golem` tools, and the \
+         experiments you create with them show beside the chat.\n\n{SKILL}\n\n# Showing \
+         charts\n\nThe chat draws the charts you write in your replies compact, and Maximize \
+         opens one drawn full.\n\n{VIEW_GUIDE}\n{}",
+        deny::note(places)
+    )
+}
+
+/// The data folder the chats' Devin runs with: `<state>/chats/.devin-data`, holding a link to the
+/// user's Devin login so the agent signs in as the user.
+fn devin_data() -> Result<PathBuf, String> {
+    let data = crate::state::state_dir().join("chats").join(".devin-data");
+    let login = data.join("devin").join("credentials.toml");
+    let user_data = std::env::var_os("XDG_DATA_HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))
+        .ok_or("HOME isn't set, so Golem can't find Devin's login")?;
+    let source = user_data.join("devin").join("credentials.toml");
+    std::fs::create_dir_all(login.parent().expect("the login has a folder"))
+        .map_err(|error| format!("Couldn't create {}: {error}", data.display()))?;
+    if std::fs::read_link(&login).ok().as_deref() != Some(source.as_path()) {
+        let _ = std::fs::remove_file(&login);
+        std::os::unix::fs::symlink(&source, &login).map_err(|error| {
+            format!(
+                "Couldn't link Devin's login into {}: {error}",
+                data.display()
+            )
+        })?;
+    }
+    Ok(data)
+}
+
+/// The variables the agent runs with on top of eevee's minimal environment: the daemon's,
+/// without Devin Desktop's and HOME (eevee's own), then a custom command's own, Devin's data
+/// folder for the devin preset, and the stored read-only GitHub token as `GH_TOKEN`
+/// (`crate::github_token`).
+fn harness_env(harness: &Harness) -> Result<BTreeMap<String, String>, String> {
+    let mut env: BTreeMap<String, String> = eevee::env::process_env()
+        .into_iter()
+        .filter(|(key, _)| !WITHHELD.contains(&key.as_str()))
+        .collect();
+    if let Harness::Custom { env: own, .. } = harness {
+        env.extend(own.clone());
+    }
+    if harness.name() == "devin" {
+        // Devin keeps its sessions in its data folder, which Devin Desktop lists as recents; a
+        // data folder of the chats' own keeps them out of that list, with only the login linked.
+        env.insert("XDG_DATA_HOME".into(), devin_data()?.display().to_string());
+    }
+    match crate::github_token::stored() {
+        Ok(Some(token)) => {
+            env.insert("GH_TOKEN".into(), token);
+        }
+        Ok(None) => warn_github_login(),
+        // A token stored but unreadable, such as in a locked Keychain, stops the chat rather
+        // than giving its agent the user's login, which can write.
+        Err(error) => return Err(format!("Couldn't read the chat's GitHub token: {error}")),
+    }
+    Ok(env)
+}
+
+/// Says on the daemon's error output, once per daemon start, that a chat runs at full, as its
+/// first session at full opens.
+fn warn_full() {
+    static WARNED: std::sync::Once = std::sync::Once::new();
+    WARNED.call_once(|| {
+        eprintln!(
+            "golem daemon: warning: the chat's agent runs at full, where nothing asks, with \
+             Golem's deny list (Devin in bypass mode, Claude in bypassPermissions mode); set \
+             chat_level = \"ask\" to be asked instead"
+        )
+    });
+}
+
+/// Says on the daemon's error output, once per daemon start, that no read-only GitHub token is
+/// stored, so the chat's agent's `gh` can write as the user. The chat still runs, since its agent
+/// builds datasets with `gh`.
+fn warn_github_login() {
+    static WARNED: std::sync::Once = std::sync::Once::new();
+    WARNED.call_once(|| {
+        eprintln!(
+            "golem daemon: warning: no read-only GitHub token is stored, so the chat's agent \
+             uses your full GitHub login, which can write; store one with `golem \
+             set-github-token`"
+        )
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn harness(setting: Value) -> Harness {
+        Harness::from_setting(&setting).unwrap()
+    }
+
+    #[test]
+    fn a_preset_is_its_name_and_a_missing_setting_is_devin() {
+        let devin = Harness::from_settings(&json!({})).unwrap();
+        assert_eq!(devin.setting(), json!("devin"));
+        assert_eq!(harness(json!(" claude ")).setting(), json!("claude"));
+        let codex = Harness::from_settings(&json!({"chat_harness": "codex"})).unwrap();
+        assert_eq!(codex.name(), "codex");
+    }
+
+    #[test]
+    fn the_model_setting_goes_to_devin_and_cursor_and_a_chat_keeps_it() {
+        let cursor = Harness::from_settings(
+            &json!({"chat_harness": "cursor", "chat_harness_model": " gemini-4-neon "}),
+        )
+        .unwrap();
+        assert_eq!(
+            cursor.setting(),
+            json!({"preset": "cursor", "model": "gemini-4-neon"})
+        );
+        assert_eq!(Harness::from_setting(&cursor.setting()).unwrap(), cursor);
+        let plain =
+            Harness::from_settings(&json!({"chat_harness": "cursor", "chat_harness_model": " "}))
+                .unwrap();
+        assert_eq!(plain.setting(), json!("cursor"));
+        let codex =
+            Harness::from_settings(&json!({"chat_harness": "codex", "chat_harness_model": "m"}))
+                .unwrap();
+        assert_eq!(codex.setting(), json!("codex"));
+        for (value, message) in [
+            (
+                json!({"preset": "cursor", "model": 3}),
+                "chat_harness.model must be text",
+            ),
+            (
+                json!({"preset": "cursor", "env": {}}),
+                "chat_harness.env is not one of preset",
+            ),
+            (json!({"preset": "gpt"}), "chat_harness must be"),
+        ] {
+            let error = Harness::from_setting(&value).unwrap_err();
+            assert!(error.starts_with(message), "{value}: {error}");
+        }
+    }
+
+    /// Rules over a state folder that holds `experiments` and `settings.json`, and a run
+    /// database outside it.
+    fn rules(root: &Path) -> (deny::Places, PathBuf, PathBuf) {
+        let state = root.join("state");
+        std::fs::create_dir_all(state.join("experiments")).unwrap();
+        std::fs::write(state.join("settings.json"), "{}").unwrap();
+        let places = deny::Places {
+            plugin_state: state.clone(),
+            writable: vec!["experiments".into()],
+        };
+        (places, root.join("runs.db"), state.join("chats/chat-1"))
+    }
+
+    #[test]
+    fn each_preset_runs_eevees_own_session_and_devin_and_claude_get_the_deny_list() {
+        let root = tempfile::tempdir().unwrap();
+        let (places, run_db, workdir) = rules(root.path());
+        let rules = Rules {
+            places,
+            run_db: &run_db,
+            workdir: &workdir,
+        };
+        let (s, db) = (rules.places.plugin_state.display(), run_db.display());
+        let Agent::Devin { model, options } = harness(json!({"preset": "devin", "model": "m"}))
+            .agent(&rules)
+            .unwrap()
+        else {
+            panic!("not Devin");
+        };
+        assert_eq!(model.as_deref(), Some("m"));
+        for rule in [
+            "Exec(sudo)".to_string(),
+            format!("Write({s}/settings.json)"),
+            format!("Write({s}/chats/**)"),
+            format!("Write({db})"),
+            format!("Write({db}-wal)"),
+        ] {
+            assert!(options.reject.contains(&rule), "no {rule}");
+        }
+        assert!(
+            !options
+                .reject
+                .contains(&format!("Write({s}/experiments/**)"))
+        );
+        let Agent::Claude { options, .. } = harness(json!("claude")).agent(&rules).unwrap() else {
+            panic!("not Claude");
+        };
+        for rule in [
+            "Bash(sudo *)".to_string(),
+            format!("Edit(/{s}/chats/**)"),
+            format!("Edit(/{db})"),
+        ] {
+            assert!(options.disallowed_tools.contains(&rule), "no {rule}");
+        }
+        assert!(options.partial_messages);
+        assert!(matches!(
+            harness(json!("codex")).agent(&rules).unwrap(),
+            Agent::Codex { .. }
+        ));
+        assert!(matches!(
+            harness(json!("cursor")).agent(&rules).unwrap(),
+            Agent::Cursor { .. }
+        ));
+        let custom = json!({"command": ["a", "--acp"], "env": {"X": "1"}});
+        assert_eq!(
+            harness(custom).agent(&rules).unwrap(),
+            Agent::Acp {
+                command: vec!["a".into(), "--acp".into()],
+                env: BTreeMap::from([("X".into(), "1".into())]),
+            }
+        );
+        // A run database in the state folder is named there already.
+        let inside = rules.places.plugin_state.join("runs.db");
+        let rules = Rules {
+            run_db: &inside,
+            ..rules
+        };
+        assert!(rules.database().is_empty());
+    }
+
+    #[test]
+    fn chat_level_is_full_unless_ask_and_only_devin_and_claude_run_at_full() {
+        assert_eq!(chosen_level(&json!({})), Ok(Level::Full));
+        assert_eq!(
+            chosen_level(&json!({"chat_level": " ask "})),
+            Ok(Level::Ask)
+        );
+        assert_eq!(
+            chosen_level(&json!({"chat_level": "auto"})),
+            Err("chat_level must be full or ask".into())
+        );
+        for chosen in [Level::Full, Level::Ask] {
+            assert_eq!(harness(json!("devin")).level(chosen), chosen);
+            assert_eq!(harness(json!("claude")).level(chosen), chosen);
+            // Codex has no rules by name, so it stays in its sandbox, as Whooper's fix agent does.
+            assert_eq!(harness(json!("codex")).level(chosen), Level::Auto);
+            assert_eq!(harness(json!("cursor")).level(chosen), Level::Ask);
+            assert_eq!(harness(json!({"command": ["a"]})).level(chosen), Level::Ask);
+        }
+    }
+
+    #[test]
+    fn a_custom_command_keeps_its_arguments_and_environment() {
+        let value = json!({"command": ["python3", "agent.py"], "env": {"MODE": "test"}});
+        let custom = harness(value.clone());
+        assert_eq!(custom.name(), "custom");
+        assert_eq!(custom.setting(), value);
+        assert_eq!(
+            harness(json!({"command": ["agent"]})).setting(),
+            json!({"command": ["agent"], "env": {}})
+        );
+    }
+
+    #[test]
+    fn what_does_not_fit_is_refused_naming_the_setting() {
+        for (value, message) in [
+            (json!("gpt"), "chat_harness must be devin, claude, codex"),
+            (json!(3), "chat_harness must be devin"),
+            (json!({"command": []}), "chat_harness.command must be"),
+            (json!({"command": [" "]}), "chat_harness.command must be"),
+            (
+                json!({"command": "devin acp"}),
+                "chat_harness.command must be",
+            ),
+            (
+                json!({"command": ["a"], "env": {"X": 1}}),
+                "chat_harness.env must",
+            ),
+            (
+                json!({"command": ["a"], "args": []}),
+                "chat_harness.args is not one of",
+            ),
+        ] {
+            let error = Harness::from_setting(&value).unwrap_err();
+            assert!(error.starts_with(message), "{value}: {error}");
+        }
+    }
+}

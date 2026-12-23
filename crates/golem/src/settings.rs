@@ -119,8 +119,8 @@ fn merge(mut settings: Value, changes: &Value, source: &str) -> Result<Value> {
             )));
         }
     }
-    crate::chat::harness::Harness::from_settings(&settings).map_err(configuration)?;
-    crate::chat::harness::chosen_level(&settings).map_err(configuration)?;
+    crate::chat::spec::Harness::from_settings(&settings).map_err(configuration)?;
+    crate::chat::spec::chosen_level(&settings).map_err(configuration)?;
     Ok(settings)
 }
 

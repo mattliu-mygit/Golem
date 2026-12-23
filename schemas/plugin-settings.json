@@ -34,7 +34,7 @@
     },
     "chat_harness": {
       "title": "Chat agent",
-      "description": "The agent the Hill climbs chat runs, over ACP: devin (devin acp), claude (npx -y @agentclientprotocol/claude-agent-acp@0.114.0), codex (npx -y @agentclientprotocol/codex-acp@2.12.1), cursor (Cursor's CLI, agent acp), or custom, which runs Chat agent command. New chats use it; existing chats keep the agent they started with.",
+      "description": "The agent the Hill climbs chat runs: devin (devin acp), claude (Claude Code), codex (codex app-server), cursor (Cursor's CLI, agent acp), or custom, which runs Chat agent command over ACP. Claude and Codex run at high effort. New chats use it; existing chats keep the agent they started with.",
       "type": "string",
       "enum": [
         "devin",
@@ -46,7 +46,7 @@
     },
     "chat_level": {
       "title": "Chat agent permissions",
-      "description": "full (the default) lets the chat's agent run commands and edit files without asking you, except what Golem's deny list refuses (sudo, pushes and gh's named GitHub writes, the Keychain, ssh, the Mac's settings and processes, global installs, writes to your keys, configs, agent settings, shell startup files, installed skills, and Golem's own state). It applies to the devin and claude agents; codex stays in its sandbox, and cursor and a custom agent ask. Starting, resuming, or installing still needs your confirmation on the page. ask has the agent ask in the chat before what its mode needs permission for. Applies when a chat's agent next starts, such as after Golem restarts; an existing claude chat keeps the mode it last ran in, so start a new chat to change it.",
+      "description": "full (the default) lets the chat's agent run commands and edit files without asking you, except what Golem's deny list refuses (sudo, pushes and gh's named GitHub writes, the Keychain, ssh, the Mac's settings and processes, global installs, writes to your keys, configs, agent settings, shell startup files, installed skills, and Golem's own state). It applies to the devin and claude agents; codex stays in its sandbox, and cursor and a custom agent ask. Starting, resuming, or installing still needs your confirmation on the page. ask has the agent ask in the chat before what its mode needs permission for, and each answer is confirmed in Prompting Time. Applies when a chat's agent next starts, such as after Golem restarts.",
       "type": "string",
       "enum": [
         "full",

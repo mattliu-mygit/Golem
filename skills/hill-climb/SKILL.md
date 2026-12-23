@@ -9,12 +9,13 @@ Golem runs each experiment in its daemon: every arm drafts every item, blind jud
 the drafts with the real answer, and a paired bootstrap compares each arm with the base. You
 build the dataset, write plans, read results, and choose the next test.
 
-`golem` below means the Golem plugin's `bin/golem`. Every command prints JSON.
+Golem's actions are your `golem` tools (Claude names them `mcp__golem__<tool>`): each takes
+JSON input and returns JSON, or an error saying what to fix. They run without asking.
 
 ## 1. Build the dataset and fix the split first
 
-1. Run `golem experiment-new --question "<what this tests>"`. Keep `experiment_id` and
-   `folder`.
+1. Call `experiment_new` with `{"question": "<what this tests>"}`. Keep `experiment_id` and
+   `folder`. The experiment shows beside the chat.
 2. Collect real items with your own tools (`gh`, local transcripts): a situation the
    user faced, and what they actually wrote.
 3. Write them under `<folder>/data/`:
@@ -33,11 +34,11 @@ build the dataset, write plans, read results, and choose the next test.
 
 1. Copy the current skill to `<folder>/skills/base/SKILL.md`, and each variant to
    `<folder>/skills/<arm>/SKILL.md`. Variants may edit the skill or be new skills.
-2. Read the plan with `golem experiment-plan --item <id>`. Replace it with
-   `golem experiment-plan --item <id> --revision <plan_revision> '<plan JSON>'`. Relative
-   paths resolve under the experiment's folder.
-3. Fix every entry in `problems` until `valid` is true. Exit 10 means the plan changed since you
-   read it: read it again.
+2. Read the plan with `experiment_plan` and `{"experiment_id": <id>}`. Replace it by adding
+   `"revision": <plan_revision>` and `"plan": <plan JSON>`. Relative paths resolve under the
+   experiment's folder.
+3. Fix every entry in `problems` until `valid` is true. An error saying the plan changed since
+   you read it means read it again.
 
 ```json
 {
@@ -64,7 +65,7 @@ build the dataset, write plans, read results, and choose the next test.
 - The first arm is the base. A plan has one `draft` step and one `judge` step after it; a
   `custom` step adds a `prompt` with `{{step.field}}` placeholders and a `schema`.
 - `provider` is `cursor`, `claude`, `codex`, or `devin`; `model` is that provider's model name
-  (`provider_model` in `golem catalog`; `agent models` lists Cursor's). Steps never use tools.
+  (`agent models` lists Cursor's). Steps never use tools.
 - Draft and judge with Cursor's Gemini 4 Neon at high thinking, `provider: "cursor"` and
   `model: "gemini-4-neon-high"`, unless the user asks for another model. If `agent models` names it
   differently, use its name there.
@@ -119,21 +120,17 @@ build the dataset, write plans, read results, and choose the next test.
 
 ## 3. Run and read
 
-1. Start: `golem experiment-start --item <id> --revision <plan_revision> --print`, then run
-   it again with `--expect <fingerprint>` from the last line. Exit 13 means the plan or data
-   changed: print again. When you start a test, tell the user `cost_estimate.summary` from
-   `experiment-plan`; it is an estimate, never a limit. When you run commands without asking the
-   user first (Golem's `chat_level` full, the default), `--expect` is refused, here and for
-   `experiment-resume` and `skill-install`: give the user the estimate and ask them to press
-   Start (Resume, or Install with the name and label you suggest) on the experiment's page,
-   where Prompting Time asks them to confirm, then poll as below.
-2. Poll `golem experiment-status --item <id>` every minute or two for `status`, `progress`,
-   and `events`. If it stays `pilot` with no events, Golem's daemon isn't running: Prompting
-   Time starts it, or run `bin/golem-run`.
+1. Starting spends money, so only the user starts a test: tell them `cost_estimate.summary`
+   from `experiment_plan` (an estimate, never a limit) and ask them to press Start on the
+   experiment beside the chat, where Prompting Time asks them to confirm. Resuming and
+   installing work the same way, with Resume and Install. No tool starts, resumes, or installs.
+2. Once they have, poll `experiment_status` every minute or two for `status`, `progress`, and
+   `events`. If it stays `pilot` with no events, Golem's daemon isn't running: ask the user to
+   start Golem in Prompting Time.
 3. A failed pilot names its cause in `error`. Plans and copies of the arms' skill folders
-   freeze at start, so fix the plan or a skill in a new experiment. After a passing failure (an outage, a spend cap), run `experiment-resume` with
-   `--print` and `--expect`; succeeded calls are kept.
-4. Read `golem experiment-results --item <id>`: the `verdict`, each arm's `delta` and
+   freeze at start, so fix the plan or a skill in a new experiment. After a passing failure (an
+   outage, a spend cap), ask the user to press Resume; succeeded calls are kept.
+4. Read `experiment_results`: the `verdict`, each arm's `delta` and
    interval against the base, `accepted` (arms whose interval on the primary metric is above
    zero), and `disagreements` (items the judges split on; check their answers). `leaderboard`
    ranks what `compare` names, best first by the default metric, each row with its `value`, 95%
@@ -152,27 +149,27 @@ build the dataset, write plans, read results, and choose the next test.
    the rest. For a step study the rest are a ranking the reader re-sorts by
    any computed metric, the ladder, each step's raw scores per rung, how often each pair of steps
    agree, and quality against cost or time per item. To show the user another chart, attach one
-   with `golem experiment-view-add --item <id> '<view JSON>'` (Ditto's view format: `ditto_view` 1
+   with `experiment_view_add` and `{"experiment_id": <id>, "view": <view JSON>}` (Ditto's view format: `ditto_view` 1
    or 2, a `kind` of ranking, intervals, ladder, heatmap, series, scatter, table, or, in version
    2, dist, bump, outcomes, items, section, or experiment, `title`, a one-sentence `summary`, `data`, and optional `metric` or, in
    version 2 and only on a ranking, intervals, ladder, or experiment, `metrics` with
    `metric_default`, `highlight` (ids drawn highlighted at first), and `note`; a heatmap shows one metric, with up to 3 more values per cell in
    `extra`). Fix the problems it names and retry;
-   `experiment-view-remove --item <id> --view <view_id>` removes one.
+   `experiment_view_remove` with `{"experiment_id": <id>, "view_id": <view_id>}` removes one.
 
 ## 4. Keep iterating on your own judgment
 
-- Start the next test without asking: refine the best arm from what the judges missed.
+- Plan the next test without asking: refine the best arm from what the judges missed, then
+  ask the user to start it.
 - Stop after 2 tests in a row where no arm is accepted on `dev`, and report.
 - Also stop and ask when the gap needs something only the user knows, when a failure you can't
   fix happens, or when a winner is ready to install.
 
 ## 5. Suggestions and installs
 
-- Always ask before installing. Show the verdict, the interval, and what changed in the skill.
-  Once the user approves, run
-  `golem skill-install --item <id> --arm <arm> --name <skill folder> --label <short label> --print`,
-  then `--expect <fingerprint>`, and tell the user the `backup` and the `undo` command.
+- Always ask before installing. Show the verdict, the interval, and what changed in the skill,
+  and suggest the arm, the skill folder's name, and a short label; the user installs it with
+  Install on the experiment, where Prompting Time shows the backup it makes and how to undo it.
 - Act on obvious fixes, such as a malformed item or a typo in a variant, and say so in chat.
 - Ask about nuanced ones, such as dropping a category of items, removing answers that look
   wrong, adding a rule, or pausing the work.

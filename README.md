@@ -41,11 +41,12 @@ Golem is one Rust binary with a Solid page. It runs as a plugin of
 
 ## What it does
 
-- 🧗 **Hill climbs, driven from a chat.** The Hill climbs tab hosts a live agent over
-  [ACP](https://agentclientprotocol.com) (Devin by default; Claude Code, Codex, Cursor, or any
-  command that speaks ACP). It follows the [`hill-climb`](skills/hill-climb/SKILL.md) skill:
-  collect real items, fix a tune/dev/test split, write skill variants, start experiments, read the
-  results, and start the next test. Messages sent while it works queue up or steer the turn.
+- 🧗 **Hill climbs, driven from a chat.** The Hill climbs tab hosts a live agent (Devin by
+  default; Claude Code, Codex, Cursor, or any command that speaks
+  [ACP](https://agentclientprotocol.com)), with its experiments beside the chat. It follows the
+  [`hill-climb`](skills/hill-climb/SKILL.md) skill: collect real items, fix a tune/dev/test split,
+  write skill variants, plan experiments you start, read the results, and plan the next test.
+  Messages sent while it works queue up or steer the turn.
 - 🧪 **Experiments with safeguards on.** Every arm drafts every item, blind judges compare the
   drafts with your real answer, and a paired bootstrap compares each arm with the base. Answers stay
   hidden from the drafting model, the split never changes, and each item only sees context from
@@ -102,7 +103,8 @@ Prompting Time's Settings tab and the page's Settings tab both edit:
   Copy `smol-runtime.example.json`, set its image and `image_digest`, and install the
   [Smol CLI](https://smolmachines.com/docs/installation), 1.35.0 or newer.
 - **OpenTelemetry export** and **OpenTelemetry prompts and answers**, below.
-- **Chat agent**, **Chat agent model**, and **Chat agent command**: the ACP agent new chats run.
+- **Chat agent**, **Chat agent model**, and **Chat agent command**: the agent new chats run. Claude
+  and Codex run at high effort; Devin's and Cursor's model names carry theirs.
 - **Chat agent permissions** (`chat_level`): `full`, the default, or `ask`. See below.
 
 ### What the chat's agent may not do
@@ -110,13 +112,14 @@ Prompting Time's Settings tab and the page's Settings tab both edit:
 At `chat_level = "full"`, the default, the chat's agent runs commands and edits files without
 asking you, as Whooper's reviews and fixes do, and the daemon warns once per start on its error
 output. The devin agent runs in Devin's bypass mode with the list below in its config, and the
-claude agent in Claude's bypassPermissions mode with the list in the chat folder's
-`.claude/settings.local.json`. The codex agent stays in its adapter's own mode, auto review in its
-workspace sandbox, because Codex can't deny a command by name; cursor, which has no such mode, and a
-custom agent ask. At `"ask"` every agent asks in the chat before anything its mode needs
-permission for, and the deny list still applies to devin and claude. The setting applies when a
-chat's agent next starts; a claude chat's session keeps the mode it last ran in, so a claude chat
-started at `full` stays there, and a new chat takes the new setting.
+claude agent in Claude Code's bypassPermissions mode with the list as its disallowed tools. The
+codex agent runs in its workspace sandbox, because Codex can't deny a command by name; cursor, which
+has no such mode, and a custom agent ask. At `"ask"` every agent asks in the chat before anything
+its mode needs permission for, and the deny list still applies to devin and claude; you answer in
+the chat, and Prompting Time asks you to confirm each answer, since it lets the agent run what it
+asked to. Golem's own actions, as the agent's tools, and read-only commands such as `ls`,
+`git status`, and `gh pr view` run without asking. The setting applies when a chat's agent next
+starts.
 
 The agent is refused, at every level:
 
@@ -143,9 +146,9 @@ The agent is refused, at every level:
   `~/.codex`, `~/.cursor`), which load in every later session, and `~/.claude/skills`, which only
   `skill-install` writes.
 - **Writes to Golem's state**: every entry of the state folder but `experiments`, where the agent
-  writes datasets and plans, and `chats`, where it works; in `chats`, the transcripts, Devin's data
-  folder, and the chat folder's `.claude` and `.devin` config, which its next session loads; and the run database with its `-wal`, `-shm`,
-  and lock files.
+  writes datasets and plans: `chats` among them, which holds each chat's working folder, the
+  sessions' transcripts, and Devin's data folder; and the run database, where the chats and your
+  answers are, with its `-wal`, `-shm`, and lock files.
 
 A refused call doesn't end the devin agent's turn: Golem gives Devin the list as eevee's reject
 rules, a hook Devin runs before each call that tells the agent the call isn't allowed, naming the
@@ -158,10 +161,8 @@ shell command such as `rm -rf ~/.ssh` is stopped only when its words match a com
 is meant to stop a mistake or an injected instruction that names the harm plainly, not an agent set
 on getting around it.
 
-Starting, resuming, and installing still need your confirmation: an agent that Golem doesn't know
-asks before each command is refused their `--expect`, so it asks you to press Start, Resume, or
-Install on the experiment's page, where Prompting Time shows what you confirm. Only devin and
-cursor at `ask` run them themselves, after you approve the command in the chat.
+Starting, resuming, and installing are never the agent's: it asks you to press Start, Resume, or
+Install on the experiment beside the chat, where Prompting Time shows what you confirm.
 
 ### Give the chat's agent a read-only GitHub token
 
@@ -212,8 +213,8 @@ longer uses them, and they are safe to delete by hand.
 ## Hill-climb a skill
 
 An agent drives experiments with the [`hill-climb`](skills/hill-climb/SKILL.md) skill and the
-`experiment-*` actions; every command prints JSON. The Hill climbs chat gives its agent the skill
-and Ditto's chart guide, so asking there is the easiest way in. From any agent:
+`experiment-*` actions; every command prints JSON. The Hill climbs chat gives its agent the skill,
+Ditto's chart guide, and the actions as its tools, so asking there is the easiest way in. From any agent:
 
 ```bash
 bin/golem experiment-new --question "Do labeled examples help drafts reach my point?"

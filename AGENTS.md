@@ -107,8 +107,9 @@ completion.
   (`daemon`), the run database (`db`), skill hill-climb experiments the daemon
   runs from a saved plan (`experiments/`, with cost estimates in
   `experiments/cost.rs` and prices in `data/prices.json`), the Hill climbs
-  page's chat, an ACP session with the agent harness the `chat_harness` setting
-  names, which the daemon hosts (`chat/`), the Smol CLI and runtime document
+  page's chat on eevee-chat, eevee's chat layer, whose host the daemon runs over
+  the run database's chat tables, with the agent the `chat_harness` setting
+  names and Golem's actions as its tools (`chat/`), the Smol CLI and runtime document
   tool-using steps run in (`smol/`), provider checks and sign-in (`providers`,
   `signin`), settings, the optional OTLP trace export of finished experiments
   (`telemetry`), and the page types
@@ -133,19 +134,24 @@ The entry point is `bin/golem` (the binary `libexec/golem`). Use command
   and draft transcripts (`transcripts/`, ATIF) live in
   `<state>/experiments/<id>/`, and an ended experiment is packed into
   `<state>/archives/<id>.tar.xz`, which replaces its loose transcripts
-- the `chat*` actions, the page's chat with that agent: `chat-send` and
-  `chat-approve` only write the run database, and the daemon relays them to the
-  chat's harness, which runs in `<state>/chats/<id>/` with `GOLEM_CHAT_ID`
-  set, so `experiment-new` links the experiments it creates to the chat. A
-  message sent during a turn is queued (`chat-queue-edit`, `chat-queue-remove`)
-  and the daemon sends it when the turn ends; `chat-steer` cancels the turn and
-  sends its message next. `chat-delete` (confirmed) deletes an unhosted chat at
-  once and marks a hosted one deleting, and the daemon stops its turn and
-  harness before deleting it; experiments stay, unlinked. Chat tests use the stand-in ACP agent
-  `crates/golem/tests/fixtures/fake-acp-harness`
+- the `chat*` actions, the page's chat with that agent, which are eevee-chat's actions on
+  the run database's chat tables (`chat::ChatStore` implements eevee-chat's `Store` over them,
+  with no schema change; `chat/mod.rs` says how each table maps): they only write the
+  database, and the daemon's eevee-chat host runs each turn on an eevee session of the chat's
+  agent in `<state>/chats/<id>/`. A message sent during a turn is queued (`chat-queue-edit`,
+  `chat-queue-remove`) and runs when the turn ends; `chat-steer` stops the turn and runs its
+  message next; `chat-cancel` stops it and holds the queue. `chat-approve` (confirmed) answers
+  what the agent waits on. `chat-delete` (confirmed) deletes a chat no host holds at once and
+  marks a held one deleting, and the host stops its turn and session before deleting it;
+  experiments stay, unlinked. `mcp` serves the agent Golem's tools (`chat/tools.rs`), which the
+  agent's CLI starts: `experiment_new`, which links the experiment to the chat, and the plan,
+  status, results, and view actions; never a confirmed action. Chat tests run eevee's stand-in
+  agents, copied into `crates/golem/tests/fixtures` (`acp-agent`, `claude-session`,
+  `codex-app-server` with `codex-app/`) from rust-eevee's `crates/eevee/tests/fixtures` at the
+  pinned rev; copy them again when a bump changes them
 - `set-github-token` and `github-token-status`, which the user runs by hand: the chat agent's
-  read-only GitHub token in the Keychain (`github_token.rs`), which the chat's host passes to the
-  harness as `GH_TOKEN`. Tests put the stand-in `crates/golem/tests/fixtures/fake-security`
+  read-only GitHub token in the Keychain (`github_token.rs`), which each chat's session gets as
+  `GH_TOKEN`. Tests put the stand-in `crates/golem/tests/fixtures/fake-security`
   first on `PATH` for every daemon and action that reads it; never touch the real Keychain
 
 Commands exit 2 on a configuration error and 1 on any other error.
@@ -175,32 +181,31 @@ Commands exit 2 on a configuration error and 1 on any other error.
   fingerprints its request, and `--expect <sha256>`, which runs only when the
   request rebuilt now, never the saved file, still has that fingerprint. Mark
   paid, file-installing, and destructive actions confirm. Chats are the exception:
-  `chat-send` and `chat-steer` start a paid agent turn, and `chat-approve` lets
-  one go on, without confirmation, because confirming every message would make
-  the chat unusable. The agent runs at the `chat_level` setting: `full`, the default,
-  where nothing asks and Golem's deny list (`chat/deny.rs`) is all that stops it, or
-  `ask`, where it asks in the chat before anything its mode doesn't allow.
+  `chat-send` and `chat-steer` start a paid agent turn without confirmation, because
+  confirming every message would make the chat unusable. `chat-approve` is confirmed: an
+  answer lets the agent run what it asked to, so `--print` saves eevee-chat's text for it
+  (the chat, its context, what the agent asks, the answer, and the guidance) and `--expect`
+  records the answer with that text's fingerprint, which the host checks against the request
+  it holds before it answers the agent. The agent runs at the `chat_level` setting: `full`,
+  the default, where nothing asks and the deny list is all that stops it, or `ask`, where it
+  asks in the chat before anything its mode doesn't allow.
 - The chat's agent runs at `full` by default because Matt approved it as Whooper's
   reviews and fixes do (Whooper ruling W11): "probably never ask unless it's
-  harmful". `full` is Devin's bypass mode with the deny list in its `--config` as
-  eevee's `reject` rules (`DevinOptions::reject`: a hook that refuses the call and lets
-  the turn go on, where a deny rule alone ends the turn with no answer), and
-  Claude's bypassPermissions mode with the list in the chat folder's
-  `.claude/settings.local.json`, which the claude preset's adapter reads; codex stays
-  in its adapter's default mode, auto review in its workspace sandbox, since Codex
-  has no rules by name; cursor, which has no such mode, and a custom command ask.
-  Keep the list to plainly harmful commands and paths, never something the agent
-  routinely runs, and keep it denying Golem's state but `experiments` and the chat's
-  own folder. Its path rules bind only the CLI's file tools, not shell commands. The
-  daemon warns once per start, as the first harness at `full` starts.
-- A confirmed action's `--expect` proves the user confirmed only when the user runs
-  it: Prompting Time after its dialog, or a chat agent whose harness asks first. The
-  host sets `GOLEM_CHAT_ASKS=1` for the harness only when Golem knows it asks before
-  each command (`Harness::asks_first`: devin and cursor at `ask`; the claude adapter
-  loads a session in the mode it last ran in, so a chat started at `full` stays
-  there), and `confirm::confirmed` refuses `--expect` otherwise, so the agent asks
-  the user to press Start, Resume, or Install on the page. Keep that check in
-  `confirmed`, which every confirmed action calls.
+  harmful". `full` is Devin's bypass mode with the deny list as eevee's `reject` rules
+  (`DevinOptions::reject`: a hook that refuses the call and lets the turn go on, where a
+  deny rule alone ends the turn with no answer), and Claude Code's bypassPermissions mode
+  with the list as `--disallowedTools`; codex runs at `auto`, its workspace sandbox, since
+  Codex has no rules by name; cursor, which has no such mode, and a custom command ask.
+  The list is eevee-chat's (`eevee_chat::deny`) with Golem's state, of which only
+  `experiments` stays writable, and the run database (`chat/spec.rs`); Golem renders it for
+  Devin and Claude itself, since eevee-chat refuses a chat with its list on an agent that takes
+  no rules. Its path rules bind only the CLI's file tools, not shell commands. The daemon
+  warns once per start, as the first session at `full` opens.
+- The chat's agent gets Golem's actions as tools (`chat/tools.rs`, served by `golem mcp`),
+  which run without asking at every level, and eevee-chat's read-only commands (`du`, `ls`,
+  `git status`, `gh pr view`, …), which run without asking at `ask` too. A confirmed action is
+  never a tool: the agent asks the user to press Start, Resume, or Install on the page, where
+  Prompting Time asks them to confirm.
 - A refused action prints its reason to stderr and exits 1, or 13 when a
   confirmed request changed, so Prompting Time previews it again and asks.
 - `experiment-plan` and `experiment-start` name the plan revision the caller

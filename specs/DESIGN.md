@@ -64,9 +64,9 @@ Golem neither reads nor writes the CoreWeave Evaluations service.
   config as it is now. Measured on CoreWeave (exp-1c8dc6dd, 2026-12-18): an environment took
   about 10–23 s from create to ready (12–15 s for a tool call's on a new image), and a Codex judge
   call 25–32 s end to end, environment included.
-- **Chats** are ACP sessions with the agent the `chat_harness` setting names; the agent drives
-  experiments with the `hill-climb` skill, and `experiment-new` links the experiments it creates to
-  the chat.
+- **Chats** run on eevee-chat, eevee's chat layer, with the agent the `chat_harness` setting
+  names; the agent drives experiments with the `hill-climb` skill and Golem's actions as its tools,
+  and its `experiment_new` tool links the experiments it creates to the chat.
 - **Transcripts and archives**: every CLI run of a draft call leaves its transcript as an ATIF
   file in the experiment's `transcripts/` folder, failed runs included. When an experiment ends
   (done, failed, or cancelled), the daemon packs its run database rows, folder, transcripts, and a

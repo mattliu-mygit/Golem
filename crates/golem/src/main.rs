@@ -134,8 +134,8 @@ enum Action {
     Chats,
     /// Create a chat with the hill-climb agent, in the harness the chat_harness setting names
     ChatNew,
-    /// A chat's messages, tool calls, and permission requests, and the experiments its agent
-    /// created
+    /// A chat's messages, tool calls, approvals, and questions, its queue, and the experiments
+    /// its agent created
     ChatRead {
         #[arg(long = "item", value_name = "CHAT_ID")]
         item: String,
@@ -180,14 +180,24 @@ enum Action {
         #[arg(allow_hyphen_values = true, required_unless_present = "queue")]
         text: Option<String>,
     },
-    /// Answer the agent's waiting permission request with one of its options
+    /// Answer the agent's waiting approval with one of its options, or its question, after
+    /// Prompting Time's confirmation
     ChatApprove {
         #[arg(long = "item", value_name = "CHAT_ID")]
         item: String,
         #[arg(long, value_name = "REQUEST_ID")]
         request: String,
-        #[arg(long, value_name = "OPTION_ID")]
-        option: String,
+        /// The approval's option
+        #[arg(long, value_name = "OPTION_ID", conflicts_with = "answer")]
+        option: Option<String>,
+        /// With a reject-once option: what the agent gets as your next message
+        #[arg(long = "guide", value_name = "TEXT", requires = "option")]
+        guide: Option<String>,
+        /// The question's answers, one per question in order
+        #[arg(long = "answer", value_name = "TEXT")]
+        answer: Vec<String>,
+        #[command(flatten)]
+        confirm: confirm::Flags,
     },
     /// Stop the agent's turn, or drop a message the daemon hasn't sent
     ChatCancel {
@@ -204,6 +214,9 @@ enum Action {
     /// Run experiments and host chats until stopped (Prompting Time's start command, through
     /// bin/golem-run)
     Daemon,
+    /// Serve a chat agent's Golem tools over MCP on stdin and stdout, for the chat EEVEE_CHAT_ID
+    /// names (the agent's CLI starts it)
+    Mcp,
     /// The last provider sign-in check and sign-in
     Providers,
     /// Check every provider's sign-in now
@@ -353,7 +366,17 @@ fn run(action: Action) -> Result<()> {
             item,
             request,
             option,
-        } => print_json(&chat::actions::approve(&run_db, &item, &request, &option)?),
+            guide,
+            answer,
+            confirm,
+        } => {
+            let (option, guide) = (option.as_deref(), guide.as_deref());
+            let answered =
+                chat::actions::approve(&run_db, &item, &request, option, guide, answer, &confirm)?;
+            if let Some(chat) = answered {
+                print_json(&chat);
+            }
+        }
         Action::ChatCancel { item } => print_json(&chat::actions::cancel(&run_db, &item)?),
         Action::ChatDelete { item, confirm } => chat::actions::delete(&run_db, &item, &confirm)?,
         Action::Daemon => {
@@ -363,6 +386,7 @@ fn run(action: Action) -> Result<()> {
                 return Err(Failure::Silent(code));
             }
         }
+        Action::Mcp => chat::tools::serve(&run_db)?,
         Action::Providers => {
             let mut check = providers::last_check();
             if let Some(map) = check.as_object_mut() {

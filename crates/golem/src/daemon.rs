@@ -1,9 +1,9 @@
 //! `golem daemon`, Prompting Time's start command (through bin/golem-run): runs experiments and
 //! hosts chats until stopped. Plugin actions start and cancel experiments and send chat messages
 //! by writing the run database; the daemon notices through SQLite's `data_version` and claims
-//! each waiting experiment (`stage_claim` NULL), at most three at a time. Each chat with a
-//! message waiting gets a host thread of its own (`chat::host`), outside that limit, since a
-//! chat waits on its user most of the time.
+//! each waiting experiment (`stage_claim` NULL), at most three at a time. Chats run on a thread
+//! of their own, eevee-chat's host (`eevee_chat::host::run`) over the run database's chat tables
+//! (`chat::ChatStore`), outside that limit, since a chat waits on its user most of the time.
 //!
 //! - One daemon per state folder: it holds `<state>/run.lock`, as bin/golem-run always has
 //!   (mkdir, then its process ID in `run.lock/pid`; a lock whose process is gone or no longer
@@ -11,7 +11,8 @@
 //!   on `<db>.daemon-lock`, which the OS drops even on SIGKILL.
 //! - At start, experiments an earlier daemon claimed go back to the queue: each of their calls is
 //!   recorded as it ends, so only the calls that hadn't succeeded run again. A chat turn an
-//!   earlier daemon ran ends with an error, since its harness stopped with it. Smol machines an
+//!   earlier daemon ran ends with a note, since its agent stopped with it, and a chat it was
+//!   deleting is deleted (eevee-chat's recovery, as its host starts). Smol machines an
 //!   earlier daemon serving this database left behind are deleted, and so are provider
 //!   environments an earlier daemon of this install left.
 //! - An experiment cancelled in the database gets its cancel token within one poll; its CLI and
@@ -21,7 +22,7 @@
 //!   or chat turn runs: the install flow sends it (`pkill -USR1 -f 'golem-run daemon'`) after
 //!   installing a new libexec/golem, so the new build takes over without Prompting Time's Stop and
 //!   Start, and it reads the settings again. SIGTERM, SIGINT, or SIGHUP cancel in-flight
-//!   experiments, stop the chat harnesses, and exit.
+//!   experiments, stop the chats' turns and agents, and exit.
 
 use std::collections::HashMap;
 use std::os::fd::AsRawFd;
@@ -162,12 +163,6 @@ struct Flight {
     handle: JoinHandle<()>,
 }
 
-/// A chat's host thread.
-struct Host {
-    stop: Arc<AtomicBool>,
-    handle: JoinHandle<()>,
-}
-
 fn new_instance() -> String {
     let mut bytes = [0u8; 4];
     crate::db::getrandom(&mut bytes);
@@ -180,8 +175,8 @@ struct Daemon {
     instance: String,
     /// In-flight experiments by experiment ID.
     flights: HashMap<String, Flight>,
-    /// Chat hosts by chat ID.
-    hosts: HashMap<String, Host>,
+    /// eevee-chat's host, which runs every chat, and what stops it.
+    host: Flight,
     /// Whether the start's sweep has read its lists of leftover environments; no experiment is
     /// claimed before.
     listed: Arc<AtomicBool>,
@@ -189,8 +184,7 @@ struct Daemon {
 
 impl Daemon {
     /// Claims each waiting experiment, oldest first, while fewer than MAX_EXPERIMENTS run, once
-    /// the start's sweep has listed leftover environments; then each chat with a message waiting
-    /// for a host.
+    /// the start's sweep has listed leftover environments.
     fn claim_waiting(&mut self) {
         let experiments = if self.listed.load(Ordering::SeqCst) {
             self.experiments.list_waiting().unwrap_or_default()
@@ -210,39 +204,13 @@ impl Daemon {
                 Err(error) => eprintln!("golem daemon: claiming {id}: {error}"),
             }
         }
-        for id in self.chats.list_waiting().unwrap_or_default() {
-            if self.hosts.contains_key(&id) {
-                continue;
-            }
-            match self.chats.claim(&id, &self.instance) {
-                Ok(true) => self.start_host(id),
-                Ok(false) => {}
-                Err(error) => eprintln!("golem daemon: claiming {id}: {error}"),
-            }
-        }
     }
 
-    fn start_host(&mut self, id: String) {
-        eprintln!("golem daemon: {id}");
-        let stop = Arc::new(AtomicBool::new(false));
-        let (store, token, claimed, claim) = (
-            self.chats.clone(),
-            stop.clone(),
-            id.clone(),
-            self.instance.clone(),
-        );
-        let handle = std::thread::spawn(move || {
-            chat::host::serve(&store, &claimed, &claim, &token);
-        });
-        self.hosts.insert(id, Host { stop, handle });
-    }
-
-    /// Stops every chat host and waits for them, at most until `deadline`.
-    fn stop_hosts(&self, deadline: Instant) {
-        for host in self.hosts.values() {
-            host.stop.store(true, Ordering::SeqCst);
-        }
-        while self.hosts.values().any(|h| !h.handle.is_finished()) && Instant::now() < deadline {
+    /// Stops eevee-chat's host, which interrupts the chats' turns and stops their agents, and
+    /// waits for it, at most until `deadline`.
+    fn stop_chats(&self, deadline: Instant) {
+        self.host.cancel.store(true, Ordering::SeqCst);
+        while !self.host.handle.is_finished() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(50));
         }
     }
@@ -258,7 +226,7 @@ impl Daemon {
     }
 
     /// Sets the cancel token of each in-flight experiment cancelled in the database; drops
-    /// finished flights and chat hosts, and counts them.
+    /// finished flights, and counts them.
     fn propagate_cancels(&mut self, watcher: &Connection) -> usize {
         for (id, flight) in &mut self.flights {
             let status: Option<String> = watcher
@@ -272,34 +240,30 @@ impl Daemon {
                 flight.cancel.store(true, Ordering::SeqCst);
             }
         }
-        let before = self.flights.len() + self.hosts.len();
+        let before = self.flights.len();
         self.flights
             .retain(|_, flight| !flight.handle.is_finished());
-        self.hosts.retain(|_, host| !host.handle.is_finished());
-        before - self.flights.len() - self.hosts.len()
+        before - self.flights.len()
     }
 }
 
-/// The experiments earlier daemons claimed go back to the queue, and so do their chats, a turn
-/// under way ending with an error, and the chats they were deleting are deleted.
-fn recover(experiment_store: &ExperimentStore, chats: &ChatStore) {
+/// The experiments earlier daemons claimed go back to the queue. Their chats eevee-chat's host
+/// takes back as it starts.
+fn recover(experiment_store: &ExperimentStore) {
     experiments::execute::recover(experiment_store);
     experiments::execute::archive_ended(experiment_store);
-    match chats.recover() {
-        Ok(released) => {
-            for id in released {
-                eprintln!("golem daemon: released {id}");
-            }
+}
+
+/// Starts eevee-chat's host, which runs every chat until `cancel` is set.
+fn start_chats(chats: Arc<ChatStore>) -> Flight {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let stop = cancel.clone();
+    let handle = std::thread::spawn(move || {
+        if let Err(error) = eevee_chat::host::run(&*chats, &chat::spec::config(), &stop) {
+            eprintln!("golem daemon: chats stopped: {error}");
         }
-        Err(error) => eprintln!("golem daemon: recovering chats: {error}"),
-    }
-    // Chats an earlier daemon was deleting when it stopped; their harnesses stopped with it.
-    for id in chats.list_deleting().unwrap_or_default() {
-        match chat::finish_delete(chats, &id) {
-            Ok(_) => eprintln!("golem daemon: deleted {id}"),
-            Err(error) => eprintln!("golem daemon: chat {id}: {error}"),
-        }
-    }
+    });
+    Flight { cancel, handle }
 }
 
 /// Deletes the Smol machines an earlier daemon serving this database left behind, when a
@@ -464,7 +428,7 @@ fn serve(db: &Path) -> Result<bool> {
         Arc::new(ExperimentStore::open(db).map_err(|e| configuration(e.to_string()))?);
     let chats = Arc::new(ChatStore::open(db).map_err(|e| configuration(e.to_string()))?);
     crate::smol::machine::own_machines_for(db);
-    recover(&experiment_store, &chats);
+    recover(&experiment_store);
     remove_leftover_machines();
     let listed = Arc::new(AtomicBool::new(false));
     remove_leftover_environments(listed.clone());
@@ -472,10 +436,10 @@ fn serve(db: &Path) -> Result<bool> {
     watcher.busy_timeout(Duration::from_millis(5000))?;
     let mut daemon = Daemon {
         experiments: experiment_store,
+        host: start_chats(chats.clone()),
         chats,
         instance: new_instance(),
         flights: HashMap::new(),
-        hosts: HashMap::new(),
         listed,
     };
     eprintln!(
@@ -491,7 +455,7 @@ fn serve(db: &Path) -> Result<bool> {
                 flight.cancel.store(true, Ordering::SeqCst);
             }
             let deadline = Instant::now() + Duration::from_secs(5);
-            daemon.stop_hosts(deadline);
+            daemon.stop_chats(deadline);
             while daemon.flights.values().any(|f| !f.handle.is_finished())
                 && Instant::now() < deadline
             {
@@ -515,12 +479,12 @@ fn serve(db: &Path) -> Result<bool> {
         }
         if RESTART.load(Ordering::SeqCst)
             && daemon.flights.is_empty()
-            && !daemon.chats.busy(&daemon.instance).unwrap_or(true)
+            && !daemon.chats.busy().unwrap_or(true)
         {
             eprintln!(
                 "golem daemon: restarting to run the installed build and read settings again"
             );
-            daemon.stop_hosts(Instant::now() + Duration::from_secs(5));
+            daemon.stop_chats(Instant::now() + Duration::from_secs(5));
             return Ok(true);
         }
         std::thread::sleep(POLL);

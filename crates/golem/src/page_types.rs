@@ -16,50 +16,10 @@ pub struct ChatCardResponse {
     pub chat_id: String,
     pub created_at: String,
     pub harness: String,
-    #[ts(type = r#""idle" | "waiting" | "running" | "needs_you" | "cancelling""#)]
+    #[ts(type = r#""idle" | "waiting" | "running" | "needs_you" | "stopping""#)]
     pub status: String,
     pub title: String,
     pub experiments: Vec<String>,
-}
-
-// One chat item: `seq`, `at`, and `kind`, and the fields its kind has (the `chat` module lists
-// them).
-#[derive(TS, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ChatItemResponse {
-    #[ts(optional)]
-    #[serde(default)]
-    pub answer: Option<String>,
-    pub at: String,
-    #[ts(
-        type = r#""user" | "agent" | "tool" | "permission" | "question" | "plan" | "error" | "queued""#
-    )]
-    pub kind: String,
-    #[ts(optional)]
-    #[serde(default)]
-    pub options: Option<Vec<ChatPermissionOptionResponse>>,
-    #[ts(optional)]
-    #[serde(default)]
-    pub queue_id: Option<String>,
-    #[ts(optional)]
-    #[serde(default)]
-    pub request_id: Option<String>,
-    pub seq: f64,
-    #[ts(optional)]
-    #[serde(default)]
-    pub status: Option<String>,
-    #[ts(optional)]
-    #[serde(default)]
-    pub text: Option<String>,
-    #[ts(optional)]
-    #[serde(default)]
-    pub title: Option<String>,
-    #[ts(optional)]
-    #[serde(default)]
-    pub tool_call_id: Option<String>,
-    #[ts(optional)]
-    #[serde(default)]
-    pub tool_kind: Option<String>,
 }
 
 #[derive(TS, Deserialize)]
@@ -70,30 +30,17 @@ pub struct ChatListResponse {
     pub format: f64,
 }
 
-#[derive(TS, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ChatPermissionOptionResponse {
-    pub kind: String,
-    pub name: String,
-    pub option_id: String,
-}
-
+/// `chat-read`, which every other chat action prints too.
 #[derive(TS, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChatResponse {
     pub chat_id: String,
     pub created_at: String,
-    pub error: Option<String>,
     pub experiments: Vec<String>,
-    #[ts(type = "1")]
-    pub format: f64,
     pub harness: String,
-    pub items: Vec<ChatItemResponse>,
-    // How many `queued` items close `items`.
-    pub queue: f64,
-    pub queue_held: bool,
-    #[ts(type = r#""idle" | "waiting" | "running" | "needs_you" | "cancelling""#)]
-    pub status: String,
+    /// The chat in eevee-chat's format, which solid-ditto's AgentChat draws.
+    #[ts(type = "ChatState")]
+    pub chat: eevee_chat::format::Chat,
 }
 
 #[derive(TS, Deserialize)]
@@ -533,16 +480,14 @@ pub struct SafeguardExceptionResponse {
     pub reason: String,
     pub safeguard: String,
 }
-const HEADER: &str = "// Generated from crates/golem/src/page_types.rs by ts-rs; don't edit. Regenerate with\n// `npm run generate:types`.\n";
+const HEADER: &str = "// Generated from crates/golem/src/page_types.rs by ts-rs; don't edit. Regenerate with\n// `npm run generate:types`.\n\nimport type { ChatState } from \"solid-ditto/chat\";\n";
 
 /// page/src/shared/api.gen.ts as the types render now.
 pub fn render() -> String {
     let config = ts_rs::Config::default();
     let declarations = [
         ChatCardResponse::decl(&config),
-        ChatItemResponse::decl(&config),
         ChatListResponse::decl(&config),
-        ChatPermissionOptionResponse::decl(&config),
         ChatResponse::decl(&config),
         ExperimentArmDiffResponse::decl(&config),
         ExperimentCallDetailResponse::decl(&config),
@@ -775,63 +720,24 @@ mod tests {
     #[test]
     fn chat_views_match_their_types() {
         use crate::chat::{ChatStore, actions};
+        use eevee_chat::store::Store;
         use serde_json::json;
         let folder = tempfile::tempdir().unwrap();
         let store = ChatStore::open(&folder.path().join("runs.db")).unwrap();
-        store.create("chat-1", &json!("devin")).unwrap();
-        store.send("chat-1", "Make my reviews shorter").unwrap();
-        for (kind, item) in [
-            ("agent", json!({"text": "Reading your reviews."})),
-            (
-                "tool",
-                json!({"tool_call_id": "c1", "title": "Run gh", "tool_kind": "execute",
-                            "status": "completed"}),
-            ),
-            (
-                "permission",
-                json!({"request_id": "7", "title": "Run gh", "status": "answered",
-                                  "answer": "allow",
-                                  "options": [{"option_id": "allow", "name": "Allow",
-                                               "kind": "allow_once"}]}),
-            ),
-            (
-                "question",
-                json!({"request_id": "8", "title": "Which split?", "status": "waiting",
-                       "options": [{"option_id": "dev", "name": "Dev", "kind": ""}]}),
-            ),
-            (
-                "plan",
-                json!({"request_id": "9", "title": "Hill climb", "status": "cancelled",
-                       "text": "1. Draft\n2. Judge",
-                       "options": [{"option_id": "approve", "name": "Approve",
-                                    "kind": "allow_once"}]}),
-            ),
-            (
-                "error",
-                json!({"text": "The harness exited during the turn"}),
-            ),
-        ] {
-            store.add_item("chat-1", kind, &item).unwrap();
-        }
-        store.link_experiment("chat-1", "exp-1").unwrap();
-        // A message sent while the turn runs waits in the queue.
-        store.move_status("chat-1", "waiting", "running").unwrap();
-        store.send("chat-1", "And shorter titles").unwrap();
-        let found = store.get("chat-1").unwrap().unwrap();
-        let view = actions::view(&store, &found).unwrap();
-        assert_eq!(view["items"].as_array().map(Vec::len), Some(8));
-        assert_eq!(
-            (
-                &view["items"][7]["kind"],
-                &view["items"][7]["seq"],
-                &view["queue"]
-            ),
-            (&json!("queued"), &json!(8), &json!(1))
-        );
+        let chat = eevee_chat::actions::new_chat(&store, json!("devin"), Some("A chat")).unwrap();
+        eevee_chat::actions::send(&store, &chat, "Make my reviews shorter").unwrap();
+        store.link_experiment(&chat, "exp-1").unwrap();
+        // A message sent while the turn waits goes to the queue.
+        eevee_chat::actions::send(&store, &chat, "And shorter titles").unwrap();
+        let view = actions::view(&store, &chat).unwrap();
+        assert_eq!(view["chat"]["queue"].as_array().map(Vec::len), Some(1));
         check::<ChatResponse>(&view, "a chat");
-        let list = json!({"format": 1, "chats": [actions::card(&store, &found).unwrap()]});
+        let [listed] = store.list().unwrap().try_into().ok().unwrap();
+        let list = json!({"format": 1, "chats": [actions::card(&store, &listed).unwrap()]});
         assert_eq!(list["chats"][0]["title"], "Make my reviews shorter");
+        assert_eq!(list["chats"][0]["status"], "waiting");
         check::<ChatListResponse>(&list, "the chat list");
+        assert!(store.read(&chat).is_ok());
     }
 
     #[test]
