@@ -138,9 +138,11 @@ The entry point is `bin/golem` (the binary `libexec/golem`). Use command
   the run database's chat tables (`chat::ChatStore` implements eevee-chat's `Store` over them,
   with no schema change; `chat/mod.rs` says how each table maps): they only write the
   database, and the daemon's eevee-chat host runs each turn on an eevee session of the chat's
-  agent in `<state>/chats/<id>/`. A message sent during a turn is queued (`chat-queue-edit`,
-  `chat-queue-remove`) and runs when the turn ends; `chat-steer` stops the turn and runs its
-  message next; `chat-cancel` stops it and holds the queue. `chat-approve` (confirmed) answers
+  agent in its working folder, `<state>/chat-work/<id>/` (once `<state>/chats/<id>/`, which
+  eevee-chat's deny list refuses the agent's file tools; a chat's next session moves an old
+  folder there, and `chat-delete` deletes both). A message sent during a turn is queued
+  (`chat-queue-edit`, `chat-queue-remove`) and runs when the turn ends; `chat-steer` stops the
+  turn and runs its message next; `chat-cancel` stops it and holds the queue. `chat-approve` (confirmed) answers
   what the agent waits on. `chat-delete` (confirmed) deletes a chat no host holds at once and
   marks a held one deleting, and the host stops its turn and session before deleting it;
   experiments stay, unlinked. `mcp` serves the agent Golem's tools (`chat/tools.rs`), which the

@@ -85,7 +85,8 @@ Golem neither reads nor writes the CoreWeave Evaluations service.
 - A chat's agent works with its own tools and sign-in in its chat folder. By default
   (`chat_level` full) it runs without asking, refused only what Golem's deny list names: other
   users, pushes and gh's named GitHub writes, credentials and the Mac's settings, global installs, and writes
-  to the user's keys, configs, and agent settings, installed skills, and Golem's state. It can't confirm a paid
+  to the user's keys, configs, and agent settings, installed skills, and Golem's state but its
+  experiment and chat folders. It can't confirm a paid
   start, a resume, or an install itself; the user does those on the page. At `chat_level` ask it
   asks in the chat before anything its mode doesn't allow. Its `gh` reads GitHub as the read-only
   token the user stored with `set-github-token` (`GH_TOKEN`); without one it uses the user's own

@@ -146,9 +146,9 @@ The agent is refused, at every level:
   `~/.codex`, `~/.cursor`), which load in every later session, and `~/.claude/skills`, which only
   `skill-install` writes.
 - **Writes to Golem's state**: every entry of the state folder but `experiments`, where the agent
-  writes datasets and plans: `chats` among them, which holds each chat's working folder, the
-  sessions' transcripts, and Devin's data folder; and the run database, where the chats and your
-  answers are, with its `-wal`, `-shm`, and lock files.
+  writes datasets and plans, and `chat-work`, which holds each chat's working folder: `chats`
+  among them, which holds the sessions' transcripts and Devin's data folder; and the run database,
+  where the chats and your answers are, with its `-wal`, `-shm`, and lock files.
 
 A refused call doesn't end the devin agent's turn: Golem gives Devin the list as eevee's reject
 rules, a hook Devin runs before each call that tells the agent the call isn't allowed, naming the
@@ -196,7 +196,9 @@ chat agent permissions when a chat's agent starts, so a change
 to them applies after Golem restarts (or after `pkill -USR1 -f 'golem-run daemon'`). A settings file from before Golem was only hill climbing may
 still hold retired settings (`target_registry`, `alert_webhook`, `port`, `ces`, `models`); Golem
 skips them and drops them at the next save. Each experiment's dataset and arm skills live in
-`<state>/experiments/<id>/`, and each chat's working folder in `<state>/chats/<id>/`. An ended
+`<state>/experiments/<id>/`, and each chat's working folder in `<state>/chat-work/<id>/` (a chat
+from before that keeps its folder in `<state>/chats/<id>/` until its agent next starts, which
+moves it). An ended
 experiment is packed into `<state>/archives/<id>.tar.xz`, which holds every prompt and transcript,
 so only you can read it; its `experiment.json` says `dataset_changed: true` when the dataset it copies
 no longer matches the one the experiment pinned. One that ended while no daemon ran, such as one

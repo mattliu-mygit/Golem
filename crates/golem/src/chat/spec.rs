@@ -27,13 +27,15 @@
 //! chat for the user's answer, which Prompting Time confirms (`chat-approve`).
 //!
 //! The deny list is eevee-chat's (`eevee_chat::deny`) with Golem's state folder, of which only
-//! `experiments` stays writable, plus the run database, where the chats and their answers are
-//! when it lies outside the state folder. eevee-chat refuses its list to an agent that takes no
-//! rules (Cursor, a custom command), so Golem renders the rules for Devin and Claude itself rather
-//! than through the host's config; Cursor and a custom command run at `ask` without it, as they
-//! always have. The chat's own folder,
-//! in `<state>/chats/`, is refused to the agent's file tools too, since eevee-chat keeps answers
-//! there in a file store; the agent writes datasets and skills in its experiments' folders.
+//! `experiments` and `chat-work`, the chats' working folders, stay writable, plus the run
+//! database, where the chats and their answers are when it lies outside the state folder.
+//! eevee-chat refuses its list to an agent that takes no rules (Cursor, a custom command), so
+//! Golem renders the rules for Devin and Claude itself rather than through the host's config;
+//! Cursor and a custom command run at `ask` without it, as they always have. eevee-chat always
+//! refuses `<state>/chats/`, where its file store would keep answers, so the chat's folder is in
+//! `<state>/chat-work/` (`super::folder`); `chats` keeps only what the agent never writes, eevee's
+//! transcripts and Devin's data folder. The agent writes datasets and skills in its experiments'
+//! folders.
 //!
 //! The agent works with its own tools, login, and the daemon's environment (without Devin
 //! Desktop's ACP_BACKEND and WINDSURF_EXT_HOST_PID, as Whooper runs Devin), passed as the spec's
@@ -58,7 +60,7 @@ use eevee_chat::tools::ToolServer;
 use eevee_chat::{ChatConfig, ChatId, deny};
 use serde_json::{Value, json};
 
-use super::{folder, row_id, transcripts};
+use super::{WORK, make_folder, row_id, transcripts};
 
 /// The harness when the setting is missing.
 pub const DEFAULT: &str = "devin";
@@ -308,11 +310,15 @@ impl Rules<'_> {
     }
 }
 
-/// Golem's state folder, of which the agent may write only experiment folders.
+/// The entries of Golem's state folder the agent's file tools may write: its experiments'
+/// folders and the chats' working folders.
+const WRITABLE: [&str; 2] = ["experiments", WORK];
+
+/// Golem's state folder, of which the agent may write only `WRITABLE`.
 fn places() -> deny::Places {
     deny::Places {
         plugin_state: crate::state::state_dir(),
-        writable: vec!["experiments".into()],
+        writable: WRITABLE.map(String::from).to_vec(),
     }
 }
 
@@ -337,9 +343,8 @@ pub fn config() -> ChatConfig {
 pub fn spec(chat: &ChatId, harness: &Value) -> Result<RunSpec, String> {
     let id = row_id(chat).ok_or_else(|| format!("{chat} isn't a Golem chat"))?;
     let harness = Harness::from_setting(harness)?;
-    let workdir = folder(&id);
-    std::fs::create_dir_all(&workdir)
-        .map_err(|error| format!("Couldn't create {}: {error}", workdir.display()))?;
+    let workdir = make_folder(&id)
+        .map_err(|error| format!("Couldn't create {}: {error}", super::folder(&id).display()))?;
     let settings = crate::settings::load().map_err(|error| error.to_string())?;
     let level = harness.level(chosen_level(&settings)?);
     let run_db = crate::settings::run_db_path(&settings);
@@ -533,17 +538,19 @@ mod tests {
         }
     }
 
-    /// Rules over a state folder that holds `experiments` and `settings.json`, and a run
-    /// database outside it.
+    /// Rules over a state folder that holds `experiments`, a chat's working folder, and
+    /// `settings.json`, and a run database outside it.
     fn rules(root: &Path) -> (deny::Places, PathBuf, PathBuf) {
         let state = root.join("state");
+        let workdir = state.join(WORK).join("chat-1");
         std::fs::create_dir_all(state.join("experiments")).unwrap();
+        std::fs::create_dir_all(&workdir).unwrap();
         std::fs::write(state.join("settings.json"), "{}").unwrap();
         let places = deny::Places {
             plugin_state: state.clone(),
-            writable: vec!["experiments".into()],
+            writable: WRITABLE.map(String::from).to_vec(),
         };
-        (places, root.join("runs.db"), state.join("chats/chat-1"))
+        (places, root.join("runs.db"), workdir)
     }
 
     #[test]
@@ -572,10 +579,15 @@ mod tests {
         ] {
             assert!(options.reject.contains(&rule), "no {rule}");
         }
+        for writable in WRITABLE {
+            let rule = format!("Write({s}/{writable}/**)");
+            assert!(!options.reject.contains(&rule), "{rule}");
+        }
+        // The workdir's own agent config is refused, though the folder is writable.
         assert!(
-            !options
+            options
                 .reject
-                .contains(&format!("Write({s}/experiments/**)"))
+                .contains(&format!("Write({s}/{WORK}/chat-1/.devin/**)"))
         );
         let Agent::Claude { options, .. } = harness(json!("claude")).agent(&rules).unwrap() else {
             panic!("not Claude");
@@ -587,6 +599,8 @@ mod tests {
         ] {
             assert!(options.disallowed_tools.contains(&rule), "no {rule}");
         }
+        let work = format!("Edit(/{s}/{WORK}/**)");
+        assert!(!options.disallowed_tools.contains(&work), "{work}");
         assert!(options.partial_messages);
         assert!(matches!(
             harness(json!("codex")).agent(&rules).unwrap(),

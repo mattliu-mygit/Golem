@@ -203,14 +203,14 @@ impl World {
         self.plugin.run(&args).json()
     }
 
+    /// The chat's working folder, the agent's workdir.
+    fn folder(&self, id: &str) -> PathBuf {
+        self.plugin.state().join("chat-work").join(id)
+    }
+
     /// What the stand-in agent logged in the chat's folder.
     fn agent_log(&self, id: &str) -> Vec<Value> {
-        let path = self
-            .plugin
-            .state()
-            .join("chats")
-            .join(id)
-            .join("agent-log.jsonl");
+        let path = self.folder(id).join("agent-log.jsonl");
         std::fs::read_to_string(path)
             .unwrap_or_default()
             .lines()
@@ -330,7 +330,7 @@ fn a_chat_streams_the_agents_reply_waits_for_a_confirmed_answer_and_survives_a_r
         started["cwd"]
             .as_str()
             .unwrap()
-            .ends_with(&format!("chats/{id}")),
+            .ends_with(&format!("chat-work/{id}")),
         "{started}"
     );
     assert_eq!(started["env"]["ACP_BACKEND"], Value::Null);
@@ -407,6 +407,10 @@ fn a_chat_an_earlier_golem_wrote_shows_its_items_and_continues_its_session() {
             '{{\"status\": \"completed\", \"title\": \"Ran ls\", \"tool_call_id\": \"exec:1\", \"tool_kind\": \"execute\"}}');",
         golem_chat_tables()
     ));
+    // Its folder was in `chats`, where it left a file.
+    let old = world.plugin.state().join("chats/chat-0a1b2c3d");
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::write(old.join("notes.txt"), "kept").unwrap();
     let listed = world.act(&["chats"]);
     assert_eq!(listed["chats"][0]["chat_id"], "chat-0a1b2c3d");
     assert_eq!(listed["chats"][0]["title"], "Go.");
@@ -421,6 +425,14 @@ fn a_chat_an_earlier_golem_wrote_shows_its_items_and_continues_its_session() {
     assert_eq!(said(&after)[3], "user: And now?");
     let loads = world.events("chat-0a1b2c3d", "load");
     assert_eq!(loads[0]["params"]["sessionId"], "wealthy-flier");
+    // The session goes on in the chat's folder in `chat-work`, which the old folder moved to.
+    let folder = world.folder("chat-0a1b2c3d");
+    assert_eq!(loads[0]["params"]["cwd"], folder.display().to_string());
+    assert_eq!(
+        std::fs::read_to_string(folder.join("notes.txt")).unwrap(),
+        "kept"
+    );
+    assert!(!old.exists());
     stop(daemon);
 }
 
@@ -735,8 +747,16 @@ fn a_devin_chat_runs_in_bypass_mode_with_golems_deny_list_by_default_and_warns_o
     ] {
         assert!(deny.contains(&rule), "no {rule} in {deny:#?}");
     }
+    // The agent's file tools write its experiments' folders and its own working folder, but
+    // not the folder's own agent config.
     assert!(
         !deny.iter().any(|rule| rule.contains("/experiments")),
+        "{deny:#?}"
+    );
+    let work = format!("{state}/chat-work");
+    assert!(!deny.contains(&format!("Write({work}/**)")), "{deny:#?}");
+    assert!(
+        deny.contains(&format!("Write({work}/{id}/.devin/**)")),
         "{deny:#?}"
     );
     let allow: Vec<String> =
@@ -788,6 +808,8 @@ fn a_claude_chat_runs_at_full_with_the_deny_list_and_a_codex_chat_at_auto_both_a
     ] {
         assert!(argv.contains(&word), "no {word} in {argv:?}");
     }
+    let work = format!("Edit(/{state}/chat-work/**)");
+    assert!(!argv.contains(&work), "{work} in {argv:?}");
     let env = &world.events(&claude, "started")[0]["env"];
     assert_eq!(env["CLAUDE_CODE_EFFORT_LEVEL"], "high");
     let log = world.agent_log(&codex);
@@ -897,8 +919,11 @@ fn print_delete(world: &World, id: &str) -> (Value, String) {
 fn deleting_an_idle_chat_confirms_first_removes_its_rows_and_folder_and_keeps_its_experiments() {
     let world = World::new(json!({}));
     let id = world.new_chat();
-    let folder = world.plugin.state().join("chats").join(&id);
+    let folder = world.folder(&id);
     assert!(folder.is_dir());
+    // A folder left in `chats` from before the move goes too.
+    let old = world.plugin.state().join("chats").join(&id);
+    std::fs::create_dir_all(&old).unwrap();
     // No daemon runs, so the message waits unclaimed, and a second one queues behind it.
     world.send(
         &id,
@@ -942,6 +967,7 @@ fn deleting_an_idle_chat_confirms_first_removes_its_rows_and_folder_and_keeps_it
     );
     assert_eq!(chat_rows(&world, &id), no_rows());
     assert!(!folder.exists());
+    assert!(!old.exists());
     assert_eq!(world.act(&["chats"])["chats"], json!([]));
     let gone = world.plugin.run(&["chat-read", "--item", &id]);
     assert!(
@@ -963,7 +989,7 @@ fn deleting_a_chat_during_a_turn_has_the_daemon_stop_the_turn_and_the_agent_and_
     let world = World::new(json!({}));
     let daemon = world.daemon();
     let id = world.new_chat();
-    let folder = world.plugin.state().join("chats").join(&id);
+    let folder = world.folder(&id);
     let transcripts = world
         .plugin
         .state()

@@ -128,9 +128,36 @@ fn new_id() -> String {
     format!("chat-{}", hex::encode(bytes))
 }
 
-/// The chat's folder in the state folder, the agent's workdir.
+/// The state folder's entry that holds the chats' working folders, which the agent's file tools
+/// may write (`spec`'s deny list). They were in `chats`, which eevee-chat's deny list always
+/// refuses, since its file store keeps answers there; Golem keeps its chats and answers in the
+/// run database, and only eevee's transcripts and Devin's data folder in `chats`.
+pub const WORK: &str = "chat-work";
+
+/// The chat's working folder, the agent's workdir: `<state>/chat-work/<id>/`.
 pub fn folder(id: &str) -> PathBuf {
+    crate::state::state_dir().join(WORK).join(id)
+}
+
+/// The chat's working folder before it moved to `chat-work`.
+fn old_folder(id: &str) -> PathBuf {
     crate::state::state_dir().join("chats").join(id)
+}
+
+/// Creates the chat's working folder and returns it. A chat made before the move has its old
+/// folder moved there first, so its agent finds the files it wrote when its session goes on in
+/// the new folder; a chat that has both keeps the old one until it is deleted.
+pub fn make_folder(id: &str) -> std::io::Result<PathBuf> {
+    let workdir = folder(id);
+    std::fs::create_dir_all(workdir.parent().expect("a chat's folder has a parent"))?;
+    if !workdir.exists() {
+        match std::fs::rename(old_folder(id), &workdir) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            done => done?,
+        }
+    }
+    std::fs::create_dir_all(&workdir)?;
+    Ok(workdir)
 }
 
 /// Where eevee keeps the transcripts of the chat's sessions, outside the chat's folder.
@@ -141,9 +168,10 @@ pub fn transcripts(id: &str) -> PathBuf {
         .join(id)
 }
 
-/// Deletes the chat's folder and its sessions' transcripts; one already gone is no error.
+/// Deletes the chat's folder, any folder it had before the move to `chat-work`, and its
+/// sessions' transcripts; one already gone is no error.
 pub fn remove_folder(id: &str) -> std::io::Result<()> {
-    for path in [folder(id), transcripts(id)] {
+    for path in [folder(id), old_folder(id), transcripts(id)] {
         match std::fs::remove_dir_all(path) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             done => done?,
