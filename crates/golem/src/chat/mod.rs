@@ -535,6 +535,15 @@ impl Store for ChatStore {
         Ok(Stored { head, items })
     }
 
+    fn head(&self, chat: &ChatId) -> eevee_chat::Result<Head> {
+        let id = row_id(chat).ok_or_else(|| not_found(chat))?;
+        let mut connection = self.lock();
+        // One snapshot, so the chat's row, its head row, and its queue agree.
+        let transaction = connection.transaction().map_err(failed)?;
+        let loaded = Self::load(&transaction, &id)?.filter(|loaded| !loaded.deleting);
+        Ok(loaded.ok_or_else(|| not_found(chat))?.head)
+    }
+
     fn update(&self, chat: &ChatId, change: Change) -> eevee_chat::Result<()> {
         let id = row_id(chat).ok_or_else(|| not_found(chat))?;
         let mut connection = self.lock();
