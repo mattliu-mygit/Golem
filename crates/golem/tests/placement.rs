@@ -487,9 +487,9 @@ fn smol_runtime(world: &World) -> PathBuf {
     let runtime = root.join("runtime.json");
     write(
         runtime.clone(),
-        &json!({"schema_version": "1", "workspace_root": root,
+        &json!({"schema_version": "1",
                 "image": format!("ghcr.io/x/r@{digest}"), "image_digest": digest,
-                "timeout_seconds": 60, "network_enabled": true,
+                "timeout_seconds": 60,
                 "environment_overrides": {"HOME": "/root", "PWD": "/workspace"},
                 "executables": ["devin"]}),
     );

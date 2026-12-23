@@ -962,31 +962,15 @@ mod tests {
     }
 
     #[test]
-    fn the_tables_join_an_existing_run_database_and_another_schema_is_refused() {
+    fn a_database_another_schema_wrote_is_refused() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("runs.db");
-        // A database from before Golem was only hill climbing, with a retired run in it.
-        Connection::open(&path)
-            .unwrap()
-            .execute_batch(
-                "CREATE TABLE runs (run_id TEXT PRIMARY KEY, status TEXT NOT NULL);
-                 INSERT INTO runs VALUES ('run-1', 'complete');
-                 PRAGMA user_version = 12;",
-            )
-            .unwrap();
         let store = ExperimentStore::open(&path).unwrap();
         started(&store);
         drop(store);
-        let status: String = Connection::open(&path)
-            .unwrap()
-            .query_row("SELECT status FROM runs WHERE run_id = 'run-1'", [], |r| {
-                r.get(0)
-            })
-            .unwrap();
-        assert_eq!(status, "complete");
         Connection::open(&path)
             .unwrap()
-            .execute_batch("PRAGMA user_version = 11")
+            .execute_batch("PRAGMA user_version = 12")
             .unwrap();
         assert!(matches!(
             ExperimentStore::open(&path),

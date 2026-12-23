@@ -497,14 +497,6 @@ impl Plan {
         }
     }
 
-    /// The problems with the plan's `compare` block alone, which `experiment-compare` checks a
-    /// finished experiment's new block with.
-    pub fn compare_problems(&self) -> Vec<Problem> {
-        let mut problems = Vec::new();
-        self.check_compare(&mut problems);
-        problems
-    }
-
     fn check_compare(&self, problems: &mut Vec<Problem>) {
         let Some(compare) = &self.compare else {
             return;

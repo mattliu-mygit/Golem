@@ -1,11 +1,9 @@
-//! The run database: one SQLite file that holds experiments (`experiments::store`) and chats
-//! (`chat`), and, in databases from before Golem was only hill climbing, the retired evaluation
-//! runs, which Golem leaves as they are and never reads. The file keeps its old default name and
-//! location (`settings::run_db_path`) so existing chats and experiments stay.
+//! The run database: one SQLite file, by default `<state folder>/runs.db`
+//! (`settings::run_db_path`), that holds experiments (`experiments::store`) and chats (`chat`).
 //!
-//! The schema version (`PRAGMA user_version`) stays 12, the version those databases have; the
-//! experiment and chat tables share it. The database is disposable pre-release state and is never
-//! migrated: a database another schema wrote is refused.
+//! The experiment and chat tables share one schema version (`PRAGMA user_version`). The database
+//! is disposable pre-release state and is never migrated: a database another schema wrote is
+//! refused.
 
 use std::path::Path;
 use std::time::Duration;
@@ -13,7 +11,7 @@ use std::time::Duration;
 use golem_eval::canonical_json::Style;
 use rusqlite::{Connection, TransactionBehavior};
 
-pub const SCHEMA_VERSION: i64 = 12;
+pub const SCHEMA_VERSION: i64 = 13;
 
 /// `json.dumps(value, sort_keys=True)`: the store's JSON columns.
 pub const SORTED: Style = Style {
@@ -128,7 +126,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_new_database_is_schema_12_and_another_schema_is_refused() {
+    fn a_new_database_is_schema_13_and_another_schema_is_refused() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("runs.db");
         prepare(&path).unwrap();
@@ -136,15 +134,15 @@ mod tests {
             .unwrap()
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 12);
+        assert_eq!(version, 13);
         Connection::open(&path)
             .unwrap()
-            .execute_batch("PRAGMA user_version = 11")
+            .execute_batch("PRAGMA user_version = 12")
             .unwrap();
         let Err(StoreError::Database(message)) = prepare(&path) else {
-            panic!("a v11 database must be refused");
+            panic!("a v12 database must be refused");
         };
-        assert!(message.starts_with("unsupported run database schema: 11; delete"));
+        assert!(message.starts_with("unsupported run database schema: 12; delete"));
     }
 
     #[test]

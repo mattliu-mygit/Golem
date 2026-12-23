@@ -123,11 +123,6 @@ fn random_hex() -> String {
 /// for the run database the daemon serves. Smol CLI 1.32.2 accepts `--label` but
 /// `machine ls --json` shows no labels, so the name carries the owner.
 const MACHINE_PREFIX: &str = "golem-";
-/// The name tool-using calls' machines had before names carried an owner, `hillclimb-<random>`.
-/// Any daemon deletes these at its start, since no current Golem makes them; delete this once no
-/// Mac has an install from before the owner names (commit 3455e86) left running.
-static OLD_HILLCLIMB_NAME: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^hillclimb-[0-9a-f]{8}$").unwrap());
 static OWNER: OnceLock<String> = OnceLock::new();
 
 /// Eight hex digits of the SHA-256 of `path`'s canonical form.
@@ -672,9 +667,8 @@ impl Machine for CliMachine {
 
 /// The machines named for this process's owner, which, when the daemon starts, an earlier
 /// daemon serving the same run database left behind: only one daemon serves a database, and a
-/// kill or crash stops one before it deletes its machines. Also any machine with the old name
-/// `hillclimb-<random>`. Branches come first, since Smol refuses to delete a machine that still
-/// has branches.
+/// kill or crash stops one before it deletes its machines. Branches come first, since Smol
+/// refuses to delete a machine that still has branches.
 pub fn leftover_machines(executable: &str) -> Result<Vec<String>, String> {
     let listed = run(
         &[executable, "machine", "ls", "--local", "--json"],
@@ -697,7 +691,7 @@ pub fn leftover_machines(executable: &str) -> Result<Vec<String>, String> {
         .filter_map(|machine| {
             let name = machine["name"].as_str()?;
             let source = machine["parent_machine"].is_null();
-            (name.starts_with(&prefix) || OLD_HILLCLIMB_NAME.is_match(name))
+            name.starts_with(&prefix)
                 .then(|| (source, name.to_string()))
         })
         .collect();

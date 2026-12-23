@@ -455,59 +455,6 @@ fn timeline(calls: &[Value]) -> Vec<Value> {
 /// leaderboard of what the plan's `compare` block ranks, the ladder table when it ranks steps,
 /// and the chart views built from them or attached by an agent. A failed experiment's partial
 /// result is shown too.
-/// The experiment's plan with the `compare` block `experiment-compare` set after it ran, if any:
-/// comparing is analysis only, so a finished experiment may be compared another way.
-pub fn effective_plan(found: &Experiment) -> Value {
-    let mut plan = found.plan.clone();
-    if let Some(compare) = std::fs::read_to_string(folder(&found.experiment_id).join(COMPARE_FILE))
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-    {
-        plan["compare"] = compare;
-    }
-    plan
-}
-
-const COMPARE_FILE: &str = "compare.json";
-
-/// `experiment-compare`: sets how a finished experiment's result is compared, checked like a
-/// plan's `compare` block; what ran stays as it was.
-pub fn set_compare(path: &Path, id: &str, text: &str) -> Result<Value> {
-    let store = open(path)?;
-    let found = experiment(&store, id)?;
-    // Refused before the block is saved: compare.json would otherwise lie over the plan's own
-    // compare block from then on.
-    if found.result.is_none() {
-        return Err(refused(format!(
-            "Experiment {id} is {}; it has no result yet.",
-            found.status
-        )));
-    }
-    let compare: Value = serde_json::from_str(text)
-        .map_err(|error| refused(format!("The compare block isn't JSON: {error}")))?;
-    let mut plan = found.plan.clone();
-    plan["compare"] = compare.clone();
-    let parsed = super::plan::Plan::parse(&plan)
-        .map_err(|problem| refused(format!("The compare block has a problem: {problem}")))?;
-    let problems = parsed.compare_problems();
-    if !problems.is_empty() {
-        return Err(refused(format!(
-            "The compare block has problems: {}",
-            problems
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join("; ")
-        )));
-    }
-    eevee_os::fs::write_atomic(
-        &folder(id).join(COMPARE_FILE),
-        compare.to_string().as_bytes(),
-    )?;
-    let _ = crate::notify_runs_changed();
-    results_view(&store, &experiment(&store, id)?)
-}
-
 pub fn results_view(store: &ExperimentStore, found: &Experiment) -> Result<Value> {
     let id = &found.experiment_id;
     let Some(result) = &found.result else {
@@ -518,7 +465,7 @@ pub fn results_view(store: &ExperimentStore, found: &Experiment) -> Result<Value
     };
     let comparison = &result["comparison"];
     // A plan saved before a field it no longer has ranks the arms against the result's base.
-    let plan = super::plan::Plan::parse(&effective_plan(found)).ok();
+    let plan = super::plan::Plan::parse(&found.plan).ok();
     let calls = match &plan {
         Some(plan) if plan.comparison().subject == super::plan::Subject::Steps => {
             store.succeeded_calls(id).map_err(refusal)?
@@ -552,7 +499,7 @@ pub fn results_view(store: &ExperimentStore, found: &Experiment) -> Result<Value
     // The answer per question first; the page draws it and folds the rest under it.
     let mut views: Vec<Value> = super::answers::answer(&ranked, &run).into_iter().collect();
     views.extend(super::views::built(&ranked));
-    views.extend(super::views::served(id));
+    views.extend(super::views::attached(id));
     let step_scores = ranked.study.as_ref().map(|study| {
         study
             .scores
@@ -646,7 +593,7 @@ pub fn list(path: &Path) -> Result<Value> {
             let mut line = card(experiment);
             // A study that ranks steps, such as judges, answers with its leader, not the fixture
             // arms' verdict.
-            if effective_plan(experiment)["compare"]["subject"] == "steps"
+            if experiment.plan["compare"]["subject"] == "steps"
                 && experiment.result.is_some()
                 && let Some(best) = results_view(&store, experiment)
                     .ok()

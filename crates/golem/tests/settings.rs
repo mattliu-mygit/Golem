@@ -15,61 +15,6 @@ fn get_settings_prints_blank_fields_and_export_off() {
 }
 
 #[test]
-fn retired_settings_are_skipped_when_read_and_dropped_at_the_next_save() {
-    let plugin = Plugin::new();
-    let old = json!({
-        "run_db": "",
-        "target_registry": "/x/targets.json",
-        "alert_webhook": "",
-        "port": 8787,
-        "ces": {"url": "", "scope_ref": "", "dataset_id": ""},
-        "models": {"judges": ["devin:claude-sonnet-5-medium"]},
-        "chat_harness": "codex",
-    });
-    plugin.write_state("settings.json", &old);
-    let read = plugin.run(&["get-settings"]).json();
-    assert_eq!(
-        read,
-        json!({"run_db": "", "sandbox_runtime": "", "otel_export": "off", "otel_export_content": "off", "chat_harness": "codex"})
-    );
-    let saved = plugin
-        .run(&["save-settings", r#"{"otel_export": "on"}"#])
-        .json();
-    let file = std::fs::read_to_string(plugin.state().join("settings.json")).unwrap();
-    assert_eq!(
-        serde_json::from_str::<serde_json::Value>(&file).unwrap(),
-        saved
-    );
-    assert!(saved.get("models").is_none() && saved.get("port").is_none());
-    assert_eq!(saved["chat_harness"], "codex");
-}
-
-#[test]
-fn the_first_run_moves_the_state_folder_from_its_old_monopole_name() {
-    let plugin = Plugin::new();
-    let old = plugin.folder.path().join("state").join("monopole");
-    std::fs::create_dir_all(&old).unwrap();
-    std::fs::write(
-        old.join("settings.json"),
-        json!({"otel_export": "on"}).to_string(),
-    )
-    .unwrap();
-
-    let first = plugin.run(&["get-settings"]);
-    assert_eq!(first.json()["otel_export"], "on");
-    assert!(
-        first.err.contains("moved the state folder"),
-        "{}",
-        first.err
-    );
-    assert!(!old.exists());
-    assert!(plugin.state().join("settings.json").is_file());
-    let second = plugin.run(&["get-settings"]);
-    assert_eq!(second.json()["otel_export"], "on");
-    assert_eq!(second.err, "");
-}
-
-#[test]
 fn save_settings_merges_the_changed_fields_and_the_run_db_setting_wins() {
     let plugin = Plugin::new();
     let runtime = plugin.folder.path().join("runtime.json");
@@ -204,4 +149,17 @@ fn the_state_folder_needs_home_and_ignores_a_relative_xdg_state_home() {
         .unwrap());
     assert_eq!(refused.code, 2, "{}", refused.err);
     assert!(refused.err.contains("HOME is not set"), "{}", refused.err);
+}
+
+#[test]
+fn without_a_run_db_setting_or_variable_the_run_database_is_in_the_state_folder() {
+    let plugin = Plugin::bare();
+    let made = ran(plugin
+        .command(&["experiment-new", "--question", "Where?"], &[])
+        .env_remove("GOLEM_RUN_DB")
+        .output()
+        .unwrap());
+    assert_eq!(made.code, 0, "{}", made.err);
+    assert!(plugin.state().join("runs.db").is_file());
+    assert!(!plugin.db().exists());
 }

@@ -1,9 +1,6 @@
 //! The plugin's settings (`plugin/settings.py`). Prompting Time draws a form from
 //! `schemas/plugin-settings.json`, reads the values with `get-settings`, and saves changed fields
 //! with `save-settings '<json>'`; they live in `<state folder>/settings.json`.
-//!
-//! A settings file from before Golem was only hill climbing may still hold the retired settings
-//! (`RETIRED`): reading skips them, and the next save drops them.
 
 use std::path::PathBuf;
 
@@ -11,12 +8,10 @@ use golem_eval::canonical_json::{INDENTED_ASCII, dumps};
 use serde_json::{Value, json};
 
 use crate::failure::{Result, configuration};
-use crate::state::{expand_user, home, state_dir};
+use crate::state::{expand_user, state_dir};
 use eevee_os::fs::write_atomic;
 
 const PATH_SETTINGS: [&str; 2] = ["run_db", "sandbox_runtime"];
-/// The settings of the retired runs, review, CES, and server, which a saved file may still hold.
-const RETIRED: [&str; 5] = ["target_registry", "alert_webhook", "port", "ces", "models"];
 
 fn defaults() -> Value {
     json!({
@@ -32,8 +27,7 @@ fn strip(text: &str) -> String {
     crate::text::py_strip(text).to_string()
 }
 
-/// The saved settings over the defaults, without the retired ones: blank text and export off
-/// where nothing is saved.
+/// The saved settings over the defaults: blank text and export off where nothing is saved.
 pub fn load() -> Result<Value> {
     let path = state_dir().join("settings.json");
     let settings = defaults();
@@ -46,13 +40,6 @@ pub fn load() -> Result<Value> {
         .map_err(|error| {
             configuration(format!("{} is not readable JSON: {error}", path.display()))
         })?;
-    let saved = match saved {
-        Value::Object(mut map) => {
-            map.retain(|key, _| !RETIRED.contains(&key.as_str()));
-            Value::Object(map)
-        }
-        other => other,
-    };
     merge(settings, &saved, &path.display().to_string())
 }
 
@@ -143,23 +130,16 @@ pub fn save(changes_json: &str) -> Result<Value> {
     Ok(settings)
 }
 
-/// The variable that names the run database when the run_db setting is blank, and the name it
-/// had before Golem was renamed from weave-agent-signals, still read.
-const RUN_DB_VARIABLES: [&str; 2] = ["GOLEM_RUN_DB", "WEAVE_AGENT_SIGNALS_RUN_DB"];
-
-/// The run database: the run_db setting, else GOLEM_RUN_DB (or its old name,
-/// WEAVE_AGENT_SIGNALS_RUN_DB), else `~/.weave-agent-signals/runs.db`, the default location from
-/// before the rename, kept so existing chats and experiments stay.
+/// The run database: the run_db setting, else GOLEM_RUN_DB, else `<state folder>/runs.db`.
 pub fn run_db_path(settings: &Value) -> PathBuf {
     let setting = settings["run_db"].as_str().unwrap_or_default();
     if !setting.is_empty() {
         return expand_user(setting);
     }
-    RUN_DB_VARIABLES
-        .iter()
-        .find_map(|name| std::env::var(name).ok().filter(|value| !value.is_empty()))
-        .map(|value| expand_user(&value))
-        .unwrap_or_else(|| home().join(".weave-agent-signals").join("runs.db"))
+    match std::env::var("GOLEM_RUN_DB") {
+        Ok(value) if !value.is_empty() => expand_user(&value),
+        _ => state_dir().join("runs.db"),
+    }
 }
 
 /// Sets the environment variable of each path setting that is not blank (`apply_settings`), so

@@ -6,7 +6,7 @@
   "properties": {
     "run_db": {
       "title": "Run database",
-      "description": "Path of the SQLite database that holds Golem's experiments and chats. Blank uses GOLEM_RUN_DB (or its old name, WEAVE_AGENT_SIGNALS_RUN_DB), else ~/.weave-agent-signals/runs.db.",
+      "description": "Path of the SQLite database that holds Golem's experiments and chats. Blank uses GOLEM_RUN_DB, else runs.db in Golem's state folder (~/.local/state/golem).",
       "type": "string"
     },
     "sandbox_runtime": {

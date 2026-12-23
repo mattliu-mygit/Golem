@@ -774,8 +774,8 @@ fn a_tool_using_draft_shares_the_copy_of_the_skill_folder_taken_at_start() {
     let runtime = root.join("runtime.json");
     write(
         runtime.clone(),
-        &json!({"schema_version": "1", "workspace_root": root, "image": format!("ghcr.io/x/r@{digest}"),
-                "image_digest": digest, "timeout_seconds": 60, "network_enabled": true,
+        &json!({"schema_version": "1", "image": format!("ghcr.io/x/r@{digest}"),
+                "image_digest": digest, "timeout_seconds": 60,
                 "environment_overrides": {"HOME": "/root", "PWD": "/workspace"},
                 "executables": ["devin"]}),
     );
@@ -818,7 +818,7 @@ exit 0
 "#;
 
 #[test]
-fn a_starting_daemon_deletes_only_its_database_s_and_old_golems_leftover_machines() {
+fn a_starting_daemon_deletes_only_its_database_s_leftover_machines() {
     let world = World::new();
     let root = world.plugin.folder.path();
     common::fake_bin(root, &[("smol", LISTING_SMOL)]);
@@ -831,7 +831,6 @@ fn a_starting_daemon_deletes_only_its_database_s_and_old_golems_leftover_machine
         {"name": branch, "parent_machine": ours},
         {"name": "golem-ffffffff-warm-0a0b0c0d", "parent_machine": null},
         {"name": "hillclimb-0a0b0c0d", "parent_machine": null},
-        {"name": "hillclimb-0a0b0c0", "parent_machine": null},
         {"name": "devbox"},
     ]);
     write(world.bin.join("machines.json"), &machines);
@@ -847,11 +846,11 @@ fn a_starting_daemon_deletes_only_its_database_s_and_old_golems_leftover_machine
             .map(str::to_string)
             .collect::<Vec<_>>()
     };
-    world.wait_for("the leftovers to be deleted", || removed().len() == 3);
+    world.wait_for("the leftovers to be deleted", || removed().len() == 2);
     stop(daemon);
-    // The branch goes first: Smol refuses to delete a machine that still has branches. A machine
-    // with the old name `hillclimb-<random>` goes too, whichever daemon left it.
-    assert_eq!(removed(), [branch, ours, "hillclimb-0a0b0c0d".to_string()]);
+    // The branch goes first: Smol refuses to delete a machine that still has branches. Another
+    // database's machines, and machines Golem didn't name, stay.
+    assert_eq!(removed(), [branch, ours]);
 }
 
 #[test]

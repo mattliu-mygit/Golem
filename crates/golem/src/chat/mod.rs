@@ -5,8 +5,8 @@
 //! the agent's CLI starts as `golem mcp`. eevee-chat holds the chat's rules: the queue, steer,
 //! stop, recovery after a crash, and approvals answered only with the user's confirmation.
 //!
-//! Chats live in the run database, beside experiments, in the tables they had before
-//! eevee-chat, which `ChatStore` reads and writes as eevee-chat's store:
+//! Chats live in the run database, beside experiments, in tables `ChatStore` reads and writes as
+//! eevee-chat's store:
 //!
 //! | eevee-chat | the run database |
 //! | --- | --- |
@@ -19,16 +19,8 @@
 //! | context, the session's working folder, the approvals the turn waits on with their answers, a steer under way | the chat's `head` row: `chat_items` seq 0 |
 //! | items | `chat_items` from seq 1, each in eevee-chat's format with its kind in `kind` |
 //!
-//! Items Golem wrote before eevee-chat (kinds `agent`, `tool`, `permission`, `question`, `plan`,
-//! `error`, and `user` without an id) read as the format's items: `assistant`, `step`, an
-//! `approval` that was answered or cancelled (none waits once its turn ended), `note`, and
-//! `user`, each named `seq-<seq>`. An item eevee-chat writes is its JSON, which carries its kind,
-//! so the two never mix up; earlier Golem shows the new kinds as nothing, and reads `user` items
-//! and the `harness` setting as before. `chats.error` is no longer written.
-//!
 //! `chat_experiments` links the experiments the chat's agent created through its
-//! `experiment_new` tool. The link is a table of its own, not a column on `experiments`, because
-//! existing run databases already have that table.
+//! `experiment_new` tool.
 //!
 //! chat-delete deletes a chat no host holds at once: its rows in every chat table, then its
 //! folder. A chat the host holds is marked deleting in its head row, which every action treats
@@ -45,8 +37,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
-use eevee::events::{ApprovalKind, ApprovalOption, StepStatus, ToolKind};
-use eevee_chat::format::{Asked, Item, QueueItem, Status};
+use eevee_chat::format::{Item, QueueItem, Status};
 use eevee_chat::store::{Change, Head, Step, Store, Stored, Waiting};
 use eevee_chat::{ChatId, Error, HostId};
 use golem_eval::canonical_json::dumps;
@@ -67,7 +58,6 @@ CREATE TABLE IF NOT EXISTS chats (
     harness TEXT NOT NULL,
     acp_session_id TEXT,
     status TEXT NOT NULL,
-    error TEXT,
     claim TEXT
 );
 CREATE TABLE IF NOT EXISTS chat_items (
@@ -129,9 +119,8 @@ fn new_id() -> String {
 }
 
 /// The state folder's entry that holds the chats' working folders, which the agent's file tools
-/// may write (`spec`'s deny list). They were in `chats`, which eevee-chat's deny list always
-/// refuses, since its file store keeps answers there; Golem keeps its chats and answers in the
-/// run database, and only eevee's transcripts and Devin's data folder in `chats`.
+/// may write (`spec`'s deny list). eevee-chat's deny list always refuses `chats`, where Golem
+/// keeps only eevee's transcripts and Devin's data folder.
 pub const WORK: &str = "chat-work";
 
 /// The chat's working folder, the agent's workdir: `<state>/chat-work/<id>/`.
@@ -139,23 +128,9 @@ pub fn folder(id: &str) -> PathBuf {
     crate::state::state_dir().join(WORK).join(id)
 }
 
-/// The chat's working folder before it moved to `chat-work`.
-fn old_folder(id: &str) -> PathBuf {
-    crate::state::state_dir().join("chats").join(id)
-}
-
-/// Creates the chat's working folder and returns it. A chat made before the move has its old
-/// folder moved there first, so its agent finds the files it wrote when its session goes on in
-/// the new folder; a chat that has both keeps the old one until it is deleted.
+/// Creates the chat's working folder and returns it.
 pub fn make_folder(id: &str) -> std::io::Result<PathBuf> {
     let workdir = folder(id);
-    std::fs::create_dir_all(workdir.parent().expect("a chat's folder has a parent"))?;
-    if !workdir.exists() {
-        match std::fs::rename(old_folder(id), &workdir) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            done => done?,
-        }
-    }
     std::fs::create_dir_all(&workdir)?;
     Ok(workdir)
 }
@@ -168,10 +143,9 @@ pub fn transcripts(id: &str) -> PathBuf {
         .join(id)
 }
 
-/// Deletes the chat's folder, any folder it had before the move to `chat-work`, and its
-/// sessions' transcripts; one already gone is no error.
+/// Deletes the chat's folder and its sessions' transcripts; one already gone is no error.
 pub fn remove_folder(id: &str) -> std::io::Result<()> {
-    for path in [folder(id), old_folder(id), transcripts(id)] {
+    for path in [folder(id), transcripts(id)] {
         match std::fs::remove_dir_all(path) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             done => done?,
@@ -252,8 +226,7 @@ fn column_of(status: Status) -> eevee_chat::Result<&'static str> {
     })
 }
 
-/// The host run a `claim` names; a claim an earlier Golem wrote is any text, which names a host
-/// run that has stopped.
+/// The host run a `claim` names.
 fn host_of(claim: String) -> HostId {
     serde_json::from_value(Value::String(claim)).expect("a host id is a string")
 }
@@ -263,77 +236,6 @@ fn claim_of(host: &HostId) -> String {
         Ok(Value::String(claim)) => claim,
         _ => unreachable!("a host id is a string"),
     }
-}
-
-/// Milliseconds since the Unix epoch of an item's `at`; 0 when it isn't a time.
-fn millis(at: &str) -> u64 {
-    at.parse::<jiff::Timestamp>()
-        .map_or(0, |time| time.as_millisecond().max(0) as u64)
-}
-
-/// The item an earlier Golem stored as `kind` with `fields`, in eevee-chat's format; none for a
-/// kind it never wrote.
-fn legacy(seq: i64, at: &str, kind: &str, fields: &Value) -> Option<Item> {
-    let id = format!("seq-{seq}");
-    let text = |key: &str| fields[key].as_str().unwrap_or_default().to_string();
-    Some(match kind {
-        "user" => Item::User {
-            id,
-            text: text("text"),
-            at: millis(at),
-        },
-        "agent" => Item::Assistant {
-            id,
-            text: text("text"),
-            streaming: false,
-        },
-        "tool" => Item::Step {
-            id,
-            tool: serde_json::from_value(fields["tool_kind"].clone()).unwrap_or(ToolKind::Other),
-            title: text("title"),
-            detail: None,
-            status: match fields["status"].as_str() {
-                Some("completed") => StepStatus::Completed,
-                Some("pending") => StepStatus::Pending,
-                Some("in_progress") => StepStatus::Running,
-                _ => StepStatus::Failed,
-            },
-            started_at: millis(at),
-        },
-        "permission" | "question" | "plan" => {
-            let options = (fields["options"].as_array().into_iter().flatten())
-                .map(|option| ApprovalOption {
-                    option_id: option["option_id"].as_str().unwrap_or_default().into(),
-                    label: option["name"].as_str().unwrap_or_default().into(),
-                    kind: serde_json::from_value(option["kind"].clone())
-                        .unwrap_or(ApprovalKind::AllowOnce),
-                })
-                .collect();
-            let fallback = match kind {
-                "permission" => "Permission",
-                "question" => "Question",
-                _ => "Plan",
-            };
-            let title = Some(text("title")).filter(|title| !title.is_empty());
-            let answer = fields["answer"].as_str().map(str::to_string);
-            Item::Approval {
-                id,
-                title: title.unwrap_or_else(|| fallback.into()),
-                detail: Some(text("text")).filter(|detail| !detail.is_empty()),
-                options,
-                status: match fields["status"].as_str() {
-                    Some("answered") => Asked::Answered,
-                    _ => Asked::Cancelled,
-                },
-                answer,
-            }
-        }
-        "error" => Item::Note {
-            id,
-            text: text("text"),
-        },
-        _ => return None,
-    })
 }
 
 pub struct ChatStore {
@@ -438,8 +340,7 @@ impl ChatStore {
                 waiting: extra.waiting,
                 steering: extra.steering,
             },
-            // An earlier Golem marked a chat it was deleting by its status.
-            deleting: extra.deleting || status == "deleting",
+            deleting: extra.deleting,
             status,
             queued_at,
         }))
@@ -556,33 +457,19 @@ impl ChatStore {
     /// The chat's items in order, in eevee-chat's format.
     fn items(connection: &Connection, id: &str) -> eevee_chat::Result<Vec<Item>> {
         let mut statement = connection
-            .prepare(
-                "SELECT seq, at, kind, json FROM chat_items WHERE chat_id = ? AND seq > 0 \
-                 ORDER BY seq",
-            )
+            .prepare("SELECT seq, json FROM chat_items WHERE chat_id = ? AND seq > 0 ORDER BY seq")
             .map_err(failed)?;
         let rows = statement
             .query_map(params![id], |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                ))
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
             })
             .map_err(failed)?;
         let mut items = Vec::new();
         for row in rows {
-            let (seq, at, kind, text) = row.map_err(failed)?;
-            let fields: Value = serde_json::from_str(&text).unwrap_or_default();
-            let item = if fields.get("kind").is_some() {
-                Some(serde_json::from_value(fields).map_err(|e| {
-                    Error::failed(format!("chat {id}'s item {seq} isn't an item: {e}"))
-                })?)
-            } else {
-                legacy(seq, &at, &kind, &fields)
-            };
-            items.extend(item);
+            let (seq, text) = row.map_err(failed)?;
+            let item = serde_json::from_str(&text)
+                .map_err(|e| Error::failed(format!("chat {id}'s item {seq} isn't an item: {e}")))?;
+            items.push(item);
         }
         Ok(items)
     }
@@ -747,8 +634,7 @@ impl ChatStore {
         let connection = self.lock();
         let mut statement = connection
             .prepare(
-                "SELECT chat_id, created_at, harness, status FROM chats WHERE status != 'deleting' \
-                 AND NOT EXISTS (SELECT 1 FROM chat_items WHERE chat_items.chat_id = chats.chat_id \
+                "SELECT chat_id, created_at, harness, status FROM chats WHERE NOT EXISTS (SELECT 1 FROM chat_items WHERE chat_items.chat_id = chats.chat_id \
                  AND seq = 0 AND json_extract(json, '$.deleting')) \
                  ORDER BY created_at DESC, rowid DESC",
             )
@@ -865,20 +751,6 @@ impl ChatStore {
     }
 }
 
-/// The item JSON an earlier Golem stored, for tests that write one.
-#[cfg(test)]
-fn legacy_row(store: &ChatStore, id: &str, kind: &str, fields: &Value) {
-    store
-        .lock()
-        .execute(
-            "INSERT INTO chat_items (chat_id, seq, at, kind, json) VALUES \
-             (?1, (SELECT COALESCE(MAX(seq), 0) + 1 FROM chat_items WHERE chat_id = ?1), \
-             '2026-12-08T17:28:08.290250+00:00', ?2, ?3)",
-            params![id, kind, dumps(fields, &SORTED)],
-        )
-        .unwrap();
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -906,139 +778,6 @@ mod tests {
             assert_eq!(chat_id(other), None, "{other}");
         }
         assert_eq!(row_id(&ChatId::new().unwrap()), None);
-    }
-
-    /// A chat an earlier Golem wrote reads in eevee-chat's format, and continues: a new message
-    /// runs on the same session.
-    #[test]
-    fn a_chat_from_before_eevee_chat_reads_as_its_items_and_continues() {
-        let (_folder, store) = store();
-        let id = "chat-57f08baa";
-        store
-            .lock()
-            .execute(
-                "INSERT INTO chats (chat_id, created_at, harness, acp_session_id, status, error) \
-                 VALUES (?, '2026-12-08T17:26:36.631134+00:00', '\"devin\"', 'wealthy-flier', \
-                 'idle', 'Golem restarted during this turn, so it stopped.')",
-                params![id],
-            )
-            .unwrap();
-        legacy_row(&store, id, "user", &json!({"text": "Go."}));
-        legacy_row(&store, id, "agent", &json!({"text": "On it."}));
-        legacy_row(
-            &store,
-            id,
-            "tool",
-            &json!({"status": "in_progress", "title": "Ran ls", "tool_call_id": "exec:1",
-                    "tool_kind": "execute"}),
-        );
-        legacy_row(
-            &store,
-            id,
-            "permission",
-            &json!({"request_id": "7", "title": "Run gh", "status": "answered",
-                    "answer": "allow_once",
-                    "options": [{"option_id": "allow_once", "name": "Allow", "kind": "allow_once"},
-                                {"option_id": "reject", "name": "Reject", "kind": "reject_once"}]}),
-        );
-        legacy_row(
-            &store,
-            id,
-            "question",
-            &json!({"request_id": "q", "status": "waiting", "text": "Which?",
-                    "options": [{"option_id": "a", "name": "A", "kind": ""}]}),
-        );
-        legacy_row(
-            &store,
-            id,
-            "error",
-            &json!({"text": "Golem restarted during this turn, so it stopped."}),
-        );
-        let chat = chat_id(id).unwrap();
-        let read = actions::read(&store, &chat).unwrap();
-        assert_eq!(read.status, Status::Idle);
-        let at = millis("2026-12-08T17:28:08.290250+00:00");
-        assert_eq!(at, 1_796_750_888_290);
-        assert_eq!(
-            read.items,
-            [
-                Item::User {
-                    id: "seq-1".into(),
-                    text: "Go.".into(),
-                    at
-                },
-                Item::Assistant {
-                    id: "seq-2".into(),
-                    text: "On it.".into(),
-                    streaming: false
-                },
-                // A call its turn didn't see finish keeps its last status, as eevee-chat reads
-                // one.
-                Item::Step {
-                    id: "seq-3".into(),
-                    tool: ToolKind::Execute,
-                    title: "Ran ls".into(),
-                    detail: None,
-                    status: StepStatus::Running,
-                    started_at: at
-                },
-                Item::Approval {
-                    id: "seq-4".into(),
-                    title: "Run gh".into(),
-                    detail: None,
-                    options: vec![
-                        ApprovalOption {
-                            option_id: "allow_once".into(),
-                            label: "Allow".into(),
-                            kind: ApprovalKind::AllowOnce
-                        },
-                        ApprovalOption {
-                            option_id: "reject".into(),
-                            label: "Reject".into(),
-                            kind: ApprovalKind::RejectOnce
-                        },
-                    ],
-                    status: Asked::Answered,
-                    answer: Some("allow_once".into())
-                },
-                // A request no turn waits on any more was cancelled.
-                Item::Approval {
-                    id: "seq-5".into(),
-                    title: "Question".into(),
-                    detail: Some("Which?".into()),
-                    options: vec![ApprovalOption {
-                        option_id: "a".into(),
-                        label: "A".into(),
-                        kind: ApprovalKind::AllowOnce
-                    }],
-                    status: Asked::Cancelled,
-                    answer: None
-                },
-                Item::Note {
-                    id: "seq-6".into(),
-                    text: "Golem restarted during this turn, so it stopped.".into()
-                },
-            ]
-        );
-        // The next message waits for a host, which resumes the chat's session.
-        actions::send(&store, &chat, "And now?").unwrap();
-        let stored = store.read(&chat).unwrap();
-        assert_eq!(stored.head.status, Status::Waiting);
-        assert_eq!(stored.head.session_id.as_deref(), Some("wealthy-flier"));
-        assert_eq!(stored.head.settings, json!("devin"));
-        assert_eq!(stored.items.len(), 7);
-        // Earlier Golem reads the new user item as a user item, by its text.
-        assert_eq!(store.first_user_text(id).unwrap().as_deref(), Some("Go."),);
-        let (kind, text): (String, String) = store
-            .lock()
-            .query_row(
-                "SELECT kind, json_extract(json, '$.text') FROM chat_items WHERE chat_id = ? \
-                 ORDER BY seq DESC LIMIT 1",
-                params![id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .unwrap();
-        assert_eq!((kind.as_str(), text.as_str()), ("user", "And now?"));
     }
 
     #[test]

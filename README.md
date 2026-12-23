@@ -96,9 +96,8 @@ in place once no experiment or chat turn runs, and reads its settings again.
 The settings live in `$XDG_STATE_HOME/golem/settings.json` (default `~/.local/state/golem`), which
 Prompting Time's Settings tab and the page's Settings tab both edit:
 
-- **Run database**: the SQLite file that holds experiments and chats. Blank uses `GOLEM_RUN_DB`
-  (its old name, `WEAVE_AGENT_SIGNALS_RUN_DB`, still works), else `~/.weave-agent-signals/runs.db`,
-  the location from before the rename, so existing chats and experiments stay.
+- **Run database**: the SQLite file that holds experiments and chats. Blank uses `GOLEM_RUN_DB`,
+  else `<state>/runs.db`.
 - **Sandbox runtime**: the runtime document whose image runs tool-using steps in Smol machines.
   Copy `smol-runtime.example.json`, set its image and `image_digest`, and install the
   [Smol CLI](https://smolmachines.com/docs/installation), 1.35.0 or newer.
@@ -198,12 +197,9 @@ agent set on getting around it.
 
 The daemon reads the run database, sandbox runtime, and export settings when it starts, and the
 chat agent permissions when a chat's agent starts, so a change
-to them applies after Golem restarts (or after `pkill -USR1 -f 'golem-run daemon'`). A settings file from before Golem was only hill climbing may
-still hold retired settings (`target_registry`, `alert_webhook`, `port`, `ces`, `models`); Golem
-skips them and drops them at the next save. Each experiment's dataset and arm skills live in
-`<state>/experiments/<id>/`, and each chat's working folder in `<state>/chat-work/<id>/` (a chat
-from before that keeps its folder in `<state>/chats/<id>/` until its agent next starts, which
-moves it). An ended
+to them applies after Golem restarts (or after `pkill -USR1 -f 'golem-run daemon'`). Each
+experiment's dataset and arm skills live in `<state>/experiments/<id>/`, and each chat's working
+folder in `<state>/chat-work/<id>/`. An ended
 experiment is packed into `<state>/archives/<id>.tar.xz`, which holds every prompt and transcript,
 so only you can read it; its `experiment.json` says `dataset_changed: true` when the dataset it copies
 no longer matches the one the experiment pinned. One that ended while no daemon ran, such as one

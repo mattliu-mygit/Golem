@@ -2434,17 +2434,13 @@ done
     fn runtime(executables: &[&str]) -> SandboxRuntime {
         SandboxRuntime {
             schema_version: "1".into(),
-            workspace_root: PathBuf::from("/"),
             image: format!("ghcr.io/x/runtime@sha256:{}", "a".repeat(64)),
             image_digest: format!("sha256:{}", "a".repeat(64)),
             timeout_seconds: 900,
-            network_enabled: true,
             environment_overrides: [("HOME", "/root"), ("PWD", "/workspace")]
                 .into_iter()
                 .map(|(k, v)| (k.to_string(), v.to_string()))
                 .collect(),
-            runtime_files: Vec::new(),
-            passthrough_environment: Vec::new(),
             executables: executables.iter().map(|s| s.to_string()).collect(),
             memory_mib: 4096,
         }

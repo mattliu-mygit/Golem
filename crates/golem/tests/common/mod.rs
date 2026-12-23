@@ -8,10 +8,6 @@ use std::process::{Command, Output};
 use rusqlite::Connection;
 use serde_json::Value;
 
-/// The run database's schema from before Golem was only hill climbing: its retired runs tables
-/// at version 12, which existing databases still have.
-pub const SCHEMA_V12: &str = include_str!("../fixtures/schema-v12.sql");
-
 pub struct Plugin {
     pub folder: tempfile::TempDir,
 }
@@ -41,12 +37,14 @@ impl Ran {
 }
 
 impl Plugin {
-    /// An empty state folder and a run database as an earlier Golem left it, with the retired
-    /// runs tables and no rows.
+    /// An empty state folder and an empty run database, as the binary makes it: its experiment
+    /// and chat tables, with no rows.
     pub fn new() -> Plugin {
         let plugin = Plugin::bare();
-        let connection = Connection::open(plugin.db()).unwrap();
-        connection.execute_batch(SCHEMA_V12).unwrap();
+        for action in ["experiments", "chats"] {
+            let made = plugin.run(&[action]);
+            assert_eq!(made.code, 0, "{action}: {}", made.err);
+        }
         plugin
     }
 

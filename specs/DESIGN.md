@@ -26,8 +26,7 @@ providers under Needs you through `status`.
 Two stores hold different kinds of authority:
 
 - The run database (SQLite) is the source of truth for experiments, their calls and events, and
-  chats. Databases from before Golem was only hill climbing also hold the retired evaluation runs;
-  Golem leaves those tables as they are and never reads them.
+  chats.
 - The state folder (`$XDG_STATE_HOME/golem`) holds settings, the last provider check and sign-in,
   confirmation requests, each experiment's dataset, arm skills, and draft transcripts, each ended
   experiment's archive, and each chat's working folder.
@@ -100,6 +99,6 @@ Golem neither reads nor writes the CoreWeave Evaluations service.
 
 ## Current-contract policy
 
-This is a pre-release product. The run database is disposable state and is never migrated; its
-schema version stays 12 so existing databases keep opening, and a database another schema wrote is
-refused.
+This is a pre-release product. The run database is disposable state and is never migrated: a
+database another schema wrote is refused. Golem reads only the formats it writes; data an older
+Golem left is converted once, outside the code.

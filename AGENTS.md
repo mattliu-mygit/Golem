@@ -87,8 +87,7 @@ Golden fixtures hold the retired Python implementation's answers: canonical JSON
 when the behavior is meant to change, and say so. `crates/golem/data/prices.json`
 holds the API list prices experiment cost estimates read. Black-box tests in
 `crates/golem/tests/` run the binary against a temporary state folder and a run
-database with the retired runs tables (`fixtures/schema-v12.sql`), as existing
-databases have.
+database the binary made.
 
 `page_types_are_current`, which `cargo test` runs (and `npm run check:types` runs
 alone), checks that `page/src/shared/api.gen.ts` matches the Rust page types
@@ -138,9 +137,8 @@ The entry point is `bin/golem` (the binary `libexec/golem`). Use command
   the run database's chat tables (`chat::ChatStore` implements eevee-chat's `Store` over them,
   with no schema change; `chat/mod.rs` says how each table maps): they only write the
   database, and the daemon's eevee-chat host runs each turn on an eevee session of the chat's
-  agent in its working folder, `<state>/chat-work/<id>/` (once `<state>/chats/<id>/`, which
-  eevee-chat's deny list refuses the agent's file tools; a chat's next session moves an old
-  folder there, and `chat-delete` deletes both). A message sent during a turn is queued
+  agent in its working folder, `<state>/chat-work/<id>/`, outside `<state>/chats/`, which
+  eevee-chat's deny list refuses the agent's file tools. A message sent during a turn is queued
   (`chat-queue-edit`, `chat-queue-remove`) and runs when the turn ends; `chat-steer` stops the
   turn and runs its message next; `chat-cancel` stops it and holds the queue. `chat-approve` (confirmed) answers
   what the agent waits on. `chat-delete` (confirmed) deletes a chat no host holds at once and
@@ -304,10 +302,9 @@ Commands exit 2 on a configuration error and 1 on any other error.
 
 ## Data compatibility
 
-The run database stays at schema version 12 and its default path stays
-`~/.weave-agent-signals/runs.db` (`GOLEM_RUN_DB`, or its old name
-`WEAVE_AGENT_SIGNALS_RUN_DB`, overrides it), so existing chats and experiments
-keep loading. Never drop or read the retired runs tables. Settings files may
-hold retired settings, which `settings::load` skips. The database is disposable
-pre-release state: do not add schema migrations unless the support policy
-changes.
+Golem reads only the formats it writes today: the run database at its schema version
+(`db::SCHEMA_VERSION`), by default `<state>/runs.db` (the `run_db` setting or `GOLEM_RUN_DB`
+names another), chat items in eevee-chat's format, and settings it knows. Data an older Golem
+left is converted once, outside the code, when a change needs it; add no readers, fallbacks, or
+migrations for old forms. The database is disposable pre-release state: a database another
+schema wrote is refused.

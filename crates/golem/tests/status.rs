@@ -16,9 +16,6 @@ fn fits(status: &Value) -> bool {
 #[test]
 fn status_lists_no_items_and_fits_the_manifest() {
     let plugin = Plugin::new();
-    plugin.sql(
-        "INSERT INTO runs (run_id, status, created_at) VALUES ('run-1', 'judging', '2026-11-05T22:00:00+00:00')",
-    );
     let printed = plugin.run(&["status"]).json();
     assert!(fits(&printed), "{printed}");
     assert_eq!(

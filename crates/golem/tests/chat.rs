@@ -1,9 +1,10 @@
 //! The chat end to end, through the binary and the daemon, which runs eevee-chat's host: the
 //! agents are eevee's stand-ins (`eevee::fake`) on the daemon's `PATH` (`acp-agent` as `devin`
 //! and, with `--cursor`, Cursor's `agent`; `claude-session` as `claude`; `codex-app-server` as
-//! `codex`), each logging what it saw to `agent-log.jsonl` in the chat's folder. A message streams the agent's reply and tool steps; an approval waits for
-//! the answer Prompting Time confirmed (`chat-approve --print`, then `--expect`); after a daemon
-//! restart, and for a chat an earlier Golem wrote, the next message resumes the chat's session.
+//! `codex`), each logging what it saw to `agent-log.jsonl` in the chat's folder. A message
+//! streams the agent's reply and tool steps; an approval waits for the answer Prompting Time
+//! confirmed (`chat-approve --print`, then `--expect`); after a daemon restart, the next message
+//! resumes the chat's session.
 //! A message sent during a turn waits in the queue, where it can be edited or removed, and runs
 //! once the turn ends; a steer stops the running turn and runs its message next; a stop holds the
 //! queue and denies what the agent waits on. The agent calls Golem's tools through `golem mcp`,
@@ -360,60 +361,6 @@ fn a_chat_streams_the_agents_reply_waits_for_a_confirmed_answer_and_survives_a_r
     );
     assert_eq!(world.events(&id, "started").len(), 2);
     stop(daemon);
-}
-
-#[test]
-fn a_chat_an_earlier_golem_wrote_shows_its_items_and_continues_its_session() {
-    let world = World::new(json!({}));
-    // As Golem kept chats before eevee-chat: a Devin chat, its ACP session, and its items.
-    world.plugin.sql(&format!(
-        "{}
-         INSERT INTO chats (chat_id, created_at, harness, acp_session_id, status, error)
-         VALUES ('chat-0a1b2c3d', '2026-12-08T17:26:36.631134+00:00', '\"devin\"',
-                 'wealthy-flier', 'idle', NULL);
-         INSERT INTO chat_items (chat_id, seq, at, kind, json) VALUES
-           ('chat-0a1b2c3d', 1, '2026-12-08T17:28:08.290250+00:00', 'user', '{{\"text\": \"Go.\"}}'),
-           ('chat-0a1b2c3d', 2, '2026-12-08T17:28:27.773185+00:00', 'agent',
-            '{{\"text\": \"On it.\"}}'),
-           ('chat-0a1b2c3d', 3, '2026-12-08T17:28:28.236869+00:00', 'tool',
-            '{{\"status\": \"completed\", \"title\": \"Ran ls\", \"tool_call_id\": \"exec:1\", \"tool_kind\": \"execute\"}}');",
-        golem_chat_tables()
-    ));
-    // Its folder was in `chats`, where it left a file.
-    let old = world.plugin.state().join("chats/chat-0a1b2c3d");
-    std::fs::create_dir_all(&old).unwrap();
-    std::fs::write(old.join("notes.txt"), "kept").unwrap();
-    let listed = world.act(&["chats"]);
-    assert_eq!(listed["chats"][0]["chat_id"], "chat-0a1b2c3d");
-    assert_eq!(listed["chats"][0]["title"], "Go.");
-    let shown = world.read("chat-0a1b2c3d");
-    assert_eq!(
-        said(&shown),
-        ["user: Go.", "assistant: On it.", "step: Ran ls (completed)"]
-    );
-    let daemon = world.daemon();
-    world.send("chat-0a1b2c3d", "And now?");
-    let after = world.ended("chat-0a1b2c3d", 1);
-    assert_eq!(said(&after)[3], "user: And now?");
-    let loads = world.events("chat-0a1b2c3d", "load");
-    assert_eq!(loads[0]["params"]["sessionId"], "wealthy-flier");
-    // The session goes on in the chat's folder in `chat-work`, which the old folder moved to.
-    let folder = world.folder("chat-0a1b2c3d");
-    assert_eq!(loads[0]["params"]["cwd"], folder.display().to_string());
-    assert_eq!(
-        std::fs::read_to_string(folder.join("notes.txt")).unwrap(),
-        "kept"
-    );
-    assert!(!old.exists());
-    stop(daemon);
-}
-
-/// The chat tables as an earlier Golem made them, which `chat-new` would make too.
-fn golem_chat_tables() -> &'static str {
-    "CREATE TABLE IF NOT EXISTS chats (chat_id TEXT PRIMARY KEY, created_at TEXT NOT NULL,
-       harness TEXT NOT NULL, acp_session_id TEXT, status TEXT NOT NULL, error TEXT, claim TEXT);
-     CREATE TABLE IF NOT EXISTS chat_items (chat_id TEXT NOT NULL, seq INTEGER NOT NULL,
-       at TEXT NOT NULL, kind TEXT NOT NULL, json TEXT NOT NULL, PRIMARY KEY (chat_id, seq));"
 }
 
 #[test]
@@ -934,9 +881,6 @@ fn deleting_an_idle_chat_confirms_first_removes_its_rows_and_folder_and_keeps_it
     let id = world.new_chat();
     let folder = world.folder(&id);
     assert!(folder.is_dir());
-    // A folder left in `chats` from before the move goes too.
-    let old = world.plugin.state().join("chats").join(&id);
-    std::fs::create_dir_all(&old).unwrap();
     // No daemon runs, so the message waits unclaimed, and a second one queues behind it.
     world.send(
         &id,
@@ -980,7 +924,6 @@ fn deleting_an_idle_chat_confirms_first_removes_its_rows_and_folder_and_keeps_it
     );
     assert_eq!(chat_rows(&world, &id), no_rows());
     assert!(!folder.exists());
-    assert!(!old.exists());
     assert_eq!(world.act(&["chats"])["chats"], json!([]));
     let gone = world.plugin.run(&["chat-read", "--item", &id]);
     assert!(
