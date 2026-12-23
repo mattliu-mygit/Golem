@@ -69,7 +69,7 @@ A cell may give `"count"` (such as `"33"` or `"33/40"`), written in place of its
 { "ditto_view": 2, "kind": "heatmap", "title": "Agreement between judges", "summary": "The Claude judges agree most.", "metric": { "label": "weighted kappa", "min": 0, "max": 1 }, "data": { "mode": "matrix", "rows": ["opus-4-8", "sonnet-5-5", "swe-2"], "columns": ["opus-4-8", "sonnet-5-5", "swe-2"], "cells": [[null, 0.71, 0.58], [0.71, null, { "value": 0.63, "n": 25, "extra": { "exact agreement": 0.72 } }], [0.58, { "value": 0.63, "n": 25, "extra": { "exact agreement": 0.72 } }, null]] } }
 ```
 
-**series**: lines of points `[x, y]` or `[x, y, lo, hi]`; `x.kind` is `index`, `number`, or `time` (ISO strings). `"derive": "best_so_far"` adds a dashed best-so-far line.
+**series**: lines of points `[x, y]` or `[x, y, lo, hi]`; `x.kind` is `index`, `number`, or `time` (ISO strings, labeled in the reader's time zone; `"time_zone": "utc"` labels them in UTC). `"derive": "best_so_far"` adds a dashed best-so-far line.
 
 ```json
 { "ditto_view": 2, "kind": "series", "title": "Top judge per hill climb", "summary": "The best gap rose to 2.2 on the second climb.", "metric": { "label": "gap", "better": "higher" }, "data": { "x": { "label": "hill climb", "kind": "index" }, "derive": "best_so_far", "lines": [ { "id": "top", "label": "top judge's gap", "points": [[1, 1.1], [2, 2.2], [3, 1.6]] } ] } }
