@@ -339,28 +339,57 @@ describe("a chat's header and composer", () => {
     expect(host.calls()).toContainEqual(["chat-new"]);
   });
 
-  it("switches the level to Ask at once and to Full through Prompting Time's confirmation", async () => {
+  /** Opens the level chip's menu and chooses `level` ("Full" or "Ask"). */
+  const chooseLevel = async (chip: string, level: string) => {
+    fireEvent.click(await screen.findByRole("button", { name: chip }));
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: new RegExp(`^${level}`) }));
+  };
+
+  it("switches the level from the chip's menu: to Ask at once, to Full through Prompting Time's confirmation", async () => {
     const confirm = vi.fn(() => true);
     const host = renderWithFakeHost({ confirm, openOnReady: "/hillclimbs/chat/chat-000ask1" });
     fireEvent.click(await screen.findByRole("button", { name: "Permissions: Full" }));
+    expect(await screen.findByRole("menuitemradio", { name: /^Full.*deny list names/ })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("menuitemradio", { name: /^Ask.*Asks before anything its mode doesn't allow/ })).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /^Ask/ }));
     expect(await screen.findByRole("button", { name: "Permissions: Ask" })).toBeInTheDocument();
     expect(host.calls()).toContainEqual(["save-settings", '{"chat_level":"ask"}']);
     expect(confirm).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Permissions: Ask" }));
+    await chooseLevel("Permissions: Ask", "Full");
     expect(await screen.findByRole("button", { name: "Permissions: Full" })).toBeInTheDocument();
     expect(confirm).toHaveBeenCalledWith("chat-level", ["--item", "chat-000ask1", "full"]);
   });
 
   it("stays at Ask, saying nothing, when going to Full is cancelled", async () => {
     const host = renderWithFakeHost({ confirm: () => false, openOnReady: "/hillclimbs/chat/chat-000ask1" });
-    fireEvent.click(await screen.findByRole("button", { name: "Permissions: Full" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Permissions: Ask" }));
+    await chooseLevel("Permissions: Full", "Ask");
+    await chooseLevel("Permissions: Ask", "Full");
     await waitFor(() => expect(host.calls()).toContainEqual(["chat-level", "--item", "chat-000ask1", "full"]));
     expect(screen.getByRole("button", { name: "Permissions: Ask" })).toBeInTheDocument();
     expect(screen.queryByText("Not changed:")).not.toBeInTheDocument();
   });
 
-  it("chooses the model and the size it compacts at from chat-choices, and another AI starts a chat on it", async () => {
+  it("shows the context's last turn and the chat's tokens, and sets the size it compacts at with chat-choose", async () => {
+    const host = renderWithFakeHost({ openOnReady: "/hillclimbs/chat/chat-000ask1" });
+    fireEvent.click(await screen.findByRole("button", { name: "Context: 53k of 500k tokens before it compacts" }));
+    const popover = within(await screen.findByRole("dialog", { name: "Context" }));
+    expect(popover.getByText(/^Last turn:/)).toBeInTheDocument();
+    expect(popover.getByText(/^This chat:/)).toBeInTheDocument();
+    const sizes = within(popover.getByRole("group", { name: "Compacts at" }));
+    fireEvent.click(sizes.getByRole("radio", { name: "200k" }));
+    await waitFor(() => expect(host.calls().some((call) => call[0] === "chat-choose")).toBe(true));
+    const chosen = host.calls().find((call) => call[0] === "chat-choose")!;
+    expect(chosen.slice(0, 3)).toEqual(["chat-choose", "--item", "chat-000ask1"]);
+    expect(JSON.parse(chosen[3])).toEqual({ ai: "devin", context_budget: 200_000 });
+    // The picker no longer offers it.
+    dom.keyDown(screen.getByRole("dialog", { name: "Context" }), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Context" })).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: /^Agent: / }));
+    await screen.findByRole("group", { name: /^Model/ });
+    expect(screen.queryByRole("group", { name: /^Compacts at/ })).toBeNull();
+  });
+
+  it("chooses the model from chat-choices, and another AI starts a chat on it", async () => {
     const host = renderWithFakeHost({ openOnReady: "/hillclimbs/chat/chat-000ask1" });
     await waitFor(() => expect(host.calls()).toContainEqual(["chat-choices", "devin"]));
     const picker = await screen.findByRole("button", { name: /^Agent: / });
@@ -371,9 +400,6 @@ describe("a chat's header and composer", () => {
     const chosen = host.calls().find((call) => call[0] === "chat-choose")!;
     expect(chosen.slice(0, 3)).toEqual(["chat-choose", "--item", "chat-000ask1"]);
     expect(JSON.parse(chosen[3])).toMatchObject({ ai: "devin", model: expect.stringMatching(/^swe-2-/) });
-    const sizes = within(await screen.findByRole("group", { name: /^Compacts at/ }));
-    fireEvent.click(sizes.getAllByRole("menuitemradio")[1]);
-    await waitFor(() => expect(host.calls().filter((call) => call[0] === "chat-choose").at(-1)![3]).toMatch(/context_budget/));
     fireEvent.click(within(screen.getByRole("group", { name: /^AI/ })).getByRole("menuitemradio", { name: "Codex" }));
     await waitFor(() => expect(host.calls()).toContainEqual(["chat-new", "--ai", "codex"]));
     expect(await screen.findByRole("heading", { name: "Chat with Codex" })).toBeInTheDocument();

@@ -32,18 +32,14 @@ const AIS = [
   { id: "devin", label: "Devin" },
 ] as const;
 
-/** The composer's chip for each level a chat's agent runs at: its word, and what the level lets the
- * agent do. */
-const LEVELS = {
-  full: {
-    word: "Full",
-    says: "Full: nothing asks; Golem's deny list is all that stops the agent. Click to have every chat's agent ask first, from its next message; new chats start at it too.",
-  },
-  ask: {
-    word: "Ask",
-    says: "Ask: the agent runs Golem's tools and read-only commands on its own and asks you in the chat before anything else. Click to let this chat's agent run on its own, which Prompting Time asks you to confirm. It applies from the chat's next message, and new chats start at it.",
-  },
-} as const;
+/** The composer's chip's menu: each level a chat's agent runs at, and what it lets the agent do.
+ * Choosing Full goes through Prompting Time's confirmation (chat-level) and applies to this chat;
+ * choosing Ask applies to every chat at once (save-settings). Both apply from the chat's next
+ * message, and new chats start at the level chosen. */
+const LEVELS = [
+  { value: "full", label: "Full", icon: ShieldIcon, description: "Runs without asking; refuses only what the deny list names (pushes, merges, SSH, your keys)" },
+  { value: "ask", label: "Ask", icon: ShieldIcon, description: "Asks before anything its mode doesn't allow" },
+] as const;
 
 /** The arguments of chat-approve for `reply`. */
 function answerArgs(request: string, reply: ChatReply): string[] {
@@ -88,11 +84,13 @@ export function ChatPage(props: { store: PageStore; chatId: string }) {
  *
  * The chat's own header holds the past chats (Ditto's ChatHistory over `chat-list`, searching
  * with --query and loading more with --before; one picked opens its page) and New chat. The
- * composer's chip says how the agent runs, Full or Ask, on devin and claude, and switches it: to
- * Ask at once, with every other chat, to Full through Prompting Time's confirmation. The picker by Send chooses the
- * model, effort, and the size the agent compacts at (Ditto's compact AgentPicker), from the chat's
- * next message, or starts a chat on another AI; Ditto draws how full the agent's context is beside
- * it. A chat that keeps no choice (cursor, a custom command, or one from before) has no picker.
+ * composer's chip says how the agent runs, Full or Ask, on devin and claude, and its menu switches
+ * it: to Ask at once, with every other chat, to Full through Prompting Time's confirmation. The
+ * picker by Send chooses the model and effort (Ditto's compact AgentPicker), from the chat's next
+ * message, or starts a chat on another AI; beside it Ditto's context ring shows how full the
+ * agent's context is, and its popover the last turn's and the chat's tokens and the size the agent
+ * compacts at, which chat-choose sets as the choice's `context_budget`. A chat that keeps no choice
+ * (cursor, a custom command, or one from before) has no picker and no Compacts at.
  */
 function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
   const chat = () => props.chat;
@@ -352,12 +350,25 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
             composerToolbar={
               <Show when={chat().level}>
                 {(level) => (
-                  <ComposerChip icon={<ShieldIcon />} label={`Permissions: ${LEVELS[level()].word}`} title={LEVELS[level()].says} onClick={() => void switchLevel(level() === "full" ? "ask" : "full")}>
-                    {LEVELS[level()].word}
-                  </ComposerChip>
+                  <ComposerChip
+                    label={`Permissions: ${level() === "full" ? "Full" : "Ask"}`}
+                    items={LEVELS}
+                    value={level()}
+                    onSelect={(picked) => {
+                      if ((picked === "full" || picked === "ask") && picked !== level()) void switchLevel(picked);
+                    }}
+                  />
                 )}
               </Show>
             }
+            contextBudgets={chat().choice ? CONTEXT_BUDGETS[chat().choice!.ai] : undefined}
+            contextBudget={chat().choice?.context_budget}
+            onContextBudget={(size) => {
+              const choice = chat().choice;
+              if (!choice) return;
+              const { context_budget: _, ...rest } = choice;
+              choose(size === undefined ? rest : { ...rest, context_budget: size });
+            }}
             composerToolbarEnd={
               <Show when={chat().choice}>
                 {(choice) => (
@@ -366,7 +377,6 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
                     ais={AIS}
                     choice={choice()}
                     choices={choices()}
-                    budgets={CONTEXT_BUDGETS[choice().ai]}
                     loading={loadingModels()}
                     onChoose={choose}
                     onNewChat={(ai) => void startChat(ai)}

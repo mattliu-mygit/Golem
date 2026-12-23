@@ -67,8 +67,9 @@ Golem neither reads nor writes the CoreWeave Evaluations service.
   names; the agent drives experiments with the `hill-climb` skill and Golem's actions as its tools,
   and its `experiment_new` tool links the experiments it creates to the chat. A chat on Devin,
   Claude, or Codex keeps eevee-chat's choice of model, effort, and the context size its agent
-  compacts at, which the chat's picker changes, and on Devin and Claude its own level, which its
-  chip switches; either change applies from the chat's next message. The chat's history lists
+  compacts at, which the chat's picker (model, effort) and its context ring's popover (the size)
+  change, and on Devin and Claude its own level, which its chip's menu switches; each change
+  applies from the chat's next message. The chat's history lists
   past chats, newest activity first.
 - **Transcripts and archives**: every CLI run of a draft call leaves its transcript as an ATIF
   file in the experiment's `transcripts/` folder, failed runs included. When an experiment ends

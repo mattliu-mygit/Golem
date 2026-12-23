@@ -104,8 +104,9 @@ Prompting Time's Settings tab and the page's Settings tab both edit:
 - **OpenTelemetry export** and **OpenTelemetry prompts and answers**, below.
 - **Chat agent**, **Chat agent model**, and **Chat agent command**: the agent new chats run. Claude
   and Codex run at high effort; Devin's and Cursor's model names carry theirs. In a devin, claude,
-  or codex chat, the picker by Send chooses the model, effort, and the size the agent compacts at,
-  from the chat's next message, or starts a chat on another AI.
+  or codex chat, the picker by Send chooses the model and effort, and the context ring's popover
+  beside it the size the agent compacts at, from the chat's next message; the picker also starts a
+  chat on another AI.
 - **Chat agent permissions** (`chat_level`): `full`, the default, or `ask`. See below.
 
 ### What the chat's agent may not do

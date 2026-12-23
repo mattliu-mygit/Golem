@@ -8,7 +8,7 @@ import type {
   ExperimentPlan,
   ExperimentView,
 } from "./shared/types";
-import type { ChatItem, ChatState } from "solid-ditto/chat";
+import type { ChatItem, ChatState, ContextUsage } from "solid-ditto/chat";
 
 type QueueItem = ChatState["queue"][number];
 import type { ChatCard, ChatDetail } from "./hillclimb/chatTypes";
@@ -457,6 +457,16 @@ export function chatItems(card: ChatCard): ChatItem[] {
   return [];
 }
 
+/** How full the first chat's agent's context is, with its last turn's and the chat's tokens, as
+ * eevee-chat's `context` says them (Ditto's ContextUsage; its ChatState names only the first three). */
+const ASK1_CONTEXT: ContextUsage = {
+  used: 53_000,
+  window: 1_000_000,
+  compacts_at: 500_000,
+  last_turn: { input: 120, cache_read: 40_000, cache_write: 900, output: 300 },
+  turns_total: { input: 5_000, cache_read: 90_000, cache_write: 2_000, output: 1_200 },
+};
+
 /** What chat-read prints for the chat with `items` and `queue`. */
 export function chatDetail(card: ChatCard, items = chatItems(card), queue: QueueItem[] = [], queueHeld = false): ChatDetail {
   return {
@@ -466,7 +476,7 @@ export function chatDetail(card: ChatCard, items = chatItems(card), queue: Queue
     choice: card.harness === "devin" || card.harness === "claude" || card.harness === "codex" ? { ai: card.harness } : null,
     level: card.harness === "devin" || card.harness === "claude" ? "full" : null,
     experiments: card.experiments,
-    chat: { format: 1, id: `000000000000000000000000${card.chat_id.slice(5)}`, status: card.status, items, queue, queue_held: queueHeld, context: null },
+    chat: { format: 1, id: `000000000000000000000000${card.chat_id.slice(5)}`, status: card.status, items, queue, queue_held: queueHeld, context: card.chat_id === "chat-000ask1" ? ASK1_CONTEXT : null },
   };
 }
 
