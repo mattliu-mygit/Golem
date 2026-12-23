@@ -31,15 +31,15 @@ async-trait = "0.1"
 tar = { version = "0.4.46", default-features = false }
 # A git dependency pinned by rev; bump the rev to take a new eevee. Feature `fake`
 # builds the fake provider into the golem-fake-provider test binary; bins can't use dev-dependencies.
-eevee-sandbox = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "2f8524b74782857e99dd12c1a88123d851ef438e", features = ["fake"] }
-eevee = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "2f8524b74782857e99dd12c1a88123d851ef438e" }
+eevee-sandbox = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "15e720c297096af1dffa9dd9d73a2450f2ebabe3", features = ["fake"] }
+eevee = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "15e720c297096af1dffa9dd9d73a2450f2ebabe3" }
 # eevee's chat layer (`chat/`), from the same rev: bump every eevee rev here and in
 # crates/eval together.
-eevee-chat = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "2f8524b74782857e99dd12c1a88123d851ef438e" }
+eevee-chat = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "15e720c297096af1dffa9dd9d73a2450f2ebabe3" }
 
 [dev-dependencies]
 # The store contract every eevee-chat store must pass, run over `chat::ChatStore`.
-eevee-chat = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "2f8524b74782857e99dd12c1a88123d851ef438e", features = ["contract"] }
+eevee-chat = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "15e720c297096af1dffa9dd9d73a2450f2ebabe3", features = ["contract"] }
 opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["trace", "testing"] }
 jsonschema = { version = "0.63", default-features = false }
 tempfile = "3"

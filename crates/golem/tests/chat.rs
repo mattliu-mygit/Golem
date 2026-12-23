@@ -362,8 +362,8 @@ fn a_chat_streams_the_agents_reply_waits_for_a_confirmed_answer_and_survives_a_r
         said(&answered)[5..],
         [
             "user: approve it",
-            // The stand-in never says the call finished, so it failed as the turn ended.
-            "step: Run make build (failed)",
+            // The stand-in never says the call finished, so it keeps the last status it said.
+            "step: Run make build (pending)",
             "approval: Run make build (answered)",
             "assistant: Chose allow.",
             "ended: completed",

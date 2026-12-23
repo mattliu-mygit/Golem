@@ -939,13 +939,14 @@ mod tests {
                     text: "On it.".into(),
                     streaming: false
                 },
-                // A call its turn didn't see finish failed, as eevee-chat reads one.
+                // A call its turn didn't see finish keeps its last status, as eevee-chat reads
+                // one.
                 Item::Step {
                     id: "seq-3".into(),
                     tool: ToolKind::Execute,
                     title: "Ran ls".into(),
                     detail: None,
-                    status: StepStatus::Failed,
+                    status: StepStatus::Running,
                     started_at: at
                 },
                 Item::Approval {
