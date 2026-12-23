@@ -1169,10 +1169,11 @@ fn names_by_metric(value: &Value) -> bool {
 /// Saves the views, replacing the file whole. Two actions writing at once may lose one's change;
 /// views are agent notes, not results, so that is accepted until it happens in practice.
 fn save(id: &str, views: &[Value]) -> Result<()> {
-    crate::state::write_atomic(
+    let text = Value::from(views.to_vec()).to_string();
+    Ok(eevee_os::fs::write_atomic(
         &folder(id).join(FILE),
-        &Value::from(views.to_vec()).to_string(),
-    )
+        text.as_bytes(),
+    )?)
 }
 
 fn listing(id: &str, views: Vec<Value>, extra: Map<String, Value>) -> Value {

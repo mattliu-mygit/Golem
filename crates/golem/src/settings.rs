@@ -11,7 +11,8 @@ use golem_eval::canonical_json::{INDENTED_ASCII, dumps};
 use serde_json::{Value, json};
 
 use crate::failure::{Result, configuration};
-use crate::state::{expand_user, home, state_dir, write_atomic};
+use crate::state::{expand_user, home, state_dir};
+use eevee_os::fs::write_atomic;
 
 const PATH_SETTINGS: [&str; 2] = ["run_db", "sandbox_runtime"];
 /// The settings of the retired runs, review, CES, and server, which a saved file may still hold.
@@ -137,7 +138,7 @@ pub fn save(changes_json: &str) -> Result<Value> {
     }
     write_atomic(
         &state_dir().join("settings.json"),
-        &(dumps(&settings, &INDENTED_ASCII) + "\n"),
+        (dumps(&settings, &INDENTED_ASCII) + "\n").as_bytes(),
     )?;
     Ok(settings)
 }

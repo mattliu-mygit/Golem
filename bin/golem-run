@@ -4,7 +4,7 @@
 # and send chat messages by writing the run database; the daemon picks them up.
 #
 # The daemon runs in this process (exec) under this script's name, so `ps` shows
-# `<path>/golem-run daemon` and the daemon's own lock check (`take_run_lock`) and Prompting
+# `<path>/golem-run daemon` and the daemon's own lock check (Prompting Time's run lock) and Prompting
 # Time's still find it. It holds the lock <state>/run.lock, with its process ID in
 # run.lock/pid, where <state> is $XDG_STATE_HOME/golem (default ~/.local/state/golem); a lock
 # whose process is gone, or is now another program, is stale and is taken over. SIGUSR1 restarts

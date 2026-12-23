@@ -500,7 +500,10 @@ pub fn set_compare(path: &Path, id: &str, text: &str) -> Result<Value> {
                 .join("; ")
         )));
     }
-    crate::state::write_atomic(&folder(id).join(COMPARE_FILE), &compare.to_string())?;
+    eevee_os::fs::write_atomic(
+        &folder(id).join(COMPARE_FILE),
+        compare.to_string().as_bytes(),
+    )?;
     let _ = crate::notify_runs_changed();
     results_view(&store, &experiment(&store, id)?)
 }

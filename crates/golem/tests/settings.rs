@@ -180,3 +180,28 @@ fn unreadable_saved_settings_stop_every_action() {
     assert_eq!(refused.code, 2);
     assert!(refused.err.contains("is not readable JSON"));
 }
+
+#[test]
+fn the_state_folder_needs_home_and_ignores_a_relative_xdg_state_home() {
+    let plugin = Plugin::new();
+    // A relative XDG_STATE_HOME is ignored, so the settings go to ~/.local/state/golem.
+    let saved = plugin
+        .command(&["save-settings", r#"{"otel_export": "on"}"#], &[])
+        .env("XDG_STATE_HOME", "relative/state")
+        .current_dir(plugin.folder.path())
+        .output()
+        .unwrap();
+    assert_eq!(saved.status.code(), Some(0), "{saved:?}");
+    let home_state = plugin.folder.path().join("home/.local/state/golem");
+    assert!(home_state.join("settings.json").is_file());
+    assert!(!plugin.folder.path().join("relative").exists());
+    // Without HOME, the state folder can't be found: a configuration error, not `/`.
+    let refused = ran(plugin
+        .command(&["get-settings"], &[])
+        .env_remove("HOME")
+        .env_remove("XDG_STATE_HOME")
+        .output()
+        .unwrap());
+    assert_eq!(refused.code, 2, "{}", refused.err);
+    assert!(refused.err.contains("HOME is not set"), "{}", refused.err);
+}

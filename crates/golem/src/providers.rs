@@ -28,8 +28,9 @@ use prompting_time_plugin::status::{Blocker, Dot};
 use serde_json::{Value, json};
 
 use crate::failure::Result as Outcome;
-use crate::state::{process_alive, read_json, state_dir, write_atomic};
+use crate::state::{process_alive, read_json, state_dir};
 use crate::text::{one_line, py_splitlines, py_strip};
+use eevee_os::fs::write_atomic;
 
 /// How long a CLI's status command may take; black-box tests may name another in
 /// `GOLEM_TEST_CLI_CHECK_TIMEOUT`.
@@ -260,7 +261,7 @@ pub fn check_providers() -> Outcome<Value> {
     });
     write_atomic(
         &state_dir().join("providers.json"),
-        &(dumps(&found, &INDENTED_ASCII) + "\n"),
+        (dumps(&found, &INDENTED_ASCII) + "\n").as_bytes(),
     )?;
     Ok(found)
 }

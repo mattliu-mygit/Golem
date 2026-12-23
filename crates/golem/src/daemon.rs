@@ -5,10 +5,10 @@
 //! of their own, eevee-chat's host (`eevee_chat::host::run`) over the run database's chat tables
 //! (`chat::ChatStore`), outside that limit, since a chat waits on its user most of the time.
 //!
-//! - One daemon per state folder: it holds `<state>/run.lock`, as bin/golem-run always has
-//!   (mkdir, then its process ID in `run.lock/pid`; a lock whose process is gone or no longer
-//!   runs golem-run is stale and taken over), and one per run database: an exclusive `flock`
-//!   on `<db>.daemon-lock`, which the OS drops even on SIGKILL.
+//! - One daemon per state folder: it holds `<state>/run.lock`, Prompting Time's run lock
+//!   (`prompting_time_plugin::run_lock`: its process ID in `run.lock/pid`; a lock whose process
+//!   is gone or no longer runs golem-run is stale and taken over), and one per run database: an
+//!   exclusive lock on `<db>.daemon-lock`, which the OS drops even on SIGKILL.
 //! - At start, experiments an earlier daemon claimed go back to the queue: each of their calls is
 //!   recorded as it ends, so only the calls that hadn't succeeded run again. A chat turn an
 //!   earlier daemon ran ends with a note, since its agent stopped with it, and a chat it was
@@ -21,11 +21,10 @@
 //! - SIGUSR1 re-executes the daemon, keeping its process ID and so its locks, once no experiment
 //!   or chat turn runs: the install flow sends it (`pkill -USR1 -f 'golem-run daemon'`) after
 //!   installing a new libexec/golem, so the new build takes over without Prompting Time's Stop and
-//!   Start, and it reads the settings again. SIGTERM, SIGINT, or SIGHUP cancel in-flight
-//!   experiments, stop the chats' turns and agents, and exit.
+//!   Start, and it reads the settings again. SIGTERM, SIGINT, or SIGHUP (eevee-os's `signals`)
+//!   cancel in-flight experiments, stop the chats' turns and agents, and exit.
 
 use std::collections::HashMap;
-use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,6 +32,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use eevee_chat::Host;
+use prompting_time_plugin::RUN_LOCK;
+use prompting_time_plugin::run_lock::{self, Taken};
 use rusqlite::Connection;
 
 use crate::chat::{self, ChatStore};
@@ -46,94 +47,20 @@ const POLL: Duration = Duration::from_millis(250);
 const SWEEP_LIST_DEADLINE: Duration = Duration::from_secs(10);
 const MAX_EXPERIMENTS: usize = 3;
 
-static STOP: AtomicBool = AtomicBool::new(false);
+/// Set by SIGUSR1: re-execute once nothing runs.
 static RESTART: AtomicBool = AtomicBool::new(false);
-
-extern "C" fn on_stop(_: libc::c_int) {
-    STOP.store(true, Ordering::SeqCst);
-}
 
 extern "C" fn on_restart(_: libc::c_int) {
     RESTART.store(true, Ordering::SeqCst);
 }
 
-fn install_signals() {
-    // SAFETY: the handlers only store to atomics, which is async-signal-safe.
+/// SIGTERM, SIGINT, and SIGHUP set eevee-os's stop flag (`signals::stopping`), and SIGUSR1 asks
+/// for a restart. Called first, on the main thread, as `signals::catch` needs.
+fn catch_signals() {
+    eevee_os::signals::catch();
+    // SAFETY: the handler only stores to an atomic, which is async-signal-safe.
     unsafe {
-        for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
-            libc::signal(signal, on_stop as *const () as libc::sighandler_t);
-        }
         libc::signal(libc::SIGUSR1, on_restart as *const () as libc::sighandler_t);
-    }
-}
-
-/// Whether process `pid` runs golem-run: a word of its command line ends in exactly
-/// `golem-run` (bin/golem-run starts the daemon under that name).
-fn runs_golem_run(pid: i32) -> bool {
-    let Ok(found) = std::process::Command::new("/bin/ps")
-        .args(["-o", "command=", "-p", &pid.to_string()])
-        .output()
-    else {
-        return false;
-    };
-    String::from_utf8_lossy(&found.stdout)
-        .split_whitespace()
-        .any(|word| {
-            Path::new(word)
-                .file_name()
-                .is_some_and(|n| n == "golem-run")
-        })
-}
-
-fn lock_pid(lock: &Path) -> Option<i32> {
-    std::fs::read_to_string(lock.join("pid"))
-        .ok()?
-        .trim()
-        .parse()
-        .ok()
-}
-
-/// Takes `<state>/run.lock` as bin/golem-run did; a re-executed daemon already holds it.
-fn take_run_lock(state: &Path) -> Result<PathBuf> {
-    std::fs::create_dir_all(state)?;
-    let lock = state.join("run.lock");
-    let me = std::process::id() as i32;
-    if std::fs::create_dir(&lock).is_err() {
-        let mut holder = lock_pid(&lock);
-        for _ in 0..20 {
-            if holder.is_some() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-            holder = lock_pid(&lock);
-        }
-        if holder != Some(me) {
-            if let Some(pid) = holder
-                && runs_golem_run(pid)
-            {
-                return Err(Failure::Other(format!(
-                    "process {pid} is already running Golem; see {}/pid",
-                    lock.display()
-                )));
-            }
-            if lock_pid(&lock) == holder {
-                let _ = std::fs::remove_dir_all(&lock);
-            }
-            if std::fs::create_dir(&lock).is_err() {
-                return Err(Failure::Other(format!(
-                    "another copy took {} first",
-                    lock.display()
-                )));
-            }
-        }
-    }
-    crate::state::write_atomic(&lock.join("pid"), &format!("{me}\n"))?;
-    Ok(lock)
-}
-
-fn release_run_lock(lock: &Path) {
-    if lock_pid(lock) == Some(std::process::id() as i32) {
-        let _ = std::fs::remove_dir_all(lock);
     }
 }
 
@@ -147,15 +74,15 @@ fn lock_database(db: &Path) -> Result<std::fs::File> {
         .create(true)
         .append(true)
         .open(&path)?;
-    // SAFETY: flock on a file descriptor this process owns.
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-        return Err(configuration(format!(
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => Err(configuration(format!(
             "another Golem daemon already uses the run database {}; stop it, or point this \
              one at another database with GOLEM_RUN_DB",
             db.display()
-        )));
+        ))),
+        Err(std::fs::TryLockError::Error(error)) => Err(error.into()),
     }
-    Ok(file)
 }
 
 /// An experiment the daemon runs.
@@ -396,11 +323,14 @@ fn remove_leftover_environments(listed: Arc<AtomicBool>) {
 }
 
 /// Re-executes this program with its own arguments, keeping its process ID and so the lock.
+/// SIGTERM, SIGINT, and SIGHUP stay blocked across the exec, so one sent meanwhile waits for the
+/// new program's handler rather than ending it.
 fn reexec() -> Failure {
     use std::os::unix::process::CommandExt;
     let mut args = std::env::args_os();
     let argv0 = args.next().unwrap_or_default();
     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from(&argv0));
+    let _blocked = eevee_os::signals::blocked();
     let error = std::process::Command::new(exe)
         .arg0(argv0)
         .args(args)
@@ -408,21 +338,25 @@ fn reexec() -> Failure {
     Failure::Other(format!("could not restart: {error}"))
 }
 
-/// Runs the daemon until a stop signal; returns its exit code.
-pub fn run(db: &Path) -> Result<i32> {
-    install_signals();
+/// Runs the daemon until a stop signal; returns its exit code. `settings` start the trace export.
+pub fn run(db: &Path, settings: &serde_json::Value) -> Result<i32> {
+    catch_signals();
+    crate::telemetry::init(settings);
     let state = crate::state::state_dir();
-    let lock = take_run_lock(&state)?;
-    match serve(db) {
-        Ok(true) => Err(reexec()),
-        Ok(false) => {
-            release_run_lock(&lock);
-            Ok(130)
+    // bin/golem-run execs the daemon under its own name, which Prompting Time's check matches.
+    let _lock = match run_lock::take(&state, RUN_LOCK, "golem-run", |_| Ok(())) {
+        Ok(lock) => lock,
+        Err(Taken::Held { pid }) => {
+            return Err(Failure::Other(format!(
+                "process {pid} is already running Golem; see {}/pid",
+                state.join(RUN_LOCK).display()
+            )));
         }
-        Err(error) => {
-            release_run_lock(&lock);
-            Err(error)
-        }
+        Err(Taken::Io(error)) => return Err(error.into()),
+    };
+    match serve(db)? {
+        true => Err(reexec()),
+        false => Ok(130),
     }
 }
 
@@ -455,7 +389,7 @@ fn serve(db: &Path) -> Result<bool> {
     let mut seen: Option<i64> = None;
     let mut was_listed = false;
     loop {
-        if STOP.load(Ordering::SeqCst) {
+        if eevee_os::signals::stopping() {
             for flight in daemon.flights.values_mut() {
                 flight.cancel.store(true, Ordering::SeqCst);
             }

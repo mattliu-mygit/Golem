@@ -178,8 +178,11 @@ Commands exit 2 on a configuration error and 1 on any other error.
 - Plugin state (settings, provider check and sign-in, the provider owner id, confirmation requests,
   experiment and chat folders, experiment archives, and the `runs-changed` file
   Prompting Time watches) lives in
-  `$XDG_STATE_HOME/golem`, default `~/.local/state/golem`; tests point
-  `XDG_STATE_HOME` at a temporary folder.
+  `$XDG_STATE_HOME/golem`, default `~/.local/state/golem` (`eevee_os::dirs::state_dir`, which
+  ignores a relative `XDG_STATE_HOME` and refuses to guess without `HOME`); tests point
+  `XDG_STATE_HOME` at a temporary folder. The run lock, signals, whole-file writes, and the
+  Smol CLI's time-limited commands, which stop everything a command started, come from
+  `eevee-os` too.
 - An action marked `confirm: true` must accept `--print`, which only saves and
   fingerprints its request, and `--expect <sha256>`, which runs only when the
   request rebuilt now, never the saved file, still has that fingerprint. `main` takes the

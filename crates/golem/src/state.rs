@@ -1,12 +1,12 @@
-//! Golem's state folder, the files in it, and the run database's path (`plugin/settings.py`).
+//! Golem's state folder and the files in it (`plugin/settings.py`).
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::failure::Result;
+use crate::failure::{Result, configuration};
 
 /// `default`, or the seconds a black-box test names in environment variable `variable`, so a
 /// test of a deadline doesn't wait out the real one.
@@ -18,11 +18,11 @@ pub fn test_timeout(variable: &str, default: Duration) -> Duration {
         .unwrap_or(default)
 }
 
-/// The user's home folder, `$HOME`, as Python's `Path.home()` reads it.
+/// The user's home folder, `$HOME`, which [`find_state_dir`] has checked is set.
 pub fn home() -> PathBuf {
     std::env::var_os("HOME")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/"))
+        .expect("Golem starts only with HOME set (state::find_state_dir)")
 }
 
 /// `path` with a leading `~` replaced by the home folder (Python's `expanduser`).
@@ -36,14 +36,26 @@ pub fn expand_user(path: &str) -> PathBuf {
     }
 }
 
-/// `$XDG_STATE_HOME/golem`, else `~/.local/state/golem`: the folder Prompting Time watches
-/// and passes XDG_STATE_HOME for. A relative XDG_STATE_HOME is ignored.
+static STATE_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Finds the state folder, `$XDG_STATE_HOME/golem`, else `~/.local/state/golem`
+/// (`eevee_os::dirs::state_dir`): the folder Prompting Time watches and passes XDG_STATE_HOME
+/// for. A relative XDG_STATE_HOME is ignored; an unset or empty HOME is a configuration error
+/// rather than a guess. `main` calls it before any action.
+pub fn find_state_dir() -> Result<()> {
+    let found = eevee_os::dirs::state_dir("golem", None)
+        .map_err(|error| configuration(error.to_string()))?;
+    let _ = STATE_DIR.set(found);
+    Ok(())
+}
+
+/// The state folder [`find_state_dir`] found.
 pub fn state_dir() -> PathBuf {
-    let root = match std::env::var("XDG_STATE_HOME") {
-        Ok(base) if !base.is_empty() && Path::new(&base).is_absolute() => PathBuf::from(base),
-        _ => home().join(".local").join("state"),
-    };
-    root.join("golem")
+    STATE_DIR
+        .get_or_init(|| {
+            eevee_os::dirs::state_dir("golem", None).expect("main found the state folder first")
+        })
+        .clone()
 }
 
 /// The state folder's name before Golem was renamed from Monopole.
@@ -85,19 +97,6 @@ fn migrate_legacy(new: &Path) -> std::result::Result<Option<PathBuf>, (PathBuf, 
         Err(_) if new.is_dir() && !old.exists() => Ok(None),
         Err(error) => Err((old, error)),
     }
-}
-
-/// Writes through a temporary file (mode 600) and a rename, so a reader never sees half a file.
-pub fn write_atomic(path: &Path, text: &str) -> Result<()> {
-    let parent = path.parent().unwrap_or(Path::new("."));
-    std::fs::create_dir_all(parent)?;
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let mut file = tempfile::Builder::new()
-        .prefix(&format!(".{name}."))
-        .tempfile_in(parent)?;
-    file.write_all(text.as_bytes())?;
-    file.persist(path).map_err(|error| error.error)?;
-    Ok(())
 }
 
 /// Whether `pid`, as a state file recorded it, names a running process.

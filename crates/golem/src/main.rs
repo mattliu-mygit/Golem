@@ -265,10 +265,11 @@ pub fn now_iso() -> String {
 /// Rewrites a file in the state folder, so Prompting Time's watcher tells the page and reads
 /// status again.
 pub fn notify_runs_changed() -> Result<()> {
-    state::write_atomic(
-        &state::state_dir().join("runs-changed"),
-        &(now_iso() + "\n"),
-    )
+    let path = state::state_dir().join("runs-changed");
+    Ok(eevee_os::fs::write_atomic(
+        &path,
+        (now_iso() + "\n").as_bytes(),
+    )?)
 }
 
 /// The actions `prompting-time-plugin.json` marks `confirm: true`, whose last arguments are
@@ -284,6 +285,8 @@ const CONFIRMED: [&str; 6] = [
 
 /// Runs `action`; `mode` is the `--print` or `--expect` a confirmed action was given.
 fn run(action: Action, mode: Option<Mode>) -> Result<()> {
+    state::find_state_dir()?;
+    state::migrate_legacy_state_dir();
     let mode = || {
         mode.clone().ok_or_else(|| {
             Failure::Other("a confirmed action runs with --print or --expect".into())
@@ -385,8 +388,7 @@ fn run(action: Action, mode: Option<Mode>) -> Result<()> {
         Action::ChatCancel { item } => print_json(&chat::actions::cancel(&run_db, &item)?),
         Action::ChatDelete { item } => chat::actions::delete(&run_db, &item, &mode()?)?,
         Action::Daemon => {
-            telemetry::init(&settings);
-            let code = daemon::run(&run_db)?;
+            let code = daemon::run(&run_db, &settings)?;
             if code != 0 {
                 return Err(Failure::Silent(code));
             }
@@ -461,7 +463,6 @@ fn main() -> ExitCode {
         }
     };
     let cli = parsed.unwrap_or_else(|error| error.exit());
-    state::migrate_legacy_state_dir();
     match run(cli.action, mode) {
         Ok(()) => ExitCode::SUCCESS,
         Err(failure) => {

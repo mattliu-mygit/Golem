@@ -27,8 +27,9 @@ use serde_json::{Value, json};
 
 use crate::failure::{Result, refused};
 use crate::providers::{DETAIL_LIMIT, check_providers, current_sign_in, title, which};
-use crate::state::{state_dir, write_atomic};
+use crate::state::state_dir;
 use crate::text::{one_line, py_isspace, py_splitlines, py_strip};
+use eevee_os::fs::write_atomic;
 
 pub const PROVIDERS: [&str; 3] = ["claude", "codex", "devin"];
 /// Codex's device code lasts 15 minutes; a browser sign-in normally takes under one. The
@@ -105,10 +106,11 @@ pub fn sign_in_request(provider: &str, device_auth: bool) -> Result<String> {
 }
 
 fn write_state(state: &Value) -> Result<()> {
-    write_atomic(
+    let text = dumps(state, &INDENTED_ASCII) + "\n";
+    Ok(write_atomic(
         &state_dir().join(STATE_FILE),
-        &(dumps(state, &INDENTED_ASCII) + "\n"),
-    )
+        text.as_bytes(),
+    )?)
 }
 
 fn signal_group(child: &Child, signal: i32) -> bool {
@@ -325,7 +327,7 @@ pub fn send_code(provider: &str, code: &str) -> Result<Value> {
             title(provider)
         )));
     }
-    write_atomic(&state_dir().join(CODE_FILE), &format!("{code}\n"))?;
+    write_atomic(&state_dir().join(CODE_FILE), format!("{code}\n").as_bytes())?;
     Ok(json!({"format": 1, "sent": true}))
 }
 
@@ -337,7 +339,7 @@ pub fn cancel(provider: &str) -> Result<Value> {
             title(provider)
         )));
     }
-    write_atomic(&state_dir().join(CANCEL_FILE), "cancel\n")?;
+    write_atomic(&state_dir().join(CANCEL_FILE), b"cancel\n")?;
     Ok(json!({"format": 1, "cancelling": true}))
 }
 

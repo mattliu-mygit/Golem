@@ -93,7 +93,7 @@ pub fn install(
         copy_dir(&skill_dir, Path::new(backup))?;
     }
     std::fs::create_dir_all(&skill_dir)?;
-    crate::state::write_atomic(&skill_file, text)?;
+    eevee_os::fs::write_atomic(&skill_file, text.as_bytes())?;
     std::fs::set_permissions(&skill_file, std::fs::Permissions::from_mode(0o644))?;
     let dir = skill_dir.display();
     let undo = match &backup {
