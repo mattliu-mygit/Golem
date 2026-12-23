@@ -5,7 +5,8 @@
 import * as fixtures from "../fixtures";
 import type { ExperimentCard, ExperimentView } from "../shared/types";
 import generated from "./answer-studies.gen.json";
-import type { ChatCard, ChatItem } from "./chatTypes";
+import type { ChatItem } from "solid-ditto/chat";
+import type { ChatCard } from "./chatTypes";
 import type { VizCall, VizResults } from "./vizTypes";
 
 /** The parts of experiment-results the generated file keeps. */
@@ -66,12 +67,18 @@ export function answerStudyChats(): ChatCard[] {
 export function answerStudyChatItems(card: ChatCard): ChatItem[] {
   const id = card.experiments[0];
   const { served } = ANSWER_STUDIES[id];
-  const at = (time: string) => `${ANSWER_STUDIES[id].created.slice(0, 10)}T${time}+00:00`;
+  const at = (time: string) => Date.parse(`${ANSWER_STUDIES[id].created.slice(0, 10)}T${time}+00:00`);
   const names = served.leaderboard.rows.map((row) => row.label).join(", ");
   return [
-    { seq: 1, at: at("21:00:00"), kind: "user", text: `${card.title} Use 40 of my review comments.` },
-    { seq: 2, at: at("21:00:40"), kind: "agent", text: `I'll have ${names} score each comment's five drafts (verbatim, paraphrase, partial, plausible, off-topic) for closeness to your real comment, and rank them by how many rung pairs each scores in your order.` },
-    { seq: 3, at: at("21:01:00"), kind: "tool", tool_call_id: "call-1", title: `bin/golem experiment-start --item ${id}`, tool_kind: "execute", status: "completed" },
-    { seq: 4, at: at("21:40:00"), kind: "agent", text: "Done. The result is on the right." },
+    { kind: "user", id: "u1", text: `${card.title} Use 40 of my review comments.`, at: at("21:00:00") },
+    {
+      kind: "assistant",
+      id: "a1",
+      text: `I'll have ${names} score each comment's five drafts (verbatim, paraphrase, partial, plausible, off-topic) for closeness to your real comment, and rank them by how many rung pairs each scores in your order.`,
+      streaming: false,
+    },
+    { kind: "step", id: "s1", tool: "other", title: "mcp__golem__experiment_new", detail: null, status: "completed", started_at: at("21:01:00") },
+    { kind: "assistant", id: "a2", text: "Done. The result is on the right.", streaming: false },
+    { kind: "ended", id: "e1", reason: "completed", error: null },
   ];
 }

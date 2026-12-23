@@ -1,6 +1,5 @@
-import { createMemo, createSignal, flush, For, onSettled, Show, untrack } from "solid-js";
-import type { JSX } from "@solidjs/web";
-import { ApprovalCard, ChatView, EmptyState, ErrorNotice, Message, Step, Steps, StreamingText, type StepTone } from "solid-ditto/chat";
+import { createMemo, createSignal, flush, For, onSettled, Show } from "solid-js";
+import { AgentChat, EmptyState, ErrorNotice, type ChatReply } from "solid-ditto/chat";
 import { Markdown } from "solid-ditto";
 import { VIEW_FENCE, ViewBlock } from "solid-ditto/viz";
 import { PageHeader } from "../PageHeader";
@@ -10,27 +9,27 @@ import type { ExperimentCard } from "../shared/types";
 import { createNarrowFold } from "../narrowFold";
 import { rememberedOpen } from "../remembered";
 import type { PageStore } from "../store";
-import type { ChatDetail, ChatItem, ChatStatus, PermissionItem, PermissionOption, ToolStatus, UserItem } from "./chatTypes";
+import type { ChatDetail } from "./chatTypes";
 import { ClimbHistory } from "./charts/ClimbHistory";
 import { ExperimentPage, NotRead } from "./ExperimentPage";
 import { climbColor, climbPoints, oldestFirst } from "./vizTypes";
-import { CHAT_STATUS_WORDS, harnessName, STATUS_WORDS, TOOL_STATUS_WORDS, verdictWords } from "./words";
+import { CHAT_STATUS_WORDS, harnessName, STATUS_WORDS, verdictWords } from "./words";
 
 const PANEL_KEY = "golem.hillclimb.experiment-panel";
 /** Narrower than this, the chat and the experiment's panel (at least 512px, app.css) don't both fit
  * side by side. */
 const PANEL_FITS_REM = 52;
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
-const TOOL_TONES: Record<ToolStatus, StepTone> = { pending: "neutral", in_progress: "running", completed: "done", failed: "failed" };
-/** Whether the user answers the item with one of its options. */
-const isAsked = (item: ChatItem): item is PermissionItem => item.kind === "permission" || item.kind === "question" || item.kind === "plan";
-/** How each kind of request says who asks, after the agent's name, and its title when it has none. */
-const ASKS: Record<PermissionItem["kind"], { source: string; title: string }> = {
-  permission: { source: "asks", title: "Permission" },
-  question: { source: "asks you", title: "Question" },
-  plan: { source: "proposes a plan", title: "Plan" },
+/** The agent's ditto-view blocks as charts, drawn compact; one still arriving says "Drawing chart…". */
+const FENCES = {
+  [VIEW_FENCE]: (fence: { code: string; closed: boolean }) => <ViewBlock source={fence.code} streaming={!fence.closed} mode="compact" />,
 };
+
+/** The arguments of chat-approve for `reply`. */
+function answerArgs(request: string, reply: ChatReply): string[] {
+  if ("answers" in reply) return ["--request", request, ...reply.answers.flatMap((answer) => ["--answer", answer])];
+  return ["--request", request, "--option", reply.option, ...(reply.guidance === undefined ? [] : ["--guide", reply.guidance])];
+}
 
 /** One chat with the orchestrator agent, once chat-read for it is read. */
 export function ChatPage(props: { store: PageStore; chatId: string }) {
@@ -58,46 +57,32 @@ export function ChatPage(props: { store: PageStore; chatId: string }) {
  * more than one hill climb, the climb chart and a list of them, newest first, pick the one shown
  * below, the newest until the user picks another; the pick stays while the agent writes. The shown
  * one has its plan, progress, and result as its own page shows them; with none, a line says the
- * agent will plan one. The chat is the conversation the daemon relays to the agent: the user's and
- * the agent's messages, each tool call as a step with its status in words, each permission request
- * as a card whose options answer it, and failures. Under it, a line says what the agent is doing
- * while it isn't the user's turn, and the composer sends a message, the screen's one primary
- * action, or stops the agent's turn while it waits, works, or asks permission. The agent's
- * ditto-view blocks draw compact, and Maximize on one of them, or on a chart in the shown
- * result, opens Ditto's dialog with it drawn full. Delete chat, in the ⋯ menu, deletes the chat
- * after Prompting Time's confirmation and goes to the Hill climbs list; its hill climbs stay. Too
- * narrow for both side by side, the panel starts folded whatever the choice, and opened it covers the
- * chat until Fold.
+ * agent will plan one. The chat is solid-ditto's AgentChat over eevee-chat's format: the user's
+ * and the agent's messages, its tool steps, the approvals and questions it waits on, whose answers
+ * Prompting Time confirms, notes, and each turn's end, with the queue and the composer, which
+ * sends, steers, queues, or stops. The agent's ditto-view blocks draw compact, and Maximize on one
+ * of them, or on a chart in the shown result, opens Ditto's dialog with it drawn full. Delete chat,
+ * in the ⋯ menu, deletes the chat after Prompting Time's confirmation and goes to the Hill climbs
+ * list; its hill climbs stay. Too narrow for both side by side, the panel starts folded whatever
+ * the choice, and opened it covers the chat until Fold.
  */
 function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
   const chat = () => props.chat;
   const agent = () => harnessName(chat().harness);
-  const title = () => chat().items.find((item): item is UserItem => item.kind === "user")?.text ?? "";
-  // Queued messages wait under the conversation, not in it, until the daemon sends them.
-  const turnItems = () => chat().items.filter((item) => item.kind !== "queued");
-  const queued = () => chat().items.flatMap((item) => (item.kind === "queued" ? [{ id: item.queue_id, text: item.text }] : []));
-  const lastSeq = () => turnItems().at(-1)?.seq;
-  const [editing, setEditing] = createSignal<string | null>(null);
-  // One queue action at a time, with a plain copy as sendingNow has, so a double press sends one.
-  const [queueBusy, setQueueBusy] = createSignal(false);
-  let queueBusyNow = false;
-  const queueAction = async (action: "chat-queue-edit" | "chat-queue-remove" | "chat-queue-resume" | "chat-steer", args: string[]) => {
-    if (queueBusyNow) return;
-    queueBusyNow = true;
-    setQueueBusy(true);
+  const title = () => {
+    const first = chat().chat.items.find((item) => item.kind === "user");
+    return first?.kind === "user" ? first.text : "";
+  };
+  /** Why the last action on the chat failed. */
+  const [notice, setNotice] = createSignal<{ title: string; why: string } | null>(null);
+  /** Runs a chat action, saying why it failed, unless the user cancelled Prompting Time's
+   * confirmation, which is their choice. `title` heads the failure. */
+  const act = async (title: string, action: Parameters<PageStore["chatAction"]>[0], args: string[] = []) => {
     setNotice(null);
     try {
       await props.store.chatAction(action, chat().chat_id, args);
     } catch (failure) {
-      // Send now or Remove on a message the daemon sent before the page read the chat again finds
-      // it gone, as the user wanted; chatAction has read the chat by now, so say nothing. A lost
-      // edit still says so.
-      const queueId = args[0] === "--queue" ? args[1] : undefined;
-      const gone = action !== "chat-queue-edit" && queueId !== undefined && !queued().some((entry) => entry.id === queueId);
-      if (!gone) setNotice({ title: "Not changed:", why: message(failure) });
-    } finally {
-      queueBusyNow = false;
-      setQueueBusy(false);
+      if (!(failure instanceof CallError && failure.failure.stage === "cancelled")) setNotice({ title, why: message(failure) });
     }
   };
   /** The hill climb shown on the right: the one the user picked while the chat links it, else the newest. */
@@ -126,75 +111,6 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
   const togglePanel = () => (panelOpen() ? foldPanel() : openPanel());
   const points = createMemo(() => climbPoints(climb()));
   const pick = (experimentId: string) => props.store.showChatExperiment(experimentId);
-  // Stop shows while the agent has a turn to stop, a permission request it waits on included.
-  const stoppable = () => ["waiting", "running", "needs_you"].includes(chat().status);
-
-  const [draft, setDraft] = createSignal("");
-  const [sending, setSending] = createSignal(false);
-  const [stopping, setStopping] = createSignal(false);
-  /** Why the last send or stop failed. */
-  const [notice, setNotice] = createSignal<{ title: string; why: string } | null>(null);
-  // Plain copies for the handlers, since a signal's write reads back only after its flush and a
-  // second press can land before that.
-  let sendingNow = false;
-  let stoppingNow = false;
-
-  // While the agent works, Enter steers (stops the agent's turn and sends this next), ⌘/Ctrl+Enter
-  // queues, and Esc in the box stops the turn, as Stop does.
-  const agentBusy = () => ["waiting", "running", "needs_you", "cancelling"].includes(chat().status);
-  const send = async (action: "chat-send" | "chat-steer") => {
-    const text = draft().trim();
-    if (!text || sendingNow) return;
-    sendingNow = true;
-    setSending(true);
-    setNotice(null);
-    try {
-      await props.store.chatAction(action, chat().chat_id, [text]);
-      setDraft("");
-    } catch (failure) {
-      setNotice({ title: "Not sent:", why: message(failure) });
-    } finally {
-      sendingNow = false;
-      setSending(false);
-    }
-  };
-  const waiting = () => chat().items.filter((item) => isAsked(item) && item.status === "waiting").length;
-  // The first unanswered request may have scrolled away: bring it into view and focus its first option.
-  const showWaiting = () => {
-    const card = document.querySelector<HTMLElement>("article.m-permission[data-waiting]");
-    card?.scrollIntoView?.({ block: "center" });
-    card?.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
-  };
-  const stop = async () => {
-    if (stoppingNow) return;
-    stoppingNow = true;
-    setStopping(true);
-    setNotice(null);
-    try {
-      await props.store.chatAction("chat-cancel", chat().chat_id);
-    } catch (failure) {
-      setNotice({ title: "Not stopped:", why: message(failure) });
-    } finally {
-      stoppingNow = false;
-      setStopping(false);
-    }
-  };
-
-  const doing = (status: ChatStatus): JSX.Element | null => {
-    if (status === "waiting") return "Waiting for the agent…";
-    if (status === "running") return `${agent()} is working…`;
-    if (status === "cancelling") return "Stopping…";
-    if (status === "needs_you")
-      return (
-        <>
-          <span class="m-warning">Needs you</span>:{" "}
-          <button type="button" class="m-link" onClick={showWaiting}>
-            {waiting() === 1 ? "1 request waiting" : `${waiting()} requests waiting`}
-          </button>
-        </>
-      );
-    return null;
-  };
   const remove = async () => {
     if (props.store.heldNow()) return;
     setNotice(null);
@@ -284,7 +200,7 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
         menuLabel={`More actions for ${chat().chat_id}`}
         meta={
           <>
-            <span class={{ "m-warning": chat().status === "needs_you" }}>{CHAT_STATUS_WORDS[chat().status]}</span>
+            <span class={{ "m-warning": chat().chat.status === "needs_you" }}>{CHAT_STATUS_WORDS[chat().chat.status]}</span>
             <span class="m-mono">
               {" "}
               · {agent()} · {chat().chat_id}
@@ -296,53 +212,24 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
       />
       <div class="m-hc-railed" ref={fit.observe} data-panel={!panelOpen() ? "folded" : fit.narrow() ? "cover" : "open"}>
         <section class="m-hc-chat" aria-label="Chat">
-          <ChatView
-            items={turnItems()}
-            itemKey={(item) => item.seq}
-            renderItem={(item) => (
-              <ChatEntry
-                store={props.store}
-                chatId={chat().chat_id}
-                agent={agent()}
-                item={item()}
-                streaming={item().seq === lastSeq() && chat().status === "running"}
-                asking={chat().status === "needs_you"}
-              />
-            )}
+          <Show when={notice()}>{(shown) => <ErrorNotice title={shown().title}>{shown().why}</ErrorNotice>}</Show>
+          <AgentChat
+            state={chat().chat}
+            renderText={(text) => <Markdown content={text()} fences={FENCES} />}
             empty={
               <EmptyState title="What do you want agents to do better?">
-                Plain words are fine. {agent()} looks at your data, plans a hill climb, and runs it; the plan and result show on the right.
+                Plain words are fine. {agent()} looks at your data and plans a hill climb, which you start; the plan and result show on the right.
               </EmptyState>
             }
-            status={{ label: doing(chat().status) }}
-            queue={{
-              items: queued(),
-              onSendNow: (id) => void queueAction("chat-steer", ["--queue", String(id)]),
-              sendNowDisabled: queueBusy(),
-              onRemove: (id) => void queueAction("chat-queue-remove", ["--queue", String(id)]),
-              editing: editing(),
-              onEdit: (id) => setEditing(String(id)),
-              onSaveEdit: (id, text) => {
-                setEditing(null);
-                void queueAction("chat-queue-edit", ["--queue", String(id), text]);
-              },
-              onCancelEdit: () => setEditing(null),
-              // Stop holds the queue, as Cursor and Codex do, until Resume or Send now.
-              paused: chat().queue_held ? "you stopped the agent" : null,
-              onResume: () => void queueAction("chat-queue-resume", []),
+            actions={{
+              send: (text) => void act("Not sent:", "chat-send", [text]),
+              steer: (steered) => void act("Not sent:", "chat-steer", "text" in steered ? [steered.text] : ["--queue", steered.queued]),
+              stop: () => void act("Not stopped:", "chat-cancel"),
+              answer: (request, reply) => void act("Not answered:", "chat-approve", answerArgs(request, reply)),
+              queueEdit: (id, text) => void act("Not changed:", "chat-queue-edit", ["--queue", id, text]),
+              queueRemove: (id) => void act("Not changed:", "chat-queue-remove", ["--queue", id]),
+              queueResume: () => void act("Not changed:", "chat-queue-resume"),
             }}
-            value={draft()}
-            onInput={setDraft}
-            onSubmit={() => void send("chat-send")}
-            running={agentBusy()}
-            onSteer={() => void send("chat-steer")}
-            onQueue={() => void send("chat-send")}
-            placeholder={chat().items.length ? "Reply, or change the plan…" : "For example: make agents reply in Slack and on GitHub the way I would"}
-            submitDisabled={sending() || !draft().trim()}
-            busy={sending()}
-            onStop={stoppable() ? () => void stop() : undefined}
-            stopDisabled={stopping()}
-            notice={notice() ? <ErrorNotice title={notice()!.title}>{notice()!.why}</ErrorNotice> : undefined}
           />
         </section>
         <button type="button" class="m-hc-rail" ref={(element: HTMLButtonElement) => (rail = element)} hidden={panelOpen()} aria-expanded="false" onClick={openPanel}>
@@ -405,116 +292,5 @@ function ExperimentPicker(props: { cards: readonly ExperimentCard[]; picked: str
         )}
       </For>
     </ul>
-  );
-}
-
-/** One chat item as solid-chat-ui draws it. An item's kind never changes, so it is read once,
- * untracked; the fields the agent updates, such as a tool call's status, are read in the JSX. */
-function ChatEntry(props: { store: PageStore; chatId: string; agent: string; item: ChatItem; streaming: boolean; asking: boolean }) {
-  // Read once: the chat is reconciled by seq, so an item keeps its object while its fields change.
-  const item = untrack(() => props.item);
-  // The agent's ditto-view blocks as charts; one still arriving says "Drawing chart…".
-  const fences = {
-    [VIEW_FENCE]: (fence: { code: string; closed: boolean }) => <ViewBlock source={fence.code} streaming={props.streaming && !fence.closed} mode="compact" />,
-  };
-  return untrack(() => {
-    switch (item.kind) {
-      case "user":
-        return (
-          <Message role="user" author="You" time={item.at}>
-            <p class="m-hc-chat-text">{item.text}</p>
-          </Message>
-        );
-      case "agent":
-        return (
-          <Message role="assistant" author={props.agent} time={item.at}>
-            <StreamingText streaming={props.streaming}>
-              <Markdown content={item.text} fences={fences} />
-            </StreamingText>
-          </Message>
-        );
-      case "tool":
-        return (
-          <Steps label={`${props.agent} step`}>
-            <Step title={item.title || "Tool call"} status={TOOL_STATUS_WORDS[item.status]} tone={TOOL_TONES[item.status]} meta={item.tool_kind === "other" ? undefined : item.tool_kind} />
-          </Steps>
-        );
-      case "permission":
-      case "question":
-      case "plan":
-        return <Permission store={props.store} chatId={props.chatId} agent={props.agent} item={item} asking={props.asking} />;
-      case "error":
-        return <ErrorNotice title="Failed:">{item.text}</ErrorNotice>;
-    }
-  });
-}
-
-/**
- * The agent asks permission, asks a question, or proposes a plan: a card with each option the
- * agent offers as a button (a plan's are Approve and Reject, under its text), which answers the
- * request with chat-approve while the chat waits on the user, then says which option was chosen.
- * A request the agent's turn ended without an answer says so and offers nothing.
- */
-function Permission(props: { store: PageStore; chatId: string; agent: string; item: PermissionItem; asking: boolean }) {
-  const [choosing, setChoosing] = createSignal<PermissionOption | null>(null);
-  const [failed, setFailed] = createSignal<string | null>(null);
-  let choosingNow = false;
-  const choose = async (option: PermissionOption) => {
-    if (choosingNow) return;
-    choosingNow = true;
-    setChoosing(option);
-    setFailed(null);
-    // Once sent, the card keeps saying so, with its buttons off, until the chat read again shows
-    // the answer, so a second press can't answer twice.
-    try {
-      await props.store.chatAction("chat-approve", props.chatId, ["--request", props.item.request_id, "--option", option.option_id]);
-    } catch (failure) {
-      choosingNow = false;
-      setChoosing(null);
-      setFailed(message(failure));
-    }
-  };
-  const answer = () => {
-    const chosen = props.item.answer;
-    return chosen === undefined ? null : (props.item.options.find((option) => option.option_id === chosen)?.name ?? chosen);
-  };
-  const open = () => props.item.status === "waiting" && props.asking;
-  const status = (): JSX.Element | undefined => {
-    const chosen = answer();
-    if (chosen !== null) return `Answered: ${chosen}`;
-    const now = choosing();
-    if (now) return `Sending ${now.name}…`;
-    const why = failed();
-    if (why)
-      return (
-        <>
-          <strong class="m-failed">Failed:</strong> {why}
-        </>
-      );
-    return open() ? undefined : "Not answered: the agent's turn ended first.";
-  };
-  // Read once: an item's kind never changes.
-  const asks = untrack(() => ASKS[props.item.kind]);
-  return (
-    <ApprovalCard
-      class="m-permission"
-      data-waiting={props.item.status === "waiting" ? "" : undefined}
-      title={props.item.title || asks.title}
-      source={`${props.agent} ${asks.source}`}
-      actions={
-        open() ? (
-          <For each={props.item.options}>
-            {(option) => (
-              <button type="button" class="sc-button" disabled={choosing() !== null} onClick={() => void choose(option)}>
-                {option.name}
-              </button>
-            )}
-          </For>
-        ) : undefined
-      }
-      status={status()}
-    >
-      <Show when={props.item.text}>{(text) => <Markdown content={text()} />}</Show>
-    </ApprovalCard>
   );
 }

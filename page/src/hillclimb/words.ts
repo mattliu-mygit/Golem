@@ -2,7 +2,7 @@
 import { signed } from "../format";
 import type { ExperimentCard, ExperimentStatus } from "../shared/types";
 import { clearsWords } from "./charts/common";
-import type { ChatStatus, ToolStatus } from "./chatTypes";
+import type { ChatStatus } from "./chatTypes";
 import { bestArm } from "./vizTypes";
 
 /** A chat's status in words. Only "Needs you" (orange) and "Failed" (red) take a color. */
@@ -11,15 +11,7 @@ export const CHAT_STATUS_WORDS: Record<ChatStatus, string> = {
   running: "Agent working",
   needs_you: "Needs you",
   idle: "Your turn",
-  cancelling: "Stopping",
-};
-
-/** A tool call's status in words, as each Step says it. */
-export const TOOL_STATUS_WORDS: Record<ToolStatus, string> = {
-  pending: "Waiting",
-  in_progress: "Running",
-  completed: "Done",
-  failed: "Failed",
+  stopping: "Stopping",
 };
 
 /** "devin" → "Devin"; a custom command's name as the server gives it. */

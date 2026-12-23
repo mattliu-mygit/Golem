@@ -1,20 +1,26 @@
 import * as fixtures from "./fixtures";
 import { CallError, PROTOCOL_VERSION, readPageMessage, type HostMessage, type HostUpdate, type PageMessage, type ProviderCheck, type SignIn } from "./protocol";
-import type { ChatCard, ChatItem } from "./hillclimb/chatTypes";
+import type { ChatItem, ChatState } from "solid-ditto/chat";
+
+type QueueItem = ChatState["queue"][number];
+import type { ChatCard } from "./hillclimb/chatTypes";
 import type { ExperimentCard } from "./shared/types";
 
 // A stand-in for Prompting Time, for development (dev/index.html) and the page's tests. It answers
 // the page's calls of the manifest's actions from the invented hill climbs and chats in
 // fixtures.ts, as bin/golem
 // would: an action marked confirm asks `confirm` first, as Prompting Time's confirmation does. The
-// chat actions answer as the action does before the daemon relays it: chat-send saves the message
-// and leaves the chat waiting, chat-approve saves the answer and leaves the agent working. It
+// chat actions answer as eevee-chat's action does before the daemon relays it: chat-send saves the
+// message and leaves the chat waiting, or queues it while a turn runs, and chat-approve, once
+// confirmed, records the answer and leaves the agent working. It
 // refuses an action the manifest does not declare and a page that passes --print or --expect
 // itself, as Prompting Time does.
 
 export interface FakeHostOptions {
   /** Changes a chat's fixture items before the page reads them, by chat ID. */
   chatItems?: Record<string, (items: ChatItem[]) => ChatItem[]>;
+  /** The messages queued in a chat when the host starts, by chat ID. */
+  chatQueues?: Record<string, QueueItem[]>;
   /** Prompting Time's confirmation of a confirm action; without it every confirmation is cancelled. */
   confirm?: (action: string, args: string[]) => boolean | Promise<boolean>;
   /** The route the host opens once the page is ready, as when the user opened a row. */
@@ -88,6 +94,7 @@ const CONFIRM = new Set([
   "experiment-start",
   "experiment-resume",
   "skill-install",
+  "chat-approve",
   "chat-delete",
 ]);
 
@@ -112,6 +119,9 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   let chats: ChatCard[] = options.chats ?? fixtures.chatCards();
   /** Each chat's items after the page or the agent added one, by chat ID. */
   const chatItems = new Map<string, ChatItem[]>();
+  /** Each chat's queue, and whether Stop holds it, by chat ID. */
+  const chatQueues = new Map<string, { queue: QueueItem[]; held: boolean }>(Object.entries(options.chatQueues ?? {}).map(([id, queue]) => [id, { queue, held: false }]));
+  let made = 0;
   const post = (update: HostUpdate) => send({ ...update, version: PROTOCOL_VERSION });
   const changed = (file: string) => queueMicrotask(() => post({ type: "changed", files: [file] }));
 
@@ -147,13 +157,25 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     return found;
   }
   const itemsOf = (card: ChatCard) => chatItems.get(card.chat_id) ?? (options.chatItems?.[card.chat_id] ?? ((items: ChatItem[]) => items))(fixtures.chatItems(card));
-  /** Saves the chat's items and status, as the action and then the daemon write them, and reports the
-   * change as Golem's runs-changed file does. */
-  function moveChat(card: ChatCard, items: ChatItem[], status: ChatCard["status"], title = card.title) {
+  const queueOf = (card: ChatCard) => chatQueues.get(card.chat_id) ?? { queue: [], held: false };
+  const detailOf = (card: ChatCard) => fixtures.chatDetail(card, itemsOf(card), queueOf(card).queue, queueOf(card).held);
+  /** Saves the chat's items, status, and queue, as the action and then the daemon write them,
+   * reports the change as Golem's runs-changed file does, and prints the chat, as each action does. */
+  function moveChat(card: ChatCard, items: ChatItem[], status: ChatCard["status"], queue = queueOf(card), title = card.title) {
     chatItems.set(card.chat_id, items);
+    chatQueues.set(card.chat_id, queue);
     chats = chats.map((chat) => (chat.chat_id === card.chat_id ? { ...chat, status, title } : chat));
     changed("runs-changed");
-    return { format: 1, chat_id: card.chat_id, status };
+    return detailOf(chatOf(card.chat_id));
+  }
+  const refuse = (reason: string) => new CallError(reason, { stage: "run", exit_code: 1, stderr: `${reason}\n` });
+  /** The approval or question `request` the chat waits on, as chat-approve's --print checks it,
+   * with an option the approval offers. */
+  function waitingOn(card: ChatCard, request: string, args: string[]): ChatItem {
+    const asked = itemsOf(card).find((entry) => entry.id === request);
+    if (!asked || (asked.kind !== "approval" && asked.kind !== "question") || asked.status !== "waiting" || card.status !== "needs_you") throw refusal(`no waiting approval or question ${request}`);
+    if (asked.kind === "approval" && !asked.options.some((offered) => offered.option_id === flag(args, "--option"))) throw refusal(`${flag(args, "--option")} isn't one of its options`);
+    return asked;
   }
 
   async function run(action: string, args: string[]): Promise<unknown> {
@@ -184,6 +206,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         if (card.status !== "done") throw refusal(`Experiment ${card.experiment_id} is ${card.status}; only a finished experiment's arm installs.`);
       }
       if (action === "chat-delete") chatOf(item(args));
+      if (action === "chat-approve") waitingOn(chatOf(item(args)), flag(args, "--request"), args);
       if (!(await options.confirm?.(action, args))) throw new CallError("Nothing ran: the confirmation was cancelled.", { stage: "cancelled" });
     }
     switch (action) {
@@ -250,46 +273,37 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       case "chats":
         return { format: 1, chats };
       case "chat-new": {
-        const chat_id = `chat-new${chats.length}`;
+        const chat_id = `chat-0000new${++made}`;
         chats = [{ chat_id, created_at: "2026-12-04T20:00:00+00:00", harness: "devin", status: "idle", title: "", experiments: [] }, ...chats];
         chatItems.set(chat_id, []);
         changed("runs-changed");
-        return { format: 1, chat_id };
+        return detailOf(chatOf(chat_id));
       }
-      case "chat-read": {
-        const card = chatOf(item(args));
-        return fixtures.chatDetail(card, itemsOf(card));
-      }
+      case "chat-read":
+        return detailOf(chatOf(item(args)));
       case "chat-send": {
-        // As the action does: the user's message is saved and the chat waits for the daemon.
+        // As the action does: the user's message waits for the daemon, or joins the queue while a
+        // turn waits or runs.
         const card = chatOf(item(args));
         const text = args[args.length - 1];
-        const items = itemsOf(card);
-        const seq = (items.at(-1)?.seq ?? 0) + 1;
-        // While the agent works the action queues the message instead.
-        if (card.status !== "idle") return moveChat(card, [...items, { seq, at: "2026-12-04T20:01:00+00:00", kind: "queued", status: "queued", queue_id: `q-${seq}`, text }], card.status);
-        return moveChat(card, [...items, { seq, at: "2026-12-04T20:01:00+00:00", kind: "user", text }], "waiting", card.title || text);
+        const { queue, held } = queueOf(card);
+        if (card.status !== "idle" || held) return moveChat(card, itemsOf(card), card.status, { queue: [...queue, { id: `q-${queue.length + 1}`, text }], held });
+        return moveChat(card, [...itemsOf(card), { kind: "user", id: `u-${itemsOf(card).length + 1}`, text, at: Date.parse("2026-12-04T20:01:00+00:00") }], "waiting", undefined, card.title || text);
       }
       case "chat-approve": {
+        // Prompting Time confirmed it above: the answer goes, and the agent works on.
         const card = chatOf(item(args));
-        const request = flag(args, "--request");
-        const option = flag(args, "--option");
-        const items = itemsOf(card);
-        // Permission requests, questions, and plans are all answered with one of their options.
-        const asked = items.find((entry) => (entry.kind === "permission" || entry.kind === "question" || entry.kind === "plan") && entry.request_id === request);
-        if (!asked || !(asked.kind === "permission" || asked.kind === "question" || asked.kind === "plan") || asked.status !== "waiting" || card.status !== "needs_you")
-          throw new CallError(`Chat ${card.chat_id} has no unanswered request ${request}.`, { stage: "run", exit_code: 1, stderr: `Chat ${card.chat_id} has no unanswered request ${request}.\n` });
-        if (!asked.options.some((offered) => offered.option_id === option))
-          throw new CallError(`Request ${request} offers no option ${option}.`, { stage: "run", exit_code: 1, stderr: `Request ${request} offers no option ${option}.\n` });
+        const asked = waitingOn(card, flag(args, "--request"), args);
+        const answer = args.includes("--option") ? flag(args, "--option") : null;
         return moveChat(
           card,
-          items.map((entry) => (entry === asked ? { ...asked, status: "answered" as const, answer: option } : entry)),
+          itemsOf(card).map((entry) => (entry.id === asked.id && entry.kind === "approval" ? { ...entry, status: "answered" as const, answer } : entry)),
           "running",
         );
       }
       case "chat-cancel": {
         const card = chatOf(item(args));
-        return moveChat(card, itemsOf(card), "idle");
+        return moveChat(card, itemsOf(card), card.status === "idle" ? "idle" : "stopping", { ...queueOf(card), held: card.status !== "idle" });
       }
       case "chat-delete": {
         // As the action does: the chat goes, and its hill climbs stay, no longer linked to it.
@@ -299,21 +313,25 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         changed("runs-changed");
         return `Deleted ${card.chat_id}.`;
       }
+      case "chat-queue-resume": {
+        const card = chatOf(item(args));
+        return moveChat(card, itemsOf(card), card.status, { ...queueOf(card), held: false });
+      }
       case "chat-queue-remove":
       case "chat-queue-edit":
       case "chat-steer": {
-        // A queued message leaves the queue: removed, or (for steer) sent as the next turn.
+        // A queued message leaves the queue: removed, or (for steer) run next; steer also takes text.
         const card = chatOf(item(args));
-        const queue = flag(args, "--queue");
-        const items = itemsOf(card);
-        const queued = items.find((entry) => entry.kind === "queued" && entry.queue_id === queue);
-        if (!queued || queued.kind !== "queued")
-          throw new CallError(`Chat ${card.chat_id} has no queued message ${queue}; it was sent or removed.`, { stage: "run", exit_code: 1, stderr: "" });
-        if (action === "chat-queue-edit") return moveChat(card, items.map((entry) => (entry === queued ? { ...queued, text: args.at(-1)! } : entry)), card.status);
-        const rest = items.filter((entry) => entry !== queued);
-        if (action === "chat-queue-remove") return moveChat(card, rest, card.status);
-        const seq = Math.max(...rest.map((entry) => entry.seq)) + 1;
-        return moveChat(card, [...rest, { seq, at: queued.at, kind: "user", text: queued.text }], "waiting");
+        const { queue } = queueOf(card);
+        const named = args.includes("--queue") ? flag(args, "--queue") : null;
+        const queued = named === null ? null : queue.find((entry) => entry.id === named);
+        if (named !== null && !queued) throw refuse(`Chat ${card.chat_id} has no queued message ${named}; it was sent or removed.`);
+        if (action === "chat-queue-edit") return moveChat(card, itemsOf(card), card.status, { queue: queue.map((entry) => (entry === queued ? { ...entry, text: args.at(-1)! } : entry)), held: false });
+        const rest = queue.filter((entry) => entry !== queued);
+        if (action === "chat-queue-remove") return moveChat(card, itemsOf(card), card.status, { queue: rest, held: queueOf(card).held });
+        const text = queued?.text ?? args.at(-1)!;
+        if (card.status !== "idle") return moveChat(card, itemsOf(card), "stopping", { queue: [{ id: queued?.id ?? `q-${queue.length + 1}`, text }, ...rest], held: false });
+        return moveChat(card, [...itemsOf(card), { kind: "user", id: `u-${itemsOf(card).length + 1}`, text, at: Date.parse("2026-12-04T20:01:00+00:00") }], "waiting", { queue: rest, held: false });
       }
       case "get-settings":
         return settings;

@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import * as fixtures from "../fixtures";
 import type { ExperimentCard } from "../shared/types";
 import { renderWithFakeHost } from "../test/connect";
-import type { ChatItem } from "./chatTypes";
+import type { ChatItem } from "solid-ditto/chat";
 
 // Solid applies updates in a microtask, so each event is followed by flush() to see its effect.
 const fireEvent = {
@@ -12,7 +12,9 @@ const fireEvent = {
   input: (element: Element, value: string) => (dom.input(element, { target: { value } }), flush()),
 };
 
-const ASKED = "Run bin/golem experiment-start --item exp-0000run1";
+const ASKED = "Run gh api repos/acme/app/pulls/12/comments";
+/** A message the user queued while the agent works. */
+const QUEUED = [{ id: "q-1", text: "Also check the Slack replies" }];
 
 const head = (group: HTMLElement) => group.querySelector<HTMLButtonElement>(".m-hc-group-head")!;
 
@@ -42,7 +44,7 @@ describe("the Hill climbs list's chats", () => {
     fireEvent.click(screen.getByRole("button", { name: "New chat" }));
     expect(await screen.findByRole("heading", { name: "Untitled chat" })).toBeInTheDocument();
     expect(host.calls()).toContainEqual(["chat-new"]);
-    expect(host.calls()).toContainEqual(["chat-read", "--item", "chat-new3"]);
+    expect(host.calls()).toContainEqual(["chat-read", "--item", "chat-0000new1"]);
     expect(screen.getByText("What do you want agents to do better?")).toBeInTheDocument();
     expect(screen.getByText("No experiment yet; the agent will plan one")).toBeInTheDocument();
   });
@@ -75,7 +77,7 @@ describe("a chat", () => {
     expect(screen.queryByText("Not deleted:")).not.toBeInTheDocument();
   });
 
-  it("shows the user's and the agent's messages and each tool call with its status, beside the chat's newest hill climb", async () => {
+  it("shows the user's and the agent's messages and its tool steps with their status, beside the chat's newest hill climb", async () => {
     const host = renderWithFakeHost({ openOnReady: "/hillclimbs/chat/chat-000ask1" });
     const log = await screen.findByRole("log", { name: "Conversation" });
     expect(screen.getByRole("heading", { name: "Make agents reply in Slack and on GitHub the way I would" })).toBeInTheDocument();
@@ -83,13 +85,12 @@ describe("a chat", () => {
     expect(within(log).getByRole("article", { name: "Your message" })).toHaveTextContent("Make agents reply in Slack and on GitHub the way I would");
     expect(within(log).getByRole("article", { name: "Assistant message" })).toHaveTextContent("I found 2,410 past situations where you replied");
 
-    const [made, read] = within(log).getAllByRole("list", { name: "Devin step" });
-    expect(within(made).getByText("bin/golem experiment-new")).toBeInTheDocument();
-    expect(within(made).getByText("Done")).toBeInTheDocument();
-    expect(within(read).getByText("Read ~/notes/voice-corpus/answers")).toBeInTheDocument();
-    expect(within(read).getByText("Failed")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "1 request waiting" }));
-    expect(document.activeElement).toHaveTextContent("Allow once");
+    const steps = within(log).getByRole("list", { name: "The agent's steps" });
+    expect(steps).toHaveTextContent("mcp__golem__experiment_new");
+    expect(steps).toHaveTextContent("Done");
+    expect(steps).toHaveTextContent("Read ~/notes/voice-corpus/answers");
+    expect(steps).toHaveTextContent("Failed");
+    expect(screen.getByRole("button", { name: "1 request waiting" })).toBeInTheDocument();
 
     // The whole climb sits above the newest of the chat's two hill climbs.
     expect(await screen.findByRole("region", { name: "Climb" })).toHaveTextContent("Climb · 2 experiments");
@@ -101,22 +102,10 @@ describe("a chat", () => {
     expect(host.calls()).not.toContainEqual(["experiment-status", "--item", "exp-000draft"]);
   });
 
-  it("leaves ACP's catch-all tool kind \"other\" off a step, and shows a real kind", async () => {
-    renderWithFakeHost({
-      openOnReady: "/hillclimbs/chat/chat-000ask1",
-      chatItems: { "chat-000ask1": (items) => [...items, { seq: 99, at: "2026-12-04T18:40:00+00:00", kind: "tool", tool_call_id: "call-9", title: "Read shell", tool_kind: "other", status: "failed" }] },
-    });
-    const log = await screen.findByRole("log", { name: "Conversation" });
-    const steps = within(log).getAllByRole("list", { name: "Devin step" });
-    expect(steps.at(-1)).toHaveTextContent("Read shell");
-    expect(within(steps.at(-1)!).queryByText("other")).not.toBeInTheDocument();
-    expect(within(steps[0]).getByText("execute")).toBeInTheDocument();
-  });
-
-  it("shows a failure the chat recorded", async () => {
+  it("shows a note the chat recorded beside the chat's finished hill climb", async () => {
     renderWithFakeHost({ openOnReady: "/hillclimbs/chat/chat-000done" });
     const log = await screen.findByRole("log", { name: "Conversation" });
-    expect(within(log).getByRole("alert")).toHaveTextContent("claude-code-acp exited with status 1");
+    expect(log).toHaveTextContent("Golem restarted during this turn, so it stopped.");
     expect(await screen.findByRole("article", { name: "Hill climb" })).toHaveTextContent("labeled vs base: +0.22");
   });
 
@@ -134,7 +123,7 @@ describe("a chat", () => {
     // The agent writes while the hill climb can't be read: the chat shows the new message, and the
     // panel says why it couldn't read the hill climb.
     failing = true;
-    added = [{ seq: 99, at: "2026-12-04T18:40:00+00:00", kind: "agent", text: "The second hill climb is planned." }];
+    added = [{ kind: "assistant", id: "a9", text: "The second hill climb is planned.", streaming: false }];
     host.changed(["runs-changed"]);
     const log = screen.getByRole("log", { name: "Conversation" });
     expect(await within(log).findByText("The second hill climb is planned.")).toBeInTheDocument();
@@ -201,119 +190,104 @@ describe("a chat", () => {
     expect(within(screen.getByRole("region", { name: "Climb" })).getAllByRole("button", { name: /Show it below$/ })[0]).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("answers a permission request with the option chosen, then stops the agent's turn", async () => {
-    const host = renderWithFakeHost({ openOnReady: "/hillclimbs/chat/chat-000ask1" });
+  it("answers an approval through Prompting Time's confirmation, then stops the agent's turn", async () => {
+    const confirm = vi.fn(() => true);
+    const host = renderWithFakeHost({ confirm, openOnReady: "/hillclimbs/chat/chat-000ask1" });
     const card = await screen.findByRole("article", { name: ASKED });
     expect(within(card).getByRole("button", { name: "Always allow" })).toBeInTheDocument();
     expect(within(card).getByRole("button", { name: "Reject" })).toBeInTheDocument();
-    // Stop shows while the agent waits on the request too.
+    // Stop shows while the agent waits on the approval too.
     expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
 
     fireEvent.click(within(card).getByRole("button", { name: "Allow once" }));
-    await waitFor(() => expect(host.calls()).toContainEqual(["chat-approve", "--item", "chat-000ask1", "--request", "req-7", "--option", "allow-once"]));
+    // The page passes the answer only; Prompting Time adds --print and --expect.
+    const answered = ["--item", "chat-000ask1", "--request", "req-7", "--option", "allow-once"];
+    await waitFor(() => expect(confirm).toHaveBeenCalledWith("chat-approve", answered));
+    expect(host.calls()).toContainEqual(["chat-approve", ...answered]);
     expect(await within(screen.getByRole("article", { name: ASKED })).findByText("Answered: Allow once")).toBeInTheDocument();
     expect(within(screen.getByRole("article", { name: ASKED })).queryByRole("button", { name: "Allow once" })).not.toBeInTheDocument();
-    expect(await screen.findByText("Devin is working…")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     await waitFor(() => expect(host.calls()).toContainEqual(["chat-cancel", "--item", "chat-000ask1"]));
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument());
   });
 
-  it("answers a Cursor question with one of its options and shows a plan's text with Approve and Reject", async () => {
-    const asked = { at: "2026-12-04T18:31:10+00:00", status: "waiting" as const };
+  it("rejects with guidance, and says nothing when the confirmation is cancelled", async () => {
+    const confirm = vi.fn(() => false);
+    renderWithFakeHost({ confirm, openOnReady: "/hillclimbs/chat/chat-000ask1" });
+    const card = await screen.findByRole("article", { name: ASKED });
+    fireEvent.click(within(card).getByRole("button", { name: "Reject with guidance…" }));
+    fireEvent.input(within(card).getByRole("textbox"), "Read only the last 30 days");
+    fireEvent.click(within(card).getByRole("button", { name: "Reject and send" }));
+    await waitFor(() =>
+      expect(confirm).toHaveBeenCalledWith("chat-approve", ["--item", "chat-000ask1", "--request", "req-7", "--option", "reject-once", "--guide", "Read only the last 30 days"]),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    flush();
+    expect(screen.queryByText("Not answered:")).not.toBeInTheDocument();
+    expect(within(screen.getByRole("article", { name: ASKED })).queryByText(/^Answered/)).not.toBeInTheDocument();
+  });
+
+  it("answers a question with its answers", async () => {
+    const confirm = vi.fn(() => true);
     const host = renderWithFakeHost({
+      confirm,
       openOnReady: "/hillclimbs/chat/chat-000ask1",
       chatItems: {
         "chat-000ask1": (items) => [
           items[0],
-          { ...asked, seq: 2, kind: "question", request_id: "q-1", title: "Which split?", options: [{ option_id: "dev", name: "Dev", kind: "" }, { option_id: "test", name: "Test", kind: "" }] },
           {
-            ...asked,
-            seq: 3,
-            kind: "plan",
-            request_id: "p-1",
-            title: "Hill climb",
-            text: "Draft every reply, then judge them blind.",
-            options: [
-              { option_id: "approve", name: "Approve", kind: "allow_once" },
-              { option_id: "reject", name: "Reject", kind: "reject_once" },
-            ],
+            kind: "question",
+            id: "q-1",
+            questions: [{ id: "split", question: "Which split?", options: [{ option_id: "dev", label: "Dev" }, { option_id: "test", label: "Test" }], multiple: false }],
+            status: "waiting",
+            answers: [],
           },
         ],
       },
     });
     const question = await screen.findByRole("article", { name: "Which split?" });
-    expect(question).toHaveTextContent("Devin asks you");
-    const plan = within(screen.getByRole("log", { name: "Conversation" })).getByRole("article", { name: "Hill climb" });
-    expect(plan).toHaveTextContent("Devin proposes a plan");
-    expect(plan).toHaveTextContent("Draft every reply, then judge them blind.");
-    expect(within(plan).getByRole("button", { name: "Approve" })).toBeInTheDocument();
-    expect(within(plan).getByRole("button", { name: "Reject" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "2 requests waiting" })).toBeInTheDocument();
-
-    fireEvent.click(within(question).getByRole("button", { name: "Dev" }));
-    await waitFor(() => expect(host.calls()).toContainEqual(["chat-approve", "--item", "chat-000ask1", "--request", "q-1", "--option", "dev"]));
-    expect(await within(screen.getByRole("article", { name: "Which split?" })).findByText("Answered: Dev")).toBeInTheDocument();
+    fireEvent.click(within(question).getByRole("radio", { name: "Dev" }));
+    fireEvent.click(within(question).getByRole("button", { name: "Answer" }));
+    await waitFor(() => expect(host.calls()).toContainEqual(["chat-approve", "--item", "chat-000ask1", "--request", "q-1", "--answer", "dev"]));
   });
 
-  it("stops the agent's turn with Esc in the box, keeping what the box holds", async () => {
-    const host = renderWithFakeHost({ openOnReady: "/hillclimbs/chat/chat-000ask1" });
-    const card = await screen.findByRole("article", { name: ASKED });
-    fireEvent.click(within(card).getByRole("button", { name: "Allow once" }));
-    expect(await screen.findByText("Devin is working…")).toBeInTheDocument();
-    const box = screen.getByRole("textbox", { name: "Message" });
-    dom.input(box, { target: { value: "Wait, use March" } });
-    flush();
-    expect(screen.getByText("Enter steers · ⌘↵ queues · Esc stops")).toBeInTheDocument();
-    dom.keyDown(box, { key: "Escape" });
-    await waitFor(() => expect(host.calls()).toContainEqual(["chat-cancel", "--item", "chat-000ask1"]));
-    expect(box).toHaveValue("Wait, use March");
-  });
-
-  it("stops the agent's turn with Stop or Esc while it waits on a permission request", async () => {
+  it("stops the agent's turn with Esc in the box while it waits on an approval", async () => {
     const host = renderWithFakeHost({ openOnReady: "/hillclimbs/chat/chat-000ask1" });
     await screen.findByRole("article", { name: ASKED });
-    expect(screen.getByRole("button", { name: "1 request waiting" })).toBeInTheDocument();
     const box = screen.getByRole("textbox", { name: "Message" });
     dom.input(box, { target: { value: "Never mind" } });
     flush();
-    expect(screen.getByText("Enter steers · ⌘↵ queues · Esc stops")).toBeInTheDocument();
     dom.keyDown(box, { key: "Escape" });
     await waitFor(() => expect(host.calls()).toContainEqual(["chat-cancel", "--item", "chat-000ask1"]));
-    expect(box).toHaveValue("Never mind");
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument());
-  });
-
-  it("stops the agent's turn with the Stop button while it waits on a permission request", async () => {
-    const host = renderWithFakeHost({ openOnReady: "/hillclimbs/chat/chat-000ask1" });
-    await screen.findByRole("article", { name: ASKED });
-    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
-    await waitFor(() => expect(host.calls()).toContainEqual(["chat-cancel", "--item", "chat-000ask1"]));
-    // The request the turn ended without an answer offers nothing more.
-    expect(await within(screen.getByRole("article", { name: ASKED })).findByText("Not answered: the agent's turn ended first.")).toBeInTheDocument();
+    expect(await screen.findByText("Stopping…")).toBeInTheDocument();
   });
 
   it("sends what the user writes with chat-send and shows it while the agent picks it up", async () => {
     const host = renderWithFakeHost({ openOnReady: "/hillclimbs/chat/chat-0000new" });
     const log = await screen.findByRole("log", { name: "Conversation" });
     const box = screen.getByRole("textbox", { name: "Message" });
-    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
-
     fireEvent.input(box, "Use my Slack and GitHub replies");
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(host.calls()).toContainEqual(["chat-send", "--item", "chat-0000new", "Use my Slack and GitHub replies"]));
     expect(await within(log).findByRole("article", { name: "Your message" })).toHaveTextContent("Use my Slack and GitHub replies");
-    await waitFor(() => expect(box).toHaveValue(""));
-    expect(screen.getByText("Waiting for the agent…")).toBeInTheDocument();
+    expect(box).toHaveValue("");
     expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
   });
 
-  it("shows messages queued while the agent works under the conversation, and Send now steers with one", async () => {
-    const host = renderWithFakeHost({
-      openOnReady: "/hillclimbs/chat/chat-000ask1",
-      chatItems: { "chat-000ask1": (items) => [...items, { seq: 99, at: "2026-12-04T18:40:00+00:00", kind: "queued", status: "queued", queue_id: "q-1", text: "Also check the Slack replies" }] },
+  it("says why a message wasn't sent", async () => {
+    renderWithFakeHost({
+      openOnReady: "/hillclimbs/chat/chat-0000new",
+      wait: (action) => (action === "chat-send" ? Promise.reject(new Error("The run database is busy.")) : undefined),
     });
+    const box = await screen.findByRole("textbox", { name: "Message" });
+    fireEvent.input(box, "Hello");
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText("Not sent:")).toBeInTheDocument();
+    expect(screen.getByText("The run database is busy.")).toBeInTheDocument();
+  });
+
+  it("shows queued messages under the conversation; Send now steers with one", async () => {
+    const host = renderWithFakeHost({ openOnReady: "/hillclimbs/chat/chat-000ask1", chatQueues: { "chat-000ask1": QUEUED } });
     const queue = await screen.findByRole("region", { name: "Queued messages" });
     expect(queue).toHaveTextContent("Also check the Slack replies");
     expect(within(screen.getByRole("log", { name: "Conversation" })).queryByText("Also check the Slack replies")).not.toBeInTheDocument();
@@ -321,34 +295,12 @@ describe("a chat", () => {
     await waitFor(() => expect(host.calls()).toContainEqual(["chat-steer", "--item", "chat-000ask1", "--queue", "q-1"]));
   });
 
-  it("sends one steer for a double-pressed Send now", async () => {
-    const host = renderWithFakeHost({
-      openOnReady: "/hillclimbs/chat/chat-000ask1",
-      chatItems: { "chat-000ask1": (items) => [...items, { seq: 99, at: "2026-12-04T18:40:00+00:00", kind: "queued", status: "queued", queue_id: "q-1", text: "Also check the Slack replies" }] },
-    });
-    const queue = await screen.findByRole("region", { name: "Queued messages" });
-    const sendNow = within(queue).getByRole("button", { name: /Send now/ });
-    dom.click(sendNow);
-    dom.click(sendNow);
-    await waitFor(() => expect(screen.queryByRole("region", { name: "Queued messages" })).not.toBeInTheDocument());
-    expect(host.calls().filter((call) => call[0] === "chat-steer")).toHaveLength(1);
-    expect(screen.queryByText("Not changed:")).not.toBeInTheDocument();
-  });
-
-  it("says nothing when Send now or Remove finds the message already sent, and reads the chat again", async () => {
-    // The daemon sends the queued message after the page's first read, before the user acts on it.
-    let reads = 0;
-    const queuedThenSent = (items: ChatItem[]): ChatItem[] =>
-      reads++ === 0
-        ? [...items, { seq: 99, at: "2026-12-04T18:40:00+00:00", kind: "queued", status: "queued", queue_id: "q-1", text: "Also check the Slack replies" }]
-        : [...items, { seq: 99, at: "2026-12-04T18:40:00+00:00", kind: "user", text: "Also check the Slack replies" }];
-    const host = renderWithFakeHost({ openOnReady: "/hillclimbs/chat/chat-000ask1", chatItems: { "chat-000ask1": queuedThenSent } });
+  it("removes a queued message", async () => {
+    const host = renderWithFakeHost({ openOnReady: "/hillclimbs/chat/chat-000ask1", chatQueues: { "chat-000ask1": QUEUED } });
     const queue = await screen.findByRole("region", { name: "Queued messages" });
     dom.click(within(queue).getByRole("button", { name: /Remove/ }));
     await waitFor(() => expect(screen.queryByRole("region", { name: "Queued messages" })).not.toBeInTheDocument());
     expect(host.calls()).toContainEqual(["chat-queue-remove", "--item", "chat-000ask1", "--queue", "q-1"]);
-    expect(within(screen.getByRole("log", { name: "Conversation" })).getByText("Also check the Slack replies")).toBeInTheDocument();
-    expect(screen.queryByText("Not changed:")).not.toBeInTheDocument();
   });
 
   it("steers with Enter and queues with ⌘Enter while the agent works", async () => {
@@ -356,10 +308,8 @@ describe("a chat", () => {
     const box = await screen.findByRole("textbox", { name: "Message" });
     dom.input(box, { target: { value: "Use only the last 30 days" } });
     flush();
-    expect(screen.getByText("Enter steers · ⌘↵ queues · Esc stops")).toBeInTheDocument();
     dom.keyDown(box, { key: "Enter", metaKey: true });
     await waitFor(() => expect(host.calls()).toContainEqual(["chat-send", "--item", "chat-000ask1", "Use only the last 30 days"]));
-    await waitFor(() => expect(box).toHaveValue(""));
     expect(await screen.findByRole("region", { name: "Queued messages" })).toHaveTextContent("Use only the last 30 days");
     dom.input(box, { target: { value: "Stop and check the dates first" } });
     flush();

@@ -1184,14 +1184,14 @@ ol {
   outline-offset: -2px;
 }
 
-/* A permission's options, one per row: long ones such as "Yes, always allow `git remote`
+/* An approval's options, one per row: long ones such as "Yes, always allow `git remote`
    commands in all projects" wrap inside the card instead of running past it. */
-.m-permission .sc-approval-actions {
+.m-hc-chat .sc-approval-actions {
   flex-direction: column;
   align-items: stretch;
 }
 
-.m-permission .sc-approval-actions .sc-button {
+.m-hc-chat .sc-approval-actions .sc-button {
   justify-content: flex-start;
   padding: var(--sc-space-2) var(--sc-space-4);
   line-height: 1.4;
@@ -1209,10 +1209,6 @@ ol {
   max-inline-size: 760px;
   min-block-size: 0;
   padding: var(--s-space-8) var(--s-space-16) var(--s-space-16);
-}
-
-.m-hc-chat-text {
-  white-space: pre-wrap;
 }
 
 .m-hc-side-body > .m-panel {

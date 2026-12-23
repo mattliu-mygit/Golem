@@ -197,8 +197,8 @@ export function createPageStore(link: HostLink) {
         if (!current()) return;
         setState((s) => {
           // Reconciled into the shown chat, so the items that didn't change keep their elements,
-          // and a permission card the user is answering stays as it is, while the agent writes.
-          if (s.chat?.chat_id === chat.chat_id) reconcile(chat, "seq")(s.chat);
+          // and an approval card the user is answering stays as it is, while the agent writes.
+          if (s.chat?.chat_id === chat.chat_id) reconcile(chat, "id")(s.chat);
           else s.chat = chat;
           s.loadError = null;
         });
@@ -396,11 +396,12 @@ export function createPageStore(link: HostLink) {
       await holding(() => call("chat-delete", ["--item", chatId]));
       open("/hillclimbs");
     },
-    /** Runs a chat action on the chat: chat-send with the text, chat-approve with --request and
-     * --option, or chat-cancel. None runs paid work itself: each leaves the chat for the daemon,
-     * which relays it to the agent. Reads the chat again after it, failed or not, and only then
-     * resolves with what the action printed or rejects, so a caller sees the chat as it is now.
-     * Not held like the other actions, since none opens another item. */
+    /** Runs a chat action on the chat: chat-send or chat-steer with the text, chat-approve with
+     * --request and the answer, which Prompting Time confirms first, chat-cancel, or a queue action.
+     * None runs paid work itself: each leaves the chat for the daemon, which relays it to the agent.
+     * Reads the chat again after it, failed or not, and only then resolves with what the action
+     * printed or rejects, so a caller sees the chat as it is now. Not held like the other actions,
+     * since none opens another item. */
     chatAction: async (action: "chat-send" | "chat-approve" | "chat-cancel" | "chat-queue-edit" | "chat-queue-remove" | "chat-queue-resume" | "chat-steer", chatId: string, args: string[] = []) => {
       try {
         return await call(action, ["--item", chatId, ...args]);

@@ -8,7 +8,10 @@ import type {
   ExperimentPlan,
   ExperimentView,
 } from "./shared/types";
-import type { ChatCard, ChatDetail, ChatItem } from "./hillclimb/chatTypes";
+import type { ChatItem, ChatState } from "solid-ditto/chat";
+
+type QueueItem = ChatState["queue"][number];
+import type { ChatCard, ChatDetail } from "./hillclimb/chatTypes";
 import builtViews from "./hillclimb/golem-views.gen.json";
 import { CLEAR_WIN, disagreementsOf, NOISE, WORSE, type ClimbData } from "./hillclimb/vizFixtures";
 import type { VizResults } from "./hillclimb/vizTypes";
@@ -413,47 +416,56 @@ export function chatCards(): ChatCard[] {
   ];
 }
 
-const at = (time: string) => `2026-12-04T${time}+00:00`;
+/** Milliseconds since the epoch of `time` on the fixtures' day, as eevee-chat's items carry it. */
+const at = (time: string) => Date.parse(`2026-12-04T${time}+00:00`);
 
-/** What the agent and the user said in the chat so far. */
+/** What the agent and the user said in the chat so far, in eevee-chat's format. */
 export function chatItems(card: ChatCard): ChatItem[] {
   if (card.chat_id === "chat-000ask1")
     return [
-      { seq: 1, at: at("18:30:00"), kind: "user", text: card.title },
+      { kind: "user", id: "u1", text: card.title, at: at("18:30:00") },
       {
-        seq: 2,
-        at: at("18:30:40"),
-        kind: "agent",
+        kind: "assistant",
+        id: "a1",
         text: "I found 2,410 past situations where you replied, and two skills that shape replies. I planned a first test on the right: stating the point before drafting, on 12 dev items.",
+        streaming: false,
       },
-      { seq: 3, at: at("18:31:00"), kind: "tool", tool_call_id: "call-1", title: "bin/golem experiment-new", tool_kind: "execute", status: "completed" },
-      { seq: 4, at: at("18:31:05"), kind: "tool", tool_call_id: "call-2", title: "Read ~/notes/voice-corpus/answers", tool_kind: "read", status: "failed" },
+      { kind: "step", id: "s1", tool: "other", title: "mcp__golem__experiment_new", detail: null, status: "completed", started_at: at("18:31:00") },
+      { kind: "step", id: "s2", tool: "read", title: "Read ~/notes/voice-corpus/answers", detail: null, status: "failed", started_at: at("18:31:05") },
       {
-        seq: 5,
-        at: at("18:31:10"),
-        kind: "permission",
-        request_id: "req-7",
-        title: "Run bin/golem experiment-start --item exp-0000run1",
+        kind: "approval",
+        id: "req-7",
+        title: "Run gh api repos/acme/app/pulls/12/comments",
+        detail: null,
         options: [
-          { option_id: "allow-once", name: "Allow once", kind: "allow_once" },
-          { option_id: "allow-always", name: "Always allow", kind: "allow_always" },
-          { option_id: "reject-once", name: "Reject", kind: "reject_once" },
+          { option_id: "allow-once", label: "Allow once", kind: "allow_once" },
+          { option_id: "allow-always", label: "Always allow", kind: "allow_always" },
+          { option_id: "reject-once", label: "Reject", kind: "reject_once" },
         ],
         status: "waiting",
+        answer: null,
       },
     ];
   if (card.chat_id === "chat-000done")
     return [
-      { seq: 1, at: at("15:30:00"), kind: "user", text: card.title },
-      { seq: 2, at: at("15:31:00"), kind: "tool", tool_call_id: "call-1", title: "bin/golem experiment-start --item exp-0000done", tool_kind: "execute", status: "completed" },
-      { seq: 3, at: at("16:06:10"), kind: "agent", text: "Done: labeled beat the base, +0.22 (range +0.05 to +0.40). Install it from the result on the right." },
-      { seq: 4, at: at("16:07:00"), kind: "error", text: "claude-code-acp exited with status 1; the next message starts it again." },
+      { kind: "user", id: "u1", text: card.title, at: at("15:30:00") },
+      { kind: "step", id: "s1", tool: "other", title: "mcp__golem__experiment_status", detail: null, status: "completed", started_at: at("15:31:00") },
+      { kind: "assistant", id: "a1", text: "Done: labeled beat the base, +0.22 (range +0.05 to +0.40). Install it from the result on the right.", streaming: false },
+      { kind: "ended", id: "e1", reason: "completed", error: null },
+      { kind: "note", id: "n1", text: "Golem restarted during this turn, so it stopped." },
     ];
   return [];
 }
 
-export function chatDetail(card: ChatCard, items = chatItems(card)): ChatDetail {
-  return { format: 1, chat_id: card.chat_id, created_at: card.created_at, error: null, harness: card.harness, status: card.status, items, experiments: card.experiments, queue: 0, queue_held: false };
+/** What chat-read prints for the chat with `items` and `queue`. */
+export function chatDetail(card: ChatCard, items = chatItems(card), queue: QueueItem[] = [], queueHeld = false): ChatDetail {
+  return {
+    chat_id: card.chat_id,
+    created_at: card.created_at,
+    harness: card.harness,
+    experiments: card.experiments,
+    chat: { format: 1, id: `000000000000000000000000${card.chat_id.slice(5)}`, status: card.status, items, queue, queue_held: queueHeld },
+  };
 }
 
 // A judge study the dev host adds, so its chat pages show a result Golem draws as ditto_view 2
@@ -524,20 +536,22 @@ export function thinkingStudyChat(): ChatCard {
 /** What the user and the agent said in thinkingStudyChat: the plan, the run, and the answer. */
 export function thinkingStudyChatItems(card: ChatCard): ChatItem[] {
   return [
-    { seq: 1, at: at("19:30:00"), kind: "user", text: card.title },
+    { kind: "user", id: "u1", text: card.title, at: at("19:30:00") },
     {
-      seq: 2,
-      at: at("19:30:50"),
-      kind: "agent",
+      kind: "assistant",
+      id: "a1",
       text: "I'll judge your rung ladder (best, mid, worst) with Opus at low, medium, and high thinking, plus the panel of all three, and rank them by how many rung pairs each scores in the known order. 2 tune items, about $1.40.",
+      streaming: false,
     },
-    { seq: 3, at: at("19:31:00"), kind: "tool", tool_call_id: "call-1", title: "bin/golem experiment-new", tool_kind: "execute", status: "completed" },
-    { seq: 4, at: at("19:40:10"), kind: "tool", tool_call_id: "call-2", title: "bin/golem experiment-start --item exp-think001", tool_kind: "execute", status: "completed" },
+    { kind: "step", id: "s1", tool: "other", title: "mcp__golem__experiment_new", detail: null, status: "completed", started_at: at("19:31:00") },
+    { kind: "ended", id: "e1", reason: "completed", error: null },
+    { kind: "user", id: "u2", text: "Started it.", at: at("19:40:10") },
     {
-      seq: 5,
-      at: at("19:52:30"),
-      kind: "agent",
+      kind: "assistant",
+      id: "a2",
       text: "Done. More thinking helps: opus-high orders every rung pair right, and low and medium trail it. The panel ties every rung, so averaging the three throws the order away. Want me to check whether opus-high still leads on the dev split?",
+      streaming: false,
     },
+    { kind: "ended", id: "e2", reason: "completed", error: null },
   ];
 }

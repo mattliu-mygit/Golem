@@ -112,7 +112,7 @@ describe("the page store", () => {
       for (let i = 0; i < 5; i++) await Promise.resolve();
       flush();
     };
-    const chat = (status: string) => ({ format: 1, chat_id: "chat-1", created_at: "x", error: null, harness: "devin", queue: 0, queue_held: false, status, items: [], experiments: [] });
+    const chat = (status: string) => ({ chat_id: "chat-1", created_at: "x", harness: "devin", experiments: [], chat: { format: 1, id: "1", status, items: [], queue: [], queue_held: false } });
 
     it("keeps the newer of two reads of the open chat when the older replies last", async () => {
       const { send, lastCall, store } = storeWithHost();
@@ -124,7 +124,7 @@ describe("the page store", () => {
       await settle();
       send({ type: "result", reply_to: older, json: chat("running") });
       await settle();
-      expect(store.state.chat?.status).toBe("idle");
+      expect(store.state.chat?.chat.status).toBe("idle");
     });
 
     it("drops a read of a route the user left", async () => {

@@ -70,7 +70,7 @@ describe("charts in the chat", () => {
   it("draws an agent's ditto-view block, and Maximize opens Ditto's dialog with it drawn full", async () => {
     renderWithFakeHost({
       openOnReady: "/hillclimbs/chat/chat-000done",
-      chatItems: { "chat-000done": (items) => [...items, { seq: 9, at: "2026-12-04T16:08:00+00:00", kind: "agent", text: VIEW_BLOCK }] },
+      chatItems: { "chat-000done": (items) => [...items, { kind: "assistant", id: "a9", text: VIEW_BLOCK, streaming: false }] },
     });
     const log = await screen.findByRole("log", { name: "Conversation" });
     const message = within(log).getAllByRole("article", { name: "Assistant message" }).at(-1)!;

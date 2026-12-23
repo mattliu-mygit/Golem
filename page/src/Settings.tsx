@@ -16,7 +16,7 @@ const leaves = leafFields(fields);
 const APPLY_NOW = new Set(["chat_harness", "chat_harness_model", "chat_harness_command"]);
 
 /** What Golem uses for a choice nothing is saved for (a missing chat_harness means devin, and a
- * missing chat_level full, as `chat::harness` reads them), shown as the blank choice so a save
+ * missing chat_level full, as `chat::spec` reads them), shown as the blank choice so a save
  * leaves the setting unsaved. */
 const DEFAULT_CHOICE: Record<string, string> = { chat_harness: "Devin (default)", chat_level: "Full (default)" };
 
