@@ -598,7 +598,7 @@ impl Transcripts {
                 break path;
             }
         };
-        if let Err(error) = eevee_os::fs::write_atomic(&path, atif.to_string().as_bytes()) {
+        if let Err(error) = eevee_os::fs::write_atomic(&path, atif.to_string().as_bytes(), 0o600) {
             let why = format!("{}: {error}", path.display());
             self.unsaved.lock().unwrap().push(why);
         }

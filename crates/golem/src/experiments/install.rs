@@ -4,7 +4,6 @@
 //! overwritten. Only `SKILL.md` is written, since that is the file the experiment pinned and
 //! tested; other files in the skill's folder stay as they are.
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use prompting_time_plugin::confirm::Mode;
@@ -93,8 +92,7 @@ pub fn install(
         copy_dir(&skill_dir, Path::new(backup))?;
     }
     std::fs::create_dir_all(&skill_dir)?;
-    eevee_os::fs::write_atomic(&skill_file, text.as_bytes())?;
-    std::fs::set_permissions(&skill_file, std::fs::Permissions::from_mode(0o644))?;
+    eevee_os::fs::write_atomic(&skill_file, text.as_bytes(), 0o644)?;
     let dir = skill_dir.display();
     let undo = match &backup {
         Some(backup) => format!("rm -rf '{dir}' && cp -R '{backup}' '{dir}'"),

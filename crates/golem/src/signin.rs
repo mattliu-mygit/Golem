@@ -110,6 +110,7 @@ fn write_state(state: &Value) -> Result<()> {
     Ok(write_atomic(
         &state_dir().join(STATE_FILE),
         text.as_bytes(),
+        0o600,
     )?)
 }
 
@@ -327,7 +328,11 @@ pub fn send_code(provider: &str, code: &str) -> Result<Value> {
             title(provider)
         )));
     }
-    write_atomic(&state_dir().join(CODE_FILE), format!("{code}\n").as_bytes())?;
+    write_atomic(
+        &state_dir().join(CODE_FILE),
+        format!("{code}\n").as_bytes(),
+        0o600,
+    )?;
     Ok(json!({"format": 1, "sent": true}))
 }
 
@@ -339,7 +344,7 @@ pub fn cancel(provider: &str) -> Result<Value> {
             title(provider)
         )));
     }
-    write_atomic(&state_dir().join(CANCEL_FILE), b"cancel\n")?;
+    write_atomic(&state_dir().join(CANCEL_FILE), b"cancel\n", 0o600)?;
     Ok(json!({"format": 1, "cancelling": true}))
 }
 

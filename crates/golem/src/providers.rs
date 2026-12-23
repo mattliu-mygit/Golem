@@ -139,6 +139,7 @@ pub fn check_providers() -> Outcome<Value> {
     write_atomic(
         &state_dir().join("providers.json"),
         (dumps(&found, &INDENTED_ASCII) + "\n").as_bytes(),
+        0o600,
     )?;
     Ok(found)
 }

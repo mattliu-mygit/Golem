@@ -195,7 +195,8 @@ Commands exit 2 on a configuration error and 1 on any other error.
   ignores a relative `XDG_STATE_HOME` and refuses to guess without `HOME`); tests point
   `XDG_STATE_HOME` at a temporary folder. The run lock, signals, whole-file writes, and the
   Smol CLI's time-limited commands, which stop everything a command started, come from
-  `eevee-os` too.
+  `eevee-os` too. Each whole-file write names its file's mode: 0o600 for everything in the state
+  folder, which holds sign-in codes and private work; only an installed `SKILL.md` is 0o644.
 - An action marked `confirm: true` must accept `--print`, which only saves and
   fingerprints its request, and `--expect <sha256>`, which runs only when the
   request rebuilt now, never the saved file, still has that fingerprint. `main` takes the

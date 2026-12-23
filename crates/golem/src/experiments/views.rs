@@ -1141,6 +1141,7 @@ fn save(id: &str, views: &[Value]) -> Result<()> {
     Ok(eevee_os::fs::write_atomic(
         &folder(id).join(FILE),
         text.as_bytes(),
+        0o600,
     )?)
 }
 

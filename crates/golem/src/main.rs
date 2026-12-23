@@ -263,6 +263,7 @@ pub fn notify_runs_changed() -> Result<()> {
     Ok(eevee_os::fs::write_atomic(
         &path,
         (now_iso() + "\n").as_bytes(),
+        0o600,
     )?)
 }
 

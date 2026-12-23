@@ -126,6 +126,7 @@ pub fn save(changes_json: &str) -> Result<Value> {
     write_atomic(
         &state_dir().join("settings.json"),
         (dumps(&settings, &INDENTED_ASCII) + "\n").as_bytes(),
+        0o600,
     )?;
     Ok(settings)
 }

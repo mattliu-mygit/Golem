@@ -390,6 +390,34 @@ fn a_login_that_never_finishes_stops_at_the_timeout() {
 }
 
 #[test]
+fn a_pasted_code_is_written_for_its_owner_alone() {
+    let (plugin, env) = clis(FAKE_CODEX_FAILS);
+    let env = env_refs(&env);
+    // A sign-in waiting in this test's process, which reads no code, so the file stays to look at.
+    plugin.write_state(
+        "sign-in.json",
+        &json!({"provider": "claude", "state": "waiting", "pid": std::process::id()}),
+    );
+    let mut send = plugin.command(
+        &["sign-in-code", "--item", "claude", "--code", "abc123"],
+        &env,
+    );
+    // SAFETY: umask(2) is async-signal-safe and touches only the child.
+    unsafe {
+        use std::os::unix::process::CommandExt;
+        send.pre_exec(|| {
+            libc::umask(0o022);
+            Ok(())
+        });
+    }
+    let sent = ran(send.output().unwrap());
+    assert_eq!(sent.json(), json!({"format": 1, "sent": true}));
+    use std::os::unix::fs::PermissionsExt;
+    let code = std::fs::metadata(plugin.state().join("sign-in-code")).unwrap();
+    assert_eq!(code.permissions().mode() & 0o777, 0o600);
+}
+
+#[test]
 fn a_code_or_cancel_needs_a_waiting_sign_in_for_that_provider() {
     let (plugin, env) = clis(FAKE_CODEX_FAILS);
     let env = env_refs(&env);
