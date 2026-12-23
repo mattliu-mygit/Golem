@@ -58,6 +58,17 @@ pub fn state_dir() -> PathBuf {
         .clone()
 }
 
+/// The cache folder, for what Golem makes again: `$XDG_CACHE_HOME/golem` when that is an absolute
+/// path, else `~/.cache/golem`. On Prompting Time's cloud instance the state folder is snapshotted
+/// and kept when the instance is replaced, and the cache folder isn't.
+pub fn cache_dir() -> PathBuf {
+    std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .unwrap_or_else(|| home().join(".cache"))
+        .join("golem")
+}
+
 /// Whether `pid`, as a state file recorded it, names a running process.
 pub fn process_alive(pid: Option<&Value>) -> bool {
     let Some(pid) = pid.and_then(Value::as_i64) else {

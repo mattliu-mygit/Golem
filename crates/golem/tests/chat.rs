@@ -1100,6 +1100,17 @@ fn the_chat_history_lists_chats_newest_activity_first_with_golems_ids() {
         "{models:#}"
     );
     assert_eq!(world.plugin.run(&["chat-choices", "gpt"]).code, 1);
+    // Codex's list is read from its stand-in and kept in the cache folder, outside the state
+    // folder.
+    let path = world.path();
+    let models = world
+        .plugin
+        .run_with(&["chat-choices", "codex"], &[("PATH", &path)])
+        .json();
+    assert_eq!(models["ai"], "codex", "{models:#}");
+    let folder = world.plugin.folder.path();
+    assert!(folder.join("cache/golem/chat-choices/codex.json").is_file());
+    assert!(!folder.join("state/golem/chat-choices").exists());
     // chat-read takes --chat as another name for --item.
     let read = world.act(&["chat-read", "--chat", &first]);
     assert_eq!(read["chat_id"], first.as_str());

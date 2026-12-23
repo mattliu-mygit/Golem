@@ -205,7 +205,8 @@ Commands exit 2 on a configuration error and 1 on any other error.
   Prompting Time watches) lives in
   `$XDG_STATE_HOME/golem`, default `~/.local/state/golem` (`eevee_os::dirs::state_dir`, which
   ignores a relative `XDG_STATE_HOME` and refuses to guess without `HOME`); tests point
-  `XDG_STATE_HOME` at a temporary folder. The run lock, signals, whole-file writes, and the
+  `XDG_STATE_HOME` at a temporary folder. The chat picker's model lists, which the CLIs give
+  again, live in `$XDG_CACHE_HOME/golem/chat-choices` (`state::cache_dir`) instead. The run lock, signals, whole-file writes, and the
   Smol CLI's time-limited commands, which stop everything a command started, come from
   `eevee-os` too. Each whole-file write names its file's mode: 0o600 for everything in the state
   folder, which holds sign-in codes and private work; only an installed `SKILL.md` is 0o644.

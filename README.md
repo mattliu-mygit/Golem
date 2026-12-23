@@ -401,10 +401,11 @@ What works and what doesn't there:
 - **`skill-install`** writes into `~/.claude/skills/` of the plugin's own `HOME`, which no agent
   on your Mac reads.
 
-Golem keeps everything in its state folder, `$XDG_STATE_HOME/golem`: the run database, settings,
-experiment and chat folders, archives, and Devin's chat sessions, which a resumed chat needs. It
-keeps nothing regenerable worth a cache, so it doesn't use `XDG_CACHE_HOME`; a call's CLI home is
-a temporary folder in `/tmp`, removed when the call ends.
+Golem keeps what must survive in its state folder, `$XDG_STATE_HOME/golem`: the run database,
+settings, experiment and chat folders, archives, and Devin's chat sessions, which a resumed chat
+needs. The chat picker's model lists, which it reads from the CLIs again, go in its cache folder,
+`$XDG_CACHE_HOME/golem` (default `~/.cache/golem`), which the cloud doesn't snapshot. A call's CLI
+home is a temporary folder in `/tmp`, removed when the call ends.
 
 The hosts it reaches: each CLI's API and sign-in hosts for the CLIs you use (`api.anthropic.com`
 for Claude; `chatgpt.com` and `api.openai.com` for Codex, and `auth.openai.com` to sign in;

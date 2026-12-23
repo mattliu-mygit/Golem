@@ -137,9 +137,16 @@ pub fn make_folder(id: &str) -> std::io::Result<PathBuf> {
 }
 
 /// The folder of the model lists the chat's picker offers (`eevee_chat::choices`), read from
-/// each CLI and kept: `<state>/chat-choices/`.
+/// each CLI and kept where it can be read again: `<cache>/chat-choices/`.
 pub fn lists() -> PathBuf {
-    crate::state::state_dir().join("chat-choices")
+    crate::state::cache_dir().join(CHOICES)
+}
+
+const CHOICES: &str = "chat-choices";
+
+/// Removes the model lists a Golem from before the cache folder kept in the state folder.
+pub fn forget_old_lists() {
+    let _ = std::fs::remove_dir_all(crate::state::state_dir().join(CHOICES));
 }
 
 /// Where eevee keeps the transcripts of the chat's sessions, outside the chat's folder.

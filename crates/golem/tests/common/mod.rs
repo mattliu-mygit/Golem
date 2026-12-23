@@ -106,6 +106,7 @@ impl Plugin {
             .env("PATH", std::env::var("PATH").unwrap_or_default())
             .env("HOME", self.folder.path().join("home"))
             .env("XDG_STATE_HOME", self.folder.path().join("state"))
+            .env("XDG_CACHE_HOME", self.folder.path().join("cache"))
             .env("GOLEM_RUN_DB", self.db())
             .env("TZ", "UTC")
             .envs(env.iter().copied())

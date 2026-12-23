@@ -167,7 +167,7 @@ fn parse_ai(name: &str) -> Result<Ai> {
 }
 
 /// `chat-choices <ai> [--refresh]`: the models and efforts the chat's picker offers for `ai`
-/// (`eevee_chat::choices`), kept in `<state>/chat-choices/`; with `--refresh`, read from the CLI
+/// (`eevee_chat::choices`), kept in `<cache>/chat-choices/`; with `--refresh`, read from the CLI
 /// now, as the page asks once a list it got is stale. Runs the CLI's model list, never an agent.
 pub fn choices(ai: &str, refresh: bool) -> Result<Value> {
     let list = actions::choices(&lists(), parse_ai(ai)?, refresh).map_err(refusal)?;
