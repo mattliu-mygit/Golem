@@ -1,6 +1,6 @@
 //! What each chat's session runs: the agent the `chat_harness` setting chose when the chat was
 //! made, at the level `chat_level` gives it, with Golem's deny list, in the chat's folder; and
-//! the config eevee-chat's host in the daemon runs every chat with (`config`).
+//! the plan each chat's session opens with in eevee-chat's host in the daemon (`Golem`).
 //!
 //! ```json
 //! {"chat_harness": "devin"}
@@ -30,7 +30,7 @@
 //! `experiments` and `chat-work`, the chats' working folders, stay writable, plus the run
 //! database, where the chats and their answers are when it lies outside the state folder.
 //! eevee-chat refuses its list to an agent that takes no rules (Cursor, a custom command), so
-//! Golem renders the rules for Devin and Claude itself rather than through the host's config;
+//! Golem renders the rules for Devin and Claude itself rather than through the session's plan;
 //! Cursor and a custom command run at `ask` without it, as they always have. eevee-chat always
 //! refuses `<state>/chats/`, where its file store would keep answers, so the chat's folder is in
 //! `<state>/chat-work/` (`super::folder`); `chats` keeps only what the agent never writes, eevee's
@@ -57,7 +57,7 @@ use eevee::spec::{
     Login, Placement, Profile, RunSpec, Settings,
 };
 use eevee_chat::tools::ToolServer;
-use eevee_chat::{ChatConfig, ChatId, deny};
+use eevee_chat::{ChatId, Opening, Plan, Product, deny};
 use serde_json::{Value, json};
 
 use super::{WORK, make_folder, row_id, transcripts};
@@ -71,7 +71,7 @@ const SHAPE: &str = "devin, claude, codex, cursor, or custom";
 
 /// How many chats hold a session at once. A chat with a message waiting while all of them run a
 /// turn waits for one to end; an idle one gives its session up for it.
-const CONCURRENCY: usize = 4;
+pub const CONCURRENCY: usize = 4;
 /// What a new session's first prompt carries before the user's text.
 const SKILL: &str = include_str!("../../../../skills/hill-climb/SKILL.md");
 /// How to write a chart in a reply, after the skill. A copy of solid-ditto's `AGENT_GUIDE`
@@ -322,19 +322,25 @@ fn places() -> deny::Places {
     }
 }
 
-/// The config of eevee-chat's host in the daemon: each chat's session runs `spec`'s spec, with
-/// Golem's tools (`golem mcp`, as `golem`) and the read-only commands allowed, at most
-/// `CONCURRENCY` at once.
-pub fn config() -> ChatConfig {
-    let mut config = ChatConfig::new(spec);
-    config.concurrency = CONCURRENCY;
-    let golem = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("golem"));
-    config.tools = Some(ToolServer {
-        name: super::tools::SERVER.into(),
-        command: vec![golem.display().to_string(), "mcp".into()],
-    });
-    config.reads = true;
-    config
+/// Golem's chats in eevee-chat's host in the daemon (at most `CONCURRENCY` at once): each chat's
+/// session runs `spec`'s spec, with Golem's tools (`golem mcp`, as `golem`) and the read-only
+/// commands allowed, and stays open while the host runs. Its session needs nothing undone once
+/// it closes: a deleted chat's host deletes its rows and folder as it gives the chat up
+/// (`super::ChatStore`), after the session has closed as gone.
+pub struct Golem;
+
+impl Product for Golem {
+    fn open(&self, opening: &Opening) -> Result<Plan, String> {
+        let golem = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("golem"));
+        Ok(Plan {
+            tools: vec![ToolServer {
+                name: super::tools::SERVER.into(),
+                command: vec![golem.display().to_string(), "mcp".into()],
+            }],
+            reads: true,
+            ..Plan::new(spec(opening.chat, opening.settings)?)
+        })
+    }
 }
 
 /// The spec chat `chat`'s session runs, from the harness setting it keeps: at the level

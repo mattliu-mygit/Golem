@@ -32,6 +32,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use eevee_chat::Host;
 use rusqlite::Connection;
 
 use crate::chat::{self, ChatStore};
@@ -259,7 +260,11 @@ fn start_chats(chats: Arc<ChatStore>) -> Flight {
     let cancel = Arc::new(AtomicBool::new(false));
     let stop = cancel.clone();
     let handle = std::thread::spawn(move || {
-        if let Err(error) = eevee_chat::host::run(&*chats, &chat::spec::config(), &stop) {
+        let host = Host {
+            concurrency: chat::spec::CONCURRENCY,
+            ..Host::default()
+        };
+        if let Err(error) = eevee_chat::host::run(&*chats, &chat::spec::Golem, &host, &stop) {
             eprintln!("golem daemon: chats stopped: {error}");
         }
     });

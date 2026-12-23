@@ -357,7 +357,7 @@ checksum = "1aaf95b3e5c8f23aa320147307562d361db0ae0d51242340f558153b4eb2439b"
 [[package]]
 name = "eevee"
 version = "0.1.0"
-source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=d41e18c43493cd453bd0b0502a6f2d7f8ca1ac28#d41e18c43493cd453bd0b0502a6f2d7f8ca1ac28"
+source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=9587da2dae94f30972a288ce06f7bbf05bc3c65f#9587da2dae94f30972a288ce06f7bbf05bc3c65f"
 dependencies = [
  "base64 0.23.1",
  "eevee-sandbox",
@@ -374,7 +374,7 @@ dependencies = [
 [[package]]
 name = "eevee-chat"
 version = "0.1.0"
-source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=d41e18c43493cd453bd0b0502a6f2d7f8ca1ac28#d41e18c43493cd453bd0b0502a6f2d7f8ca1ac28"
+source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=9587da2dae94f30972a288ce06f7bbf05bc3c65f#9587da2dae94f30972a288ce06f7bbf05bc3c65f"
 dependencies = [
  "eevee",
  "jsonschema 0.65.0",
@@ -388,7 +388,7 @@ dependencies = [
 [[package]]
 name = "eevee-sandbox"
 version = "0.1.0"
-source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=d41e18c43493cd453bd0b0502a6f2d7f8ca1ac28#d41e18c43493cd453bd0b0502a6f2d7f8ca1ac28"
+source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=9587da2dae94f30972a288ce06f7bbf05bc3c65f#9587da2dae94f30972a288ce06f7bbf05bc3c65f"
 dependencies = [
  "base64 0.23.1",
  "jsonschema 0.65.0",

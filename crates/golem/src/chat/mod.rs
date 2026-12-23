@@ -16,7 +16,7 @@
 //! | claim, the host run that holds the chat | `chats.claim` |
 //! | session id | `chats.acp_session_id` |
 //! | queue, queue held | `chat_queue`, `chat_queue_held` |
-//! | context, the approvals the turn waits on with their answers, a steer under way | the chat's `head` row: `chat_items` seq 0 |
+//! | context, the session's working folder, the approvals the turn waits on with their answers, a steer under way | the chat's `head` row: `chat_items` seq 0 |
 //! | items | `chat_items` from seq 1, each in eevee-chat's format with its kind in `kind` |
 //!
 //! Items Golem wrote before eevee-chat (kinds `agent`, `tool`, `permission`, `question`, `plan`,
@@ -195,6 +195,8 @@ pub enum Deletion {
 struct Extra {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     context: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    workdir: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     waiting: Vec<Waiting>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -430,6 +432,7 @@ impl ChatStore {
                 status: status_of(&status),
                 claim: claim.map(host_of),
                 session_id,
+                workdir: extra.workdir,
                 queue,
                 queue_held,
                 waiting: extra.waiting,
@@ -495,12 +498,14 @@ impl ChatStore {
         }
         let extra = Extra {
             context: head.context.clone(),
+            workdir: head.workdir.clone(),
             waiting: head.waiting.clone(),
             steering: head.steering,
             deleting,
         };
         let had = Extra {
             context: was.context.clone(),
+            workdir: was.workdir.clone(),
             waiting: was.waiting.clone(),
             steering: was.steering,
             deleting: before.deleting,
