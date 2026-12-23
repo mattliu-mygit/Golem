@@ -3,7 +3,7 @@ import { Button } from "solid-ditto";
 import { createFeedback, FeedbackLine } from "../feedback";
 import { shortTime } from "../format";
 import { PageHeader } from "../PageHeader";
-import { CallError } from "../protocol";
+import { CallError } from "solid-ditto/plugin-page";
 import type { HillClimb, PageStore } from "../store";
 import { CostSection } from "./Cost";
 import { PlanSection } from "./Plan";

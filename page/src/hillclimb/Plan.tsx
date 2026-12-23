@@ -1,6 +1,6 @@
 import { createSignal, createUniqueId, For, Show } from "solid-js";
 import { Button, NumberField, Select, Textarea } from "solid-ditto";
-import { CallError } from "../protocol";
+import { CallError } from "solid-ditto/plugin-page";
 import { plural } from "../format";
 import type { Experiment, ExperimentPlan } from "../shared/types";
 import type { PageStore } from "../store";

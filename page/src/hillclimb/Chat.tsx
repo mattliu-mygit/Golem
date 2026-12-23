@@ -3,7 +3,7 @@ import { AgentChat, EmptyState, ErrorNotice, type ChatReply } from "solid-ditto/
 import { Markdown } from "solid-ditto";
 import { VIEW_FENCE, ViewBlock } from "solid-ditto/viz";
 import { PageHeader } from "../PageHeader";
-import { CallError } from "../protocol";
+import { CallError } from "solid-ditto/plugin-page";
 import { plural } from "../format";
 import type { ExperimentCard } from "../shared/types";
 import { createNarrowFold } from "../narrowFold";

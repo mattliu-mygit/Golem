@@ -1,20 +1,20 @@
 import * as fixtures from "./fixtures";
-import { CallError, PROTOCOL_VERSION, readPageMessage, type HostMessage, type HostUpdate, type PageMessage, type ProviderCheck, type SignIn } from "./protocol";
+import { CallError, createFakeHost, type FakeHost, type PageMessage } from "solid-ditto/plugin-page";
 import type { ChatItem, ChatState } from "solid-ditto/chat";
-
-type QueueItem = ChatState["queue"][number];
+import type { ProviderCheck, SignIn } from "./actions";
 import type { ChatCard } from "./hillclimb/chatTypes";
 import type { ExperimentCard } from "./shared/types";
 
-// A stand-in for Prompting Time, for development (dev/index.html) and the page's tests. It answers
-// the page's calls of the manifest's actions from the invented hill climbs and chats in
-// fixtures.ts, as bin/golem
-// would: an action marked confirm asks `confirm` first, as Prompting Time's confirmation does. The
-// chat actions answer as eevee-chat's action does before the daemon relays it: chat-send saves the
-// message and leaves the chat waiting, or queues it while a turn runs, and chat-approve, once
-// confirmed, records the answer and leaves the agent working. It
-// refuses an action the manifest does not declare and a page that passes --print or --expect
-// itself, as Prompting Time does.
+type QueueItem = ChatState["queue"][number];
+
+// A stand-in for Golem behind Ditto's fake Prompting Time (createFakeHost), for development
+// (dev/index.html) and the page's tests. It answers the page's calls of the manifest's actions from
+// the invented hill climbs and chats in fixtures.ts, as bin/golem would; Ditto's host refuses an
+// action the manifest does not declare and a page that passes --print or --expect itself, and asks
+// `confirm` before an action marked confirm, as Prompting Time does. The chat actions answer as
+// eevee-chat's action does before the daemon relays it: chat-send saves the message and leaves the
+// chat waiting, or queues it while a turn runs, and chat-approve, once confirmed, records the
+// answer and leaves the agent working.
 
 export interface FakeHostOptions {
   /** Changes a chat's fixture items before the page reads them, by chat ID. */
@@ -56,7 +56,7 @@ function printedBytes(json: unknown): number {
 }
 
 /** The actions prompting-time-plugin.json declares, and which of them need a confirmation. */
-const DECLARED = new Set([
+const DECLARED = [
   "status",
   "providers",
   "check-providers",
@@ -87,15 +87,8 @@ const DECLARED = new Set([
   "chat-queue-remove",
   "chat-delete",
   "chat-steer",
-]);
-const CONFIRM = new Set([
-  "sign-in",
-  "experiment-start",
-  "experiment-resume",
-  "skill-install",
-  "chat-approve",
-  "chat-delete",
-]);
+];
+const CONFIRM = ["sign-in", "experiment-start", "experiment-resume", "skill-install", "chat-approve", "chat-delete"];
 
 /** A refusal at a confirm action's --print, as Prompting Time reports it: Golem printed reason
  * on stderr and exited 1, and the confirmation showed it. */
@@ -103,13 +96,13 @@ function refusal(reason: string): CallError {
   return new CallError(reason, { stage: "preview", exit_code: 1, stderr: `${reason}\n` });
 }
 
-export function createFakeHost(send: (message: HostMessage) => void, options: FakeHostOptions = {}) {
+/** Golem behind Ditto's fake host: `link` is what the page connects to, and the rest lets a test
+ * act as Prompting Time, the daemon, or the chat's agent. */
+export function createFakeGolem(options: FakeHostOptions = {}) {
   let settings: Record<string, unknown> = { ...fixtures.settings(), ...options.settings };
   let providers: ProviderCheck = { format: 1, checked_at: null, providers: [] };
   let signIn: SignIn | null = null;
   let finishSignIn: ((state: SignIn["state"]) => void) | null = null;
-  /** Every message the page sent that fits the protocol, in order. */
-  const received: PageMessage[] = [];
   /** Codes the page typed into a waiting sign-in. */
   const codes: string[] = [];
   let experiments: ExperimentCard[] = options.experiments ?? fixtures.experimentCards();
@@ -121,8 +114,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   /** Each chat's queue, and whether Stop holds it, by chat ID. */
   const chatQueues = new Map<string, { queue: QueueItem[]; held: boolean }>(Object.entries(options.chatQueues ?? {}).map(([id, queue]) => [id, { queue, held: false }]));
   let made = 0;
-  const post = (update: HostUpdate) => send({ ...update, version: PROTOCOL_VERSION });
-  const changed = (file: string) => queueMicrotask(() => post({ type: "changed", files: [file] }));
+  const changed = (file: string) => queueMicrotask(() => link.send({ type: "changed", files: [file] }));
 
   function flag(args: string[], name: string): string {
     const at = args.indexOf(name);
@@ -177,37 +169,44 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     return asked;
   }
 
-  async function run(action: string, args: string[]): Promise<unknown> {
+  /** A confirm action's --print, before Prompting Time asks: what the action refuses there, then
+   * the user's answer. */
+  async function preview(action: string, args: string[]): Promise<boolean> {
+    // Only a held call waits, so the others keep their timing.
+    await options.wait?.(action, args);
+    if (action === "experiment-start") {
+      const card = experimentOf(item(args));
+      if (card.status !== "draft") throw refusal(`Experiment ${card.experiment_id} is ${card.status}; only a draft starts.`);
+      checkRevision(card, args, "preview");
+    }
+    if (action === "experiment-resume") {
+      const card = experimentOf(item(args));
+      if (card.status !== "failed" && card.status !== "cancelled") throw refusal(`Experiment ${card.experiment_id} is ${card.status}; only a failed or cancelled experiment resumes.`);
+    }
+    if (action === "skill-install") {
+      const card = experimentOf(item(args));
+      if (card.status !== "done") throw refusal(`Experiment ${card.experiment_id} is ${card.status}; only a finished experiment's arm installs.`);
+    }
+    if (action === "chat-delete") chatOf(item(args));
+    if (action === "chat-approve") waitingOn(chatOf(item(args)), flag(args, "--request"), args);
+    return (await options.confirm?.(action, args)) ?? false;
+  }
+
+  /** What bin/golem prints for action, as Prompting Time passes it to the page: none of it when
+   * it printed more than 8 MiB. */
+  async function printed(action: string, args: string[]): Promise<unknown> {
     if (options.planMovedOn && action === "experiment-plan" && args.includes("--revision") && !plans.has(item(args))) {
       const card = experimentOf(item(args));
       plans.set(card.experiment_id, { plan: fixtures.experimentPlan(card), revision: 2 });
     }
-    if (!DECLARED.has(action)) throw new Error(`Golem declares no ${action} action.`);
-    // Only a held call waits, so the others keep their timing.
-    const waiting = options.wait?.(action, args);
-    if (waiting) await waiting;
-    if (CONFIRM.has(action)) {
-      if (args.some((arg) => arg === "--print" || arg === "--expect")) {
-        throw new Error(`${action} asks to confirm first, so Prompting Time adds --print and --expect itself.`);
-      }
-      // What the hill-climb actions refuse at --print, before Prompting Time asks.
-      if (action === "experiment-start") {
-        const card = experimentOf(item(args));
-        if (card.status !== "draft") throw refusal(`Experiment ${card.experiment_id} is ${card.status}; only a draft starts.`);
-        checkRevision(card, args, "preview");
-      }
-      if (action === "experiment-resume") {
-        const card = experimentOf(item(args));
-        if (card.status !== "failed" && card.status !== "cancelled") throw refusal(`Experiment ${card.experiment_id} is ${card.status}; only a failed or cancelled experiment resumes.`);
-      }
-      if (action === "skill-install") {
-        const card = experimentOf(item(args));
-        if (card.status !== "done") throw refusal(`Experiment ${card.experiment_id} is ${card.status}; only a finished experiment's arm installs.`);
-      }
-      if (action === "chat-delete") chatOf(item(args));
-      if (action === "chat-approve") waitingOn(chatOf(item(args)), flag(args, "--request"), args);
-      if (!(await options.confirm?.(action, args))) throw new CallError("Nothing ran: the confirmation was cancelled.", { stage: "cancelled" });
-    }
+    if (!CONFIRM.includes(action)) await options.wait?.(action, args);
+    const json = await run(action, args);
+    if (printedBytes(json) <= OUTPUT_BYTES) return json;
+    const reason = `${action}'s output was larger than 8 MiB, the most Prompting Time passes to a page, so none of it was sent.`;
+    throw new CallError(reason, { stage: "run", truncated: true });
+  }
+
+  async function run(action: string, args: string[]): Promise<unknown> {
     switch (action) {
       case "providers":
         return { ...providers, sign_in: signIn };
@@ -351,40 +350,20 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     }
   }
 
+  const link: FakeHost = createFakeHost({
+    actions: Object.fromEntries(DECLARED.map((action) => [action, (args: string[]) => printed(action, args)])),
+    confirm: preview,
+    confirmActions: CONFIRM,
+    openOnReady: options.openOnReady,
+  });
+
   return {
-    received,
+    link,
+    /** Every message the page sent that fits the protocol, in order. */
+    received: link.calls as readonly PageMessage[],
     codes,
-    /** Runs what the page sent, dropping a message that does not fit protocol 2. */
-    receive(data: unknown) {
-      const message = readPageMessage(data);
-      if (!message) return;
-      received.push(message);
-      if (message.type === "ready") {
-        if (options.openOnReady) post({ type: "open", route: options.openOnReady });
-        return;
-      }
-      run(message.action, message.args).then(
-        (json) =>
-          printedBytes(json) <= OUTPUT_BYTES
-            ? post({ type: "result", reply_to: message.id, json })
-            : post({
-                type: "error",
-                reply_to: message.id,
-                message: `${message.action}'s output was larger than 8 MiB, the most Prompting Time passes to a page, so none of it was sent.`,
-                stage: "run",
-                truncated: true,
-              }),
-        (error) =>
-          post({
-            type: "error",
-            reply_to: message.id,
-            message: error instanceof Error ? error.message : String(error),
-            ...(error instanceof CallError ? error.failure : {}),
-          }),
-      );
-    },
-    open: (route: string) => post({ type: "open", route }),
-    changed: (files: string[] | null) => post({ type: "changed", files }),
+    open: (route: string) => link.send({ type: "open", route }),
+    changed: (files: string[] | null) => link.send({ type: "changed", files }),
     /** Saves a hill climb's plan at its next revision, as the chat's agent does with experiment-plan. */
     agentSavesPlan: (experimentId: string, plan: Record<string, unknown>) => {
       const card = experimentOf(experimentId);
@@ -394,6 +373,6 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     /** Ends a held sign-in as the browser sign-in finishing would. */
     finishSignIn: () => finishSignIn?.("signed_in"),
     /** The calls the page made, as action and arguments. */
-    calls: () => received.flatMap((message) => (message.type === "call" ? [[message.action, ...message.args]] : [])),
+    calls: () => link.calls.flatMap((message) => (message.type === "call" ? [[message.action, ...message.args]] : [])),
   };
 }

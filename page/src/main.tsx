@@ -4,7 +4,8 @@ import "./app-viz.css";
 import { onSettled } from "solid-js";
 import { render } from "@solidjs/web";
 import { App } from "./App";
-import { createPageStore, parentLink } from "./store";
+import { parentLink } from "solid-ditto/plugin-page";
+import { createPageStore } from "./store";
 
 render(() => {
   const store = createPageStore(parentLink());

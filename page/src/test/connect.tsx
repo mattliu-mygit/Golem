@@ -1,22 +1,20 @@
 import { onSettled } from "solid-js";
+import type { HostLink } from "solid-ditto/plugin-page";
 import { App } from "../App";
-import { createFakeHost, type FakeHostOptions } from "../fakeHost";
-import { createPageStore, type HostLink } from "../store";
+import { createFakeGolem, type FakeHostOptions } from "../fakeHost";
+import { createPageStore } from "../store";
 import { render } from "./render";
 
 /**
- * Renders the page wired to the fake host. Messages go both ways through structuredClone in a
- * microtask, as postMessage delivers them, so a message that would not survive postMessage fails here.
+ * Renders the page wired to the fake host. Messages go both ways in a microtask, as postMessage
+ * delivers them, and the fake host copies them as postMessage does, so a message that would not
+ * survive postMessage fails here.
  */
 export function renderWithFakeHost(options: FakeHostOptions = {}) {
-  let toPage: ((data: unknown) => void) | undefined;
-  const host = createFakeHost((message) => queueMicrotask(() => toPage?.(structuredClone(message))), options);
+  const golem = createFakeGolem(options);
   const link: HostLink = {
-    post: (message) => queueMicrotask(() => host.receive(structuredClone(message))),
-    listen: (receive) => {
-      toPage = receive;
-      return () => (toPage = undefined);
-    },
+    post: (message) => queueMicrotask(() => golem.link.post(message)),
+    listen: (receive) => golem.link.listen((data) => queueMicrotask(() => receive(data))),
   };
   render(() => {
     const store = createPageStore(link);
@@ -26,5 +24,5 @@ export function renderWithFakeHost(options: FakeHostOptions = {}) {
     });
     return <App store={store} />;
   });
-  return host;
+  return golem;
 }

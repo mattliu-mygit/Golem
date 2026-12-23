@@ -1,30 +1,8 @@
 import { createSignal, createStore, reconcile } from "solid-js";
-import { applyTheme } from "solid-ditto";
-import { CallError, PROTOCOL_VERSION, readHostMessage, type ProviderCheck, type Settings } from "./protocol";
+import { connectHost, type HostLink } from "solid-ditto/plugin-page";
+import type { ProviderCheck, Settings } from "./actions";
 import type { ChatDetail, ChatList, NewChat } from "./hillclimb/chatTypes";
 import type { Experiment, ExperimentCard, ExperimentList, ExperimentPlan, ExperimentResults } from "./shared/types";
-
-/** How the page reaches its host: in Prompting Time, the parent window; in tests, the fake host. */
-export interface HostLink {
-  post(message: unknown): void;
-  /** Calls receive with each message the host sends, until the returned function is called. */
-  listen(receive: (data: unknown) => void): () => void;
-}
-
-/** The parent window. Only messages from it count, and the page posts only to it. The page's
- * sandbox gives it an opaque origin, so it posts to any origin. */
-export function parentLink(): HostLink {
-  return {
-    post: (message) => window.parent.postMessage(message, "*"),
-    listen: (receive) => {
-      const onMessage = (event: MessageEvent) => {
-        if (event.source === window.parent) receive(event.data);
-      };
-      window.addEventListener("message", onMessage);
-      return () => window.removeEventListener("message", onMessage);
-    },
-  };
-}
 
 /** What a route shows: the hill climbs and their chats (at / and /hillclimbs), one hill climb, one
  * chat with one of its hill climbs, the provider checks, or Settings. Any other route shows the
@@ -92,9 +70,10 @@ export const HOLD_MS = 600;
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
- * The page's state, read from Golem through the host with page protocol 2: each read calls one
- * of the manifest's actions and returns a promise that settles with what it printed, or rejects with
- * the host's error. The page shows the route Prompting Time opens, starting at the hill climbs,
+ * The page's state, read from Golem through the host with page protocol 2 (Ditto's connectHost):
+ * each read calls one of the manifest's actions and returns a promise that settles with what it
+ * printed, or rejects with a CallError: Golem's reason from its stderr when it refused, else the
+ * host's message. The page shows the route Prompting Time opens, starting at the hill climbs,
  * and reads again when files in Golem's state folder change.
  */
 export function createPageStore(link: HostLink) {
@@ -112,8 +91,6 @@ export function createPageStore(link: HostLink) {
     chatShown: null,
     chatPanelError: null,
   });
-  const waiting = new Map<number, { resolve: (json: unknown) => void; reject: (error: Error) => void }>();
-  let lastId = 0;
   // The open route, kept beside the store, which applies a change only at its next flush, so reads
   // that finish after the user moved on are dropped.
   let route = "/";
@@ -122,13 +99,9 @@ export function createPageStore(link: HostLink) {
    * its newest, or null when it has none. */
   const shownIn = (chat: ChatDetail): string | null => (chatShown !== null && chat.experiments.includes(chatShown) ? chatShown : (chat.experiments[0] ?? null));
 
-  function call(action: string, args: string[] = []): Promise<unknown> {
-    const id = ++lastId;
-    return new Promise((resolve, reject) => {
-      waiting.set(id, { resolve, reject });
-      link.post({ version: PROTOCOL_VERSION, type: "call", id, action, args });
-    });
-  }
+  // Prompting Time's theme reaches Ditto's applyTheme, connectHost's default.
+  const host = connectHost(link, { open: (next) => open(next), changed: () => read() });
+  const call = (action: string, args: string[] = []): Promise<unknown> => host.call(action, args);
 
   // Prompting Time runs a page's calls at once, so two reads of one view can reply in either order.
   // Each read takes the next number, and a reply older than one the page already showed is dropped.
@@ -319,40 +292,12 @@ export function createPageStore(link: HostLink) {
     read();
   }
 
-  const stop = link.listen((data) => {
-    const host = readHostMessage(data);
-    if (!host) return;
-    switch (host.type) {
-      case "open":
-        open(host.route);
-        break;
-      case "changed":
-        read();
-        break;
-      case "theme":
-        applyTheme(host.mode);
-        break;
-      case "result":
-      case "error": {
-        const request = host.reply_to === undefined ? undefined : waiting.get(host.reply_to);
-        if (!request) return;
-        waiting.delete(host.reply_to!);
-        // Golem writes a refusal's reason on stderr; the page shows it, or the host's message
-        // when there is none.
-        if (host.type === "error")
-          request.reject(new CallError(host.stderr?.trim() || host.message, { stage: host.stage, exit_code: host.exit_code, stderr: host.stderr }));
-        else request.resolve(host.json);
-        break;
-      }
-    }
-  });
-
   return {
     state,
     place: () => placeOf(state.route),
     /** Tells the host the page listens, and reads the hill climbs it starts on. */
     ready: () => {
-      link.post({ version: PROTOCOL_VERSION, type: "ready" });
+      host.ready();
       read();
     },
     open,
@@ -452,7 +397,7 @@ export function createPageStore(link: HostLink) {
       }
     },
     dispose: () => {
-      stop();
+      host.close();
       clearTimeout(release);
     },
   };

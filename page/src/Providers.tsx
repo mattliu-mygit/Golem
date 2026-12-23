@@ -1,7 +1,7 @@
 import { createSignal, For, Show } from "solid-js";
 import { Button, StatusDot, TextField, type Status } from "solid-ditto";
 import { blocking, PROVIDER_WORDS, shortTime } from "./format";
-import type { ProviderCheck, SignIn } from "./protocol";
+import type { ProviderCheck, SignIn } from "./actions";
 import { PageHeader } from "./PageHeader";
 import type { PageStore } from "./store";
 

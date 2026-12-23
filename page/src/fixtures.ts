@@ -15,7 +15,7 @@ import type { ChatCard, ChatDetail } from "./hillclimb/chatTypes";
 import builtViews from "./hillclimb/golem-views.gen.json";
 import { CLEAR_WIN, disagreementsOf, NOISE, WORSE, type ClimbData } from "./hillclimb/vizFixtures";
 import type { VizResults } from "./hillclimb/vizTypes";
-import type { ProviderCheck } from "./protocol";
+import type { ProviderCheck } from "./actions";
 
 // Invented provider checks, settings, hill climbs, and chats in the shapes `bin/golem` prints, for
 // development and tests.

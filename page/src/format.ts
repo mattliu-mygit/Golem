@@ -1,4 +1,4 @@
-import type { ProviderCheck, ProviderState } from "./protocol";
+import type { ProviderCheck, ProviderState } from "./actions";
 
 const TIME = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const CLOCK = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", second: "2-digit" });

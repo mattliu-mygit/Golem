@@ -1,5 +1,5 @@
 import { createSignal, onCleanup, Show } from "solid-js";
-import { CallError } from "./protocol";
+import { CallError } from "solid-ditto/plugin-page";
 
 /** How long an action's call runs before its pending line adds "still working". */
 export const SLOW_MS = 10_000;

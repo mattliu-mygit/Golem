@@ -1,4 +1,4 @@
-import { createFakeHost } from "../src/fakeHost";
+import { createFakeGolem } from "../src/fakeHost";
 import * as fixtures from "../src/fixtures";
 import { ANSWER_STUDIES, answerStudyCards, answerStudyChatItems, answerStudyChats, answerStudyDetail, answerStudyResults } from "../src/hillclimb/answerFixtures";
 import type { ExperimentCard } from "../src/shared/types";
@@ -18,7 +18,7 @@ const studyChat = fixtures.thinkingStudyChat();
 // Two judge studies in the real result format (chat-judges4: no clear winner; chat-judges5: a
 // leader, and failed calls), drawn as one answer per question.
 const answerChats = answerStudyChats();
-const host = createFakeHost((message) => frame.contentWindow?.postMessage(message, "*"), {
+const golem = createFakeGolem({
   confirm: (action, args) => window.confirm(`Run ${action} ${args.join(" ")}?`),
   openOnReady: query.get("route") ?? undefined,
   experiments: [...answerStudyCards(), study, ...fixtures.experimentCards()],
@@ -31,6 +31,7 @@ const host = createFakeHost((message) => frame.contentWindow?.postMessage(messag
     ...Object.fromEntries(answerChats.map((chat) => [chat.chat_id, () => answerStudyChatItems(chat)])),
   },
 });
+golem.link.listen((message) => frame.contentWindow?.postMessage(message, "*"));
 window.addEventListener("message", (event) => {
-  if (event.source === frame.contentWindow) host.receive(event.data);
+  if (event.source === frame.contentWindow) golem.link.post(event.data);
 });

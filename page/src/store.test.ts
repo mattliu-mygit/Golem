@@ -1,6 +1,6 @@
 import { createRoot, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CallError, type PageMessage } from "./protocol";
+import { CallError, type PageMessage } from "solid-ditto/plugin-page";
 import { createPageStore, HOLD_MS } from "./store";
 
 /** A store wired to a host the test answers by hand. */
