@@ -1193,7 +1193,7 @@ ol {
 
 .m-hc-chat .sc-approval-actions .sc-button {
   justify-content: flex-start;
-  padding: var(--sc-space-2) var(--sc-space-4);
+  padding: var(--s-space-8) var(--s-space-16);
   line-height: 1.4;
   text-align: start;
   white-space: normal;

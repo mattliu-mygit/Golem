@@ -1,5 +1,4 @@
 import "solid-ditto/styles.css";
-import "solid-ditto/themes/prompting-time.css";
 import "./app.css";
 import "./app-viz.css";
 import { onSettled } from "solid-js";
