@@ -113,15 +113,18 @@ At `chat_level = "full"`, the default, the chat's agent runs commands and edits 
 asking you, as Whooper's reviews and fixes do, and the daemon warns once per start on its error
 output. The devin agent runs in Devin's bypass mode with the list below in its config, and the
 claude agent in Claude Code's bypassPermissions mode with the list as its disallowed tools. The
-codex agent runs in its workspace sandbox, because Codex can't deny a command by name; cursor, which
-has no such mode, and a custom agent ask. At `"ask"` every agent asks in the chat before anything
-its mode needs permission for, and the deny list still applies to devin and claude; you answer in
-the chat, and Prompting Time asks you to confirm each answer, since it lets the agent run what it
-asked to. Golem's own actions, as the agent's tools, and read-only commands such as `ls`,
-`git status`, and `gh pr view` run without asking. The setting applies when a chat's agent next
-starts.
+codex agent asks at both settings (Codex's `untrusted` approval policy) before anything but the
+reads Codex trusts: Codex can't deny a command by name, and its workspace sandbox, with the network
+on that the agent reads GitHub and downloads with, would run `git push` and `ssh` without asking.
+Cursor, which has no such mode, and a custom agent ask too. At `"ask"` every agent asks in the chat before
+anything its mode needs permission for, and the deny list still applies to devin and claude; you
+answer in the chat, and Prompting Time asks you to confirm each answer, since it lets the agent run
+what it asked to. Golem's own actions, as the agent's tools, run without asking on every agent, and
+read-only commands such as `ls`, `git status`, and `gh pr view` run without asking on devin and
+claude (codex runs only the reads it trusts itself without asking). The setting applies when a
+chat's agent next starts.
 
-The agent is refused, at every level:
+The devin and claude agents are refused, at every level, and the others ask before any of it:
 
 - **Another user**: `sudo`, `su`, `doas`.
 - **Pushes and gh's named GitHub writes**: `git push`, `git remote add`, `git remote set-url`,

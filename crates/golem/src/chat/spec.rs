@@ -21,10 +21,13 @@
 //!
 //! `chat_level`, `full` (the default) or `ask`, chooses whether the agent asks the user before
 //! what its mode needs permission for (`Harness::level`): at `full` Devin runs in its bypass
-//! mode and Claude in bypassPermissions, each with Golem's deny list; Codex runs at `auto`, its
-//! workspace sandbox, since it has no rules that deny a command by name; Cursor, which has no
-//! such mode, and a custom command, whose modes Golem can't know, ask. An approval waits in the
-//! chat for the user's answer, which Prompting Time confirms (`chat-approve`).
+//! mode and Claude in bypassPermissions, each with Golem's deny list. Codex runs at `ask` (its
+//! `untrusted` approval policy) at both: it has no rules that deny a command by name, and at
+//! `auto` its workspace sandbox, with the network the agent reads with on, would run `git push`
+//! and `ssh` without asking, so it asks before anything but the reads Codex trusts. Cursor,
+//! which has no such mode, and a custom command, whose modes Golem can't know, ask too. An
+//! approval waits in the chat for the user's answer, which Prompting Time confirms
+//! (`chat-approve`).
 //!
 //! The deny list is eevee-chat's (`eevee_chat::deny`) with Golem's state folder, of which only
 //! `experiments` and `chat-work`, the chats' working folders, stay writable, plus the run
@@ -43,9 +46,11 @@
 //! datasets with `gh` and its own tools. A read-only GitHub token stored with `set-github-token`
 //! goes in as `GH_TOKEN`, so its `gh` reads with that token rather than the user's login; without
 //! one, the daemon warns once per start, and one it can't read stops the chat's turn. Golem's
-//! actions reach the agent as tools (`super::tools`), which every preset runs without asking,
-//! and the read-only commands of eevee-chat's preset (`du`, `ls`, `git status`, `gh pr view`, …)
-//! run without asking at `ask` too. eevee keeps each session's transcript in
+//! actions reach the agent as tools (`super::tools`), which every preset runs without asking
+//! (Codex because eevee-chat approves their server, `approved_mcp_servers`), and the read-only
+//! commands of eevee-chat's preset (`du`, `ls`, `git status`, `gh pr view`, …) run without asking
+//! at `ask` too on Devin and Claude; Codex takes no such list, and runs only the reads it trusts
+//! itself without asking. eevee keeps each session's transcript in
 //! `<state>/chats/.transcripts/<id>/`, deleted with the chat.
 
 use std::collections::BTreeMap;
@@ -228,12 +233,13 @@ impl Harness {
     }
 
     /// The level the agent runs at when the user chose `chosen`: chosen on devin and claude,
-    /// which take Golem's deny list; auto, its sandbox, on codex; ask on cursor, which has no
-    /// mode for full, and a custom command, which runs in its own default mode.
+    /// which take Golem's deny list; ask on codex, which takes no rules by name, so at `auto`,
+    /// with the network on, its sandbox would run `git push` and `ssh` without asking; and ask
+    /// on cursor, which has no mode for full, and a custom command, which runs in its own
+    /// default mode.
     pub fn level(&self, chosen: Level) -> Level {
         match self.name() {
             "devin" | "claude" => chosen,
-            "codex" => Level::Auto,
             _ => Level::Ask,
         }
     }
@@ -647,8 +653,9 @@ mod tests {
         for chosen in [Level::Full, Level::Ask] {
             assert_eq!(harness(json!("devin")).level(chosen), chosen);
             assert_eq!(harness(json!("claude")).level(chosen), chosen);
-            // Codex has no rules by name, so it stays in its sandbox, as Whooper's fix agent does.
-            assert_eq!(harness(json!("codex")).level(chosen), Level::Auto);
+            // Codex has no rules by name, and its sandbox at auto runs `git push` with the
+            // network on, so it asks.
+            assert_eq!(harness(json!("codex")).level(chosen), Level::Ask);
             assert_eq!(harness(json!("cursor")).level(chosen), Level::Ask);
             assert_eq!(harness(json!({"command": ["a"]})).level(chosen), Level::Ask);
         }

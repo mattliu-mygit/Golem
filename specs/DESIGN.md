@@ -83,14 +83,16 @@ Golem neither reads nor writes the CoreWeave Evaluations service.
   On a provider, a call's CLI signs in from the provider's secret, never the Mac's login, and its
   output comes back only through eevee's redaction of that login.
 - A chat's agent works with its own tools and sign-in in its chat folder. By default
-  (`chat_level` full) it runs without asking, refused only what Golem's deny list names: other
-  users, pushes and gh's named GitHub writes, credentials and the Mac's settings, global installs, and writes
-  to the user's keys, configs, and agent settings, installed skills, and Golem's state but its
-  experiment and chat folders. It can't confirm a paid
-  start, a resume, or an install itself; the user does those on the page. At `chat_level` ask it
-  asks in the chat before anything its mode doesn't allow. Its `gh` reads GitHub as the read-only
-  token the user stored with `set-github-token` (`GH_TOKEN`); without one it uses the user's own
-  login, which can write, and the daemon warns once per start.
+  (`chat_level` full) a Devin or Claude agent runs without asking, refused only what Golem's deny
+  list names: other users, pushes and gh's named GitHub writes, credentials and the Mac's
+  settings, global installs, and writes to the user's keys, configs, and agent settings, installed
+  skills, and Golem's state but its experiment and chat folders. At `chat_level` ask it asks in
+  the chat before anything its mode doesn't allow. A Codex, Cursor, or custom agent, which takes no
+  deny list, asks at both settings, so it pushes or reaches another machine only after the user's
+  confirmed answer. Golem's own actions run without asking on every agent. No agent can confirm a
+  paid start, a resume, or an install itself; the user does those on the page. Its `gh` reads
+  GitHub as the read-only token the user stored with `set-github-token` (`GH_TOKEN`); without one
+  it uses the user's own login, which can write, and the daemon warns once per start.
 - Judges are models: a verdict says how sure the comparison is over the items run, not that the
   winning skill is better in general.
 
