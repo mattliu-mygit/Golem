@@ -145,11 +145,16 @@ fn missing_programs_and_unexpected_answers() {
         .json();
     assert_eq!(
         states(&result),
-        json!({"claude": "signed_in", "codex": "signed_out", "devin": "not_installed", "cursor": "not_installed"})
+        json!({"claude": "unknown", "codex": "signed_out", "devin": "not_installed", "cursor": "not_installed"})
     );
     let found = by_id(&result);
+    // Claude's JSON without loggedIn says nothing either way.
+    assert_eq!(
+        found["claude"]["detail"],
+        "`claude auth status --json` printed no loggedIn"
+    );
     assert_eq!(found["codex"]["detail"], "Not logged in");
-    assert_eq!(found["devin"]["detail"], "devin is not on PATH");
+    assert_eq!(found["devin"]["detail"], "`devin` isn't on PATH");
 }
 
 /// `claude auth status` signed out (Claude Code 2.x): pretty-printed JSON on stdout, exit 1.
@@ -192,7 +197,10 @@ fn a_cli_that_does_not_answer_is_unknown_after_the_timeout() {
     assert!(started.elapsed() < Duration::from_secs(20));
     let claude = &by_id(&result)["claude"];
     assert_eq!(claude["state"], "unknown");
-    assert_eq!(claude["detail"], "claude auth status did not answer in 1 s");
+    assert_eq!(
+        claude["detail"],
+        "`claude auth status --json` didn't answer in 1 s"
+    );
 }
 
 // The sign-in stand-ins answer `--version` too, for the check that follows a sign-in.

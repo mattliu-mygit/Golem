@@ -253,9 +253,10 @@ Commands exit 2 on a configuration error and 1 on any other error.
   locally and `128 +` the signal on a provider. A draft call asks for transcripts: Devin's
   `--export` is kept as is, and the others' events become ATIF through eevee
   (`crates/eval/src/judges/atif.rs` re-exports `eevee::atif`).
-- Provider checks (`providers.rs`) run each CLI's status command in the home and environment
-  its calls get (`eevee::once::status_env`): eevee's isolated home with level `none`'s files,
-  so Devin's first-run banner stays off stdout and Cursor sees the user's `cli-config.json`.
+- Provider checks (`providers.rs`) are eevee's sign-in check (`eevee::once::signed_in`), run in
+  the home and environment each CLI's calls get (`eevee::once::status_env`): eevee's isolated
+  home with level `none`'s files, so Devin's first-run banner stays off stdout and Cursor sees
+  the user's `cli-config.json`.
 - Experiment steps' CLIs receive only platform essentials and stored
   credential locations, never arbitrary parent secrets or token/proxy variables.
   Claude is tool-disabled. Codex uses a deny-by-default filesystem profile with
