@@ -1112,6 +1112,12 @@ ol {
   overflow-wrap: anywhere;
 }
 
+.m-hc-older {
+  display: flex;
+  justify-content: center;
+  margin: 0;
+}
+
 .m-hc-chat {
   display: flex;
   flex-direction: column;

@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, flush, For, onSettled, Show } from "solid-js";
 import { AgentChat, AgentPicker, ChatHistory, ComposerChip, CONTEXT_BUDGETS, EmptyState, ErrorNotice, NewChatButton, type AgentChoice, type AgentChoices, type Ai, type ChatReply, type ChatSummary } from "solid-ditto/chat";
-import { createNarrowFold, Markdown, ShieldIcon } from "solid-ditto";
+import { Button, createNarrowFold, Markdown, ShieldIcon } from "solid-ditto";
 import { VIEW_FENCE, ViewBlock } from "solid-ditto/viz";
 import { PageHeader } from "../PageHeader";
 import { CallError } from "solid-ditto/plugin-page";
@@ -94,12 +94,22 @@ export function ChatPage(props: { store: PageStore; chatId: string }) {
 function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
   const chat = () => props.chat;
   const agent = () => harnessName(chat().harness);
-  const title = () => {
-    const first = chat().chat.items.find((item) => item.kind === "user");
-    return first?.kind === "user" ? first.text : "";
-  };
+  // From chat-read, since the window of a long chat the page holds may not reach its first message.
+  const title = () => chat().title;
   /** Why the last action on the chat failed. */
   const [notice, setNotice] = createSignal<{ title: string; why: string } | null>(null);
+  const [loadingOlder, setLoadingOlder] = createSignal(false);
+  /** Reads the chat's older items, saying why when that fails. */
+  async function showOlder() {
+    setLoadingOlder(true);
+    try {
+      await props.store.loadOlderChat();
+    } catch (failure) {
+      setNotice({ title: "Older messages not read:", why: message(failure) });
+    } finally {
+      setLoadingOlder(false);
+    }
+  }
   /** Runs a chat action, saying why it failed, unless the user cancelled Prompting Time's
    * confirmation, which is their choice. `title` heads the failure. */
   const act = async (title: string, action: Parameters<PageStore["chatAction"]>[0], args: string[] = []) => {
@@ -324,6 +334,15 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
                 {error()}
               </p>
             )}
+          </Show>
+          {/* Until AgentChat takes hasOlder and onLoadOlder (solid-ditto 0.18.0), which draw this at
+              the top of the conversation and keep the reading position. */}
+          <Show when={chat().chat.has_older}>
+            <p class="m-hc-older">
+              <Button disabled={loadingOlder()} onClick={() => void showOlder()}>
+                {loadingOlder() ? "Loading older messages…" : "Show older messages"}
+              </Button>
+            </p>
           </Show>
           <AgentChat
             state={chat().chat}

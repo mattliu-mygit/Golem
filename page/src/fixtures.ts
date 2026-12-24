@@ -477,8 +477,10 @@ const ASK1_CONTEXT: ContextUsage = {
 
 /** What chat-read prints for the chat with `items` and `queue`. */
 export function chatDetail(card: ChatCard, items = chatItems(card), queue: QueueItem[] = [], queueHeld = false): ChatDetail {
+  const first = items.find((entry) => entry.kind === "user");
   return {
     chat_id: card.chat_id,
+    title: first?.kind === "user" ? first.text.split(/\s+/).filter(Boolean).join(" ") : "",
     created_at: card.created_at,
     harness: card.harness,
     choice: card.harness === "devin" || card.harness === "claude" || card.harness === "codex" ? { ai: card.harness } : null,

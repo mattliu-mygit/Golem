@@ -13,7 +13,7 @@ use std::path::Path;
 use eevee::spec::Level;
 use eevee_chat::choice::Choice;
 use eevee_chat::choices::Ai;
-use eevee_chat::store::{Reply, Steer};
+use eevee_chat::store::{Reply, Steer, Window};
 use eevee_chat::{ChatId, Kind, actions};
 use prompting_time_plugin::confirm::Mode;
 use serde_json::{Value, json};
@@ -60,18 +60,25 @@ fn level_of(setting: &Value) -> Option<&'static str> {
     harness.takes_level().then(|| level_word(level))
 }
 
-/// `chat-read`, which every other chat action prints too: the chat's id, when it was made, its
+/// `chat-read`, which every other chat action prints too: the chat's id, its title (its first
+/// message on one line, which a window of a long chat may not hold), when it was made, its
 /// harness, its choice of AI, model, effort, and context budget (none for a chat that keeps no
 /// choice: cursor or a custom command), the level its agent
 /// runs at, the experiments its agent created, newest first, and the chat in eevee-chat's
-/// format, which the page's AgentChat draws.
-// Prints every item; if long chats near the 8 MiB Prompting Time passes to a page, print only
-// the newest items and how many came before.
-pub fn view(store: &ChatStore, chat: &ChatId) -> Result<Value> {
+/// format, which the page's AgentChat draws: every item, or with `window` only the window's,
+/// with eevee-chat's `first_seq`, `has_older`, `has_newer`, and `total` (`ChatWindow`).
+pub fn view(store: &ChatStore, chat: &ChatId, window: Option<Window>) -> Result<Value> {
     let listed = store.listed(chat).map_err(refusal)?;
-    let read = actions::read(store, chat).map_err(refusal)?;
+    let read = match window {
+        None => serde_json::to_value(actions::read(store, chat).map_err(refusal)?),
+        Some(window) => {
+            serde_json::to_value(actions::read_window(store, chat, window).map_err(refusal)?)
+        }
+    }
+    .expect("a chat encodes");
     Ok(json!({
         "chat_id": listed.id,
+        "title": first_message(store, &listed.id)?,
         "created_at": listed.created_at,
         "harness": harness_name(&listed.harness),
         "choice": Choice::of(&listed.harness).ok().flatten(),
@@ -154,11 +161,12 @@ pub fn new_chat(path: &Path, settings: &Value, ai: Option<&str>) -> Result<Value
     let chat = actions::new_chat(&store, setting, Some(CONTEXT)).map_err(refusal)?;
     std::fs::create_dir_all(folder(&row_id(&chat).expect("a Golem chat")))?;
     let _ = crate::notify_runs_changed();
-    view(&store, &chat)
+    view(&store, &chat, None)
 }
 
-pub fn read(path: &Path, id: &str) -> Result<Value> {
-    view(&open(path)?, &parse(id)?)
+/// `chat-read`: the whole chat, or with `window` only its items there (`view`).
+pub fn read(path: &Path, id: &str, window: Option<Window>) -> Result<Value> {
+    view(&open(path)?, &parse(id)?, window)
 }
 
 fn parse_ai(name: &str) -> Result<Ai> {
@@ -248,7 +256,7 @@ pub fn set_level(path: &Path, id: &str, level: &str, mode: &Mode) -> Result<Opti
         _ => tighten_all(path)?,
     }
     let _ = crate::notify_runs_changed();
-    view(&store, &chat).map(Some)
+    view(&store, &chat, None).map(Some)
 }
 
 /// `save-settings` with `chat_level = "ask"`, from Settings or the chat's chip: every chat at
@@ -283,7 +291,7 @@ fn change(
     let (store, chat) = (open(path)?, parse(id)?);
     change(&store, &chat).map_err(refusal)?;
     let _ = crate::notify_runs_changed();
-    view(&store, &chat)
+    view(&store, &chat, None)
 }
 
 /// `chat-send`: an idle chat waits for the daemon to run the message; while the agent's turn
@@ -370,7 +378,7 @@ pub fn approve(
     let fingerprint = actions::fingerprint(&text);
     actions::answer_apply(&store, &chat, request, reply, &fingerprint).map_err(refusal)?;
     let _ = crate::notify_runs_changed();
-    view(&store, &chat).map(Some)
+    view(&store, &chat, None).map(Some)
 }
 
 /// The chat-delete request the user confirms: what goes and what stays, so its fingerprint

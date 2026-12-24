@@ -558,6 +558,56 @@ fn a_message_sent_during_a_turn_is_queued_and_runs_after_the_turn_ends() {
 }
 
 #[test]
+fn chat_read_pages_a_chat_by_seq_newest_last() {
+    let world = World::asking();
+    let daemon = world.daemon();
+    let id = world.new_chat();
+    world.send(&id, "First");
+    world.ended(&id, 1);
+    world.send(&id, "Second");
+    let whole = world.ended(&id, 2);
+    stop(daemon);
+    let items = whole["chat"]["items"].as_array().unwrap();
+    let total = items.len();
+    assert!(total >= 4, "{whole}");
+    assert!(whole["chat"].get("first_seq").is_none(), "{whole}");
+    let window = |args: &[&str]| {
+        let read = world.act(&[&["chat-read", "--item", &id], args].concat());
+        let first = read["chat"]["first_seq"].as_u64().unwrap() as usize;
+        let shown = read["chat"]["items"].as_array().unwrap().clone();
+        assert_eq!(shown, items[first..first + shown.len()], "{read}");
+        assert_eq!(read["chat"]["total"], total, "{read}");
+        assert_eq!(read["experiments"], whole["experiments"]);
+        // The title is the first message, though the window may not hold it.
+        assert_eq!(read["title"], "First");
+        let flags = (&read["chat"]["has_older"], &read["chat"]["has_newer"]);
+        (first, shown.len(), flags.0.clone(), flags.1.clone())
+    };
+    let (t, yes, no) = (total, json!(true), json!(false));
+    // The newest 2, then the 2 before them, as the page reads older items.
+    assert_eq!(
+        window(&["--limit", "2"]),
+        (t - 2, 2, yes.clone(), no.clone())
+    );
+    let before = (t - 2).to_string();
+    let older = window(&["--limit", "2", "--before", &before]);
+    assert_eq!(older, (t - 4, 2, json!(t > 4), yes.clone()));
+    // --after gives the items added after a seq; --before alone takes the default limit.
+    assert_eq!(
+        window(&["--after", "0", "--limit", "1"]),
+        (1, 1, yes.clone(), json!(t > 2))
+    );
+    assert_eq!(window(&["--before", "1"]), (0, 1, no.clone(), yes));
+    // Both at once, or a limit of 0, are refused.
+    for args in [&["--before", "2", "--after", "0"][..], &["--limit", "0"]] {
+        let refused = world
+            .plugin
+            .run(&[&["chat-read", "--item", &id], args].concat());
+        assert_eq!(refused.code, 1, "{}", refused.err);
+    }
+}
+
+#[test]
 fn a_steer_stops_the_running_turn_and_runs_the_steered_message_next() {
     let world = World::new(json!({}));
     let daemon = world.daemon();

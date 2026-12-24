@@ -1,7 +1,7 @@
 import { createRoot, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CallError, type PageMessage } from "solid-ditto/plugin-page";
-import { createPageStore, HOLD_MS } from "./store";
+import { createPageStore, HOLD_MS, joinChat } from "./store";
 
 /** A store wired to a host the test answers by hand. */
 function storeWithHost() {
@@ -158,5 +158,45 @@ describe("the page store", () => {
       await settle();
       expect(store.state.chat).toBeNull();
     });
+  });
+});
+
+describe("joinChat", () => {
+  const note = (seq: number, text = `Note ${seq}.`) => ({ kind: "note" as const, id: `n${seq}`, text });
+  /** A window of a chat of `total` items: seqs from first_seq to end, each a note. */
+  const window = (first: number, end: number, total: number, text?: (seq: number) => string) => ({
+    format: 1 as const,
+    id: "1",
+    status: "idle" as const,
+    queue: [],
+    queue_held: false,
+    context: null,
+    items: Array.from({ length: end - first }, (_, at) => note(first + at, text?.(first + at))),
+    first_seq: first,
+    has_older: first > 0,
+    has_newer: end < total,
+    total,
+  });
+  const seqs = (chat: ReturnType<typeof joinChat>) => [chat.first_seq, chat.items.length, chat.has_older, chat.total];
+
+  it("puts an older window in front of the items held", () => {
+    const held = window(170, 250, 250);
+    const joined = joinChat(held, held, [window(90, 170, 250)]);
+    expect(seqs(joined)).toEqual([90, 160, true, 250]);
+    expect(joined.items[0]).toEqual(note(90));
+  });
+
+  it("takes a window's items in place of those held at the same seqs, and keeps the rest", () => {
+    const held = window(90, 250, 250);
+    const newest = window(171, 251, 251, (seq) => (seq === 200 ? "Rewritten." : `Note ${seq}.`));
+    const joined = joinChat(newest, held, [newest]);
+    expect(seqs(joined)).toEqual([90, 161, true, 251]);
+    expect(joined.items[200 - 90]).toEqual(note(200, "Rewritten."));
+    expect(joined.items.at(-1)).toEqual(note(250));
+  });
+
+  it("holds no older items across a gap the reads left", () => {
+    const joined = joinChat(window(170, 250, 250), window(0, 160, 250), [window(170, 250, 250)]);
+    expect(seqs(joined)).toEqual([170, 80, true, 250]);
   });
 });

@@ -11,19 +11,31 @@ import type { ChatCardResponse, ChatResponse } from "../shared/api.gen";
  * after Stop until the agent stops, or `idle` once the turn ended. */
 export type ChatStatus = FormatStatus;
 
-/** What `chat-read --item <chat>` prints. `choice` is the chat's AI, model, effort, and context
+/** A window of a chat's items (`chat-read --limit`, `--before`, `--after`), eevee-chat's
+ * `ChatWindow`: `items[i]` is the item at seq `first_seq + i`, its place in the chat from 0, which
+ * it keeps as it changes; `total` is how many items the chat has. */
+export interface ChatWindowFields {
+  first_seq: number;
+  has_older: boolean;
+  has_newer: boolean;
+  total: number;
+}
+
+/** What `chat-read --item <chat>` prints. `title` is its first message on one line, empty
+ * before one is sent. `choice` is the chat's AI, model, effort, and context
  * budget, which its picker changes, or null for a chat that keeps none (cursor or a custom
  * command); `level` is how its agent runs, which its chip switches, or null where Golem doesn't
  * change it. `experiments` are the experiments the chat's agent made, newest first; `chat`
- * is the chat itself. */
+ * is the chat itself, with the window fields when only a window of its items was read. */
 export interface ChatDetail {
   chat_id: string;
+  title: string;
   created_at: string;
   harness: string;
   choice: AgentChoice | null;
   level: "full" | "ask" | null;
   experiments: string[];
-  chat: ChatState;
+  chat: ChatState & Partial<ChatWindowFields>;
 }
 
 /** One chat as `chats` lists it: `title` is its first message, empty before one is sent. */

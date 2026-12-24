@@ -1,7 +1,7 @@
-import { createSignal, createStore, reconcile } from "solid-js";
+import { createSignal, createStore, reconcile, snapshot } from "solid-js";
 import { connectHost, type HostLink } from "solid-ditto/plugin-page";
 import type { ProviderCheck, Settings } from "./actions";
-import type { AgentChoices, Ai, ChatList as ChatPage } from "solid-ditto/chat";
+import type { AgentChoices, Ai, ChatItem, ChatList as ChatPage } from "solid-ditto/chat";
 import type { ChatDetail, ChatList, NewChat } from "./hillclimb/chatTypes";
 import type { Experiment, ExperimentCallList, ExperimentCard, ExperimentList, ExperimentPlan, ExperimentResults } from "./shared/types";
 import { createReader } from "./reader";
@@ -69,6 +69,31 @@ export type PageStore = ReturnType<typeof createPageStore>;
  * in that time: long enough for Prompting Time to open the next item the action moved past. */
 export const HOLD_MS = 600;
 
+/** How many of a chat's items one chat-read brings: the newest, and each older window the user
+ * asks for. Prompting Time's own timeline draws 80 at first. */
+export const CHAT_WINDOW = 80;
+
+type ChatShown = ChatDetail["chat"];
+
+/**
+ * The chat to show: `head`'s status, queue, and context, with the items of `held`, the chat as
+ * shown, and of each of `windows` read since put in at their seqs, a window's item replacing the
+ * one held at its seq, since an item keeps its seq as it changes. It holds the run of seqs that
+ * ends at the newest item any of them holds, so nothing between shows missing: held items 0–159
+ * and a newest window of 170–249 show only 170–249, with older ones to read.
+ */
+export function joinChat(head: ChatShown, held: ChatShown | null, windows: ChatShown[]): ChatShown {
+  const parts = held ? [held, ...windows] : windows;
+  const bySeq = new Map<number, ChatItem>();
+  for (const part of parts) part.items.forEach((item, at) => bySeq.set((part.first_seq ?? 0) + at, item));
+  const end = Math.max(0, ...parts.map((part) => (part.first_seq ?? 0) + part.items.length));
+  let first = end;
+  while (bySeq.has(first - 1)) first--;
+  const total = Math.max(end, ...parts.map((part) => part.total ?? 0));
+  const items = Array.from({ length: end - first }, (_, at) => bySeq.get(first + at)!);
+  return { ...head, items, first_seq: first, has_older: first > 0, has_newer: end < total, total };
+}
+
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
@@ -97,6 +122,9 @@ export function createPageStore(link: HostLink) {
   // that finish after the user moved on are dropped.
   let route = "/";
   let chatShown: string | null = null;
+  /** The `--before` of each older window of the open chat the user read, oldest last, which each
+   * read of the chat reads again, as eevee-chat's windows are refreshed. */
+  let chatBefores: number[] = [];
   /** The hill climb a chat shows beside it: the one the user picked while the chat links it, else
    * its newest, or null when it has none. */
   const shownIn = (chat: ChatDetail): string | null => (chatShown !== null && chat.experiments.includes(chatShown) ? chatShown : (chat.experiments[0] ?? null));
@@ -181,13 +209,18 @@ export function createPageStore(link: HostLink) {
       } else if (place.kind === "chat") {
         // The chat shows as soon as chat-read replies; the hill climb beside it is read after, and
         // a failure there shows in the panel, so it doesn't hold back the conversation.
-        const chat = (await read("chat-read", ["--item", place.chatId])) as ChatDetail;
+        // The newest CHAT_WINDOW items, and each older window the user read, by its --before.
+        const args = ["--item", place.chatId, "--limit", String(CHAT_WINDOW)];
+        const windows = [args, ...chatBefores.map((before) => [...args, "--before", String(before)])];
+        const [chat, ...older] = (await Promise.all(windows.map((each) => read("chat-read", each)))) as ChatDetail[];
         if (!current()) return;
         setState((s) => {
           // Reconciled into the shown chat, so the items that didn't change keep their elements,
           // and an approval card the user is answering stays as it is, while the agent writes.
-          if (s.chat?.chat_id === chat.chat_id) reconcile(chat, "id")(s.chat);
-          else s.chat = chat;
+          const held = s.chat?.chat_id === chat.chat_id ? snapshot(s.chat.chat) : null;
+          const shown = { ...chat, chat: joinChat(chat.chat, held, [...older.map((each) => each.chat), chat.chat]) };
+          if (held) reconcile(shown, "id")(s.chat!);
+          else s.chat = shown;
           s.loadError = null;
         });
         const shown = shownIn(chat);
@@ -305,6 +338,7 @@ export function createPageStore(link: HostLink) {
     if (next === route) return;
     route = next;
     chatShown = null;
+    chatBefores = [];
     setState((s) => {
       s.route = next;
       s.chatShown = null;
@@ -346,6 +380,23 @@ export function createPageStore(link: HostLink) {
     },
     /** Every call the hill climb recorded (experiment-calls), which its result's Run fold charts. */
     experimentCalls: (experimentId: string) => read("experiment-calls", ["--item", experimentId]) as Promise<ExperimentCallList>,
+    /** Reads the CHAT_WINDOW items of the open chat before those shown and shows them above;
+     * each read of the chat after reads them again. Rejects when the read fails. */
+    loadOlderChat: async () => {
+      const shown = state.chat;
+      const before = shown?.chat.first_seq;
+      if (!shown?.chat.has_older || before === undefined) return;
+      const asked = route;
+      const args = ["--item", shown.chat_id, "--limit", String(CHAT_WINDOW), "--before", String(before)];
+      const older = (await read("chat-read", args)) as ChatDetail;
+      if (route !== asked) return;
+      if (!chatBefores.includes(before)) chatBefores = [...chatBefores, before];
+      setState((s) => {
+        if (s.chat?.chat_id !== older.chat_id) return;
+        const held = snapshot(s.chat.chat);
+        reconcile(joinChat(held, held, [older.chat]), "id")(s.chat.chat);
+      });
+    },
     /** Shows the open chat's hill climb beside it in place of its newest, and keeps it there while
      * the chat is read again, until another route opens. */
     showChatExperiment: (experimentId: string) => {

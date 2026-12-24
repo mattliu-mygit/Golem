@@ -213,6 +213,21 @@ export function createFakeGolem(options: FakeHostOptions = {}) {
     return detailOf(chatOf(card.chat_id));
   }
   const refuse = (reason: string) => new CallError(reason, { stage: "run", exit_code: 1, stderr: `${reason}\n` });
+  /** The chat whole, or with --limit (default 80, at most 500), --before, or --after a window of its
+   * items with their seqs, as chat-read prints it (eevee-chat's Window::range). */
+  function windowOf(detail: ChatDetail, args: string[]): ChatDetail {
+    const number = (name: string) => (args.includes(name) ? Number(flag(args, name)) : null);
+    const [limit, before, after] = [number("--limit"), number("--before"), number("--after")];
+    if (limit === null && before === null && after === null) return detail;
+    const most = Math.min(limit ?? 80, 500);
+    if (most < 1) throw refuse("a window of a chat holds at least 1 item");
+    if (before !== null && after !== null) throw refuse("a window of a chat is read before a seq or after one, not both");
+    const total = detail.chat.items.length;
+    const end = after !== null ? Math.min(after + 1 + most, total) : Math.min(before ?? total, total);
+    const start = after !== null ? Math.min(after + 1, total) : Math.max(0, end - most);
+    const items = detail.chat.items.slice(start, end);
+    return { ...detail, chat: { ...detail.chat, items, first_seq: start, has_older: start > 0, has_newer: end < total, total } };
+  }
   /** The approval or question `request` the chat waits on, as chat-approve's --print checks it,
    * with an option the approval offers. */
   function waitingOn(card: ChatCard, request: string, args: string[]): ChatItem {
@@ -369,7 +384,7 @@ export function createFakeGolem(options: FakeHostOptions = {}) {
         return detailOf(chatOf(chat_id));
       }
       case "chat-read":
-        return detailOf(chatOf(item(args)));
+        return windowOf(detailOf(chatOf(item(args))), args);
       case "chat-send": {
         // As the action does: the user's message waits for the daemon, or joins the queue while a
         // turn waits or runs.

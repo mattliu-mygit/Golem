@@ -170,7 +170,9 @@ The entry point is `bin/golem` (the binary `libexec/golem`). Use command
   (`chat-queue-edit`, `chat-queue-remove`) and runs when the turn ends; `chat-steer` stops the
   turn and runs its message next; `chat-cancel` stops it and holds the queue. `chat-list` pages the
   chats for the chat's history (eevee-chat's list, with Golem's ids; each head's summary is made
-  from the rows, not kept); `chat-choices` and `chat-choose` are the picker's models and the chat's
+  from the rows, not kept); `chat-read` prints the whole chat, or with `--limit`, `--before`, or
+  `--after` a window of its items by seq (eevee-chat's `read_window`, which `ChatStore` answers
+  from only the window's rows); `chat-choices` and `chat-choose` are the picker's models and the chat's
   choice of them; `chat-level` (confirmed) takes a chat to full and `save-settings` with
   `chat_level` ask takes every chat to ask, from its next message (eevee-chat's `set_setting`). `chat-approve` (confirmed) answers
   what the agent waits on. `chat-delete` (confirmed) deletes a chat no host holds at once and

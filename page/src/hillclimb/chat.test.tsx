@@ -44,7 +44,7 @@ describe("the Hill climbs list's chats", () => {
     fireEvent.click(screen.getByRole("button", { name: "New chat" }));
     expect(await screen.findByRole("heading", { name: "Untitled chat" })).toBeInTheDocument();
     expect(host.calls()).toContainEqual(["chat-new"]);
-    expect(host.calls()).toContainEqual(["chat-read", "--item", "chat-0000new1"]);
+    expect(host.calls()).toContainEqual(["chat-read", "--item", "chat-0000new1", "--limit", "80"]);
     expect(screen.getByText("What do you want agents to do better?")).toBeInTheDocument();
     expect(screen.getByText("No experiment yet; the agent will plan one")).toBeInTheDocument();
   });
@@ -107,6 +107,41 @@ describe("a chat", () => {
     const log = await screen.findByRole("log", { name: "Conversation" });
     expect(log).toHaveTextContent("Golem restarted during this turn, so it stopped.");
     expect(await screen.findByRole("article", { name: "Hill climb" })).toHaveTextContent("labeled vs base: +0.22");
+  });
+
+  it("reads a long chat's newest items first, older ones when asked, and keeps both as the chat is read again", async () => {
+    const notes = Array.from({ length: 150 }, (_, at): ChatItem => ({ kind: "note", id: `n${at}`, text: `Note ${at}.` }));
+    let added: ChatItem[] = [];
+    const host = renderWithFakeHost({ openOnReady: "/hillclimbs/chat/chat-000done", chatItems: { "chat-000done": (items) => [...items, ...notes, ...added] } });
+    const log = await screen.findByRole("log", { name: "Conversation" });
+    expect(await within(log).findByText("Note 149.")).toBeInTheDocument();
+    expect(within(log).queryByText("Note 0.")).not.toBeInTheDocument();
+    // The title is the chat's first message, which the newest items don't hold.
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/^Do past replies help/);
+
+    fireEvent.click(screen.getByRole("button", { name: "Show older messages" }));
+    expect(await within(log).findByText("Note 69.")).toBeInTheDocument();
+    const before = host.calls().find((args) => args[0] === "chat-read" && args.includes("--before"))!;
+    expect(before.slice(0, 4)).toEqual(["chat-read", "--item", "chat-000done", "--limit"]);
+
+    // The agent writes: the page reads the newest items and the older window again, by its --before.
+    added = [{ kind: "assistant", id: "a9", text: "One more thing.", streaming: false }];
+    const reads = host.calls().length;
+    host.changed(["runs-changed"]);
+    expect(await within(log).findByText("One more thing.")).toBeInTheDocument();
+    expect(within(log).getByText("Note 69.")).toBeInTheDocument();
+    expect(host.calls().slice(reads)).toContainEqual(before);
+
+    // Older again until the first item, which ends the button.
+    while (screen.queryByRole("button", { name: "Show older messages" })) {
+      fireEvent.click(await waitFor(() => {
+        const button = screen.getByRole("button", { name: "Show older messages" });
+        expect(button).toBeEnabled();
+        return button;
+      }));
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Loading older messages…" })).not.toBeInTheDocument());
+    }
+    expect(within(log).getByText("Note 0.")).toBeInTheDocument();
   });
 
   it("shows the chat and its updates when the hill climb beside it can't be read, and the panel says why", async () => {
@@ -332,10 +367,10 @@ describe("a chat's header and composer", () => {
     await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(1));
     fireEvent.click(screen.getByRole("option", { name: /Do past replies help/ }));
     expect(await screen.findByRole("heading", { name: "Chat with Claude" })).toBeInTheDocument();
-    expect(host.calls()).toContainEqual(["chat-read", "--item", "chat-000done"]);
+    expect(host.calls()).toContainEqual(["chat-read", "--item", "chat-000done", "--limit", "80"]);
 
     fireEvent.click(screen.getByRole("button", { name: "New chat" }));
-    await waitFor(() => expect(host.calls()).toContainEqual(["chat-read", "--item", "chat-0000new1"]));
+    await waitFor(() => expect(host.calls()).toContainEqual(["chat-read", "--item", "chat-0000new1", "--limit", "80"]));
     expect(host.calls()).toContainEqual(["chat-new"]);
   });
 

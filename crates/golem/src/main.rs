@@ -148,10 +148,20 @@ enum Action {
         ai: Option<String>,
     },
     /// A chat's messages, tool calls, approvals, and questions, its queue, its choice and level,
-    /// and the experiments its agent created
+    /// and the experiments its agent created; with --limit, --before, or --after, only a window
+    /// of its items, oldest first, with first_seq, has_older, has_newer, and total
     ChatRead {
         #[arg(long = "item", visible_alias = "chat", value_name = "CHAT_ID")]
         item: String,
+        /// The most items to print, the newest (default 80, at most 500)
+        #[arg(long)]
+        limit: Option<usize>,
+        /// Only items before this seq, an item's place in the chat from 0
+        #[arg(long, value_name = "SEQ")]
+        before: Option<u64>,
+        /// Only items after this seq, the oldest first
+        #[arg(long, value_name = "SEQ")]
+        after: Option<u64>,
     },
     /// The models and efforts the chat's picker offers for an AI; --refresh reads them from its
     /// CLI now
@@ -417,7 +427,21 @@ fn run(action: Action, mode: Option<Mode>) -> Result<()> {
                 print_json(&chat);
             }
         }
-        Action::ChatRead { item } => print_json(&chat::actions::read(&run_db, &item)?),
+        Action::ChatRead {
+            item,
+            limit,
+            before,
+            after,
+        } => {
+            let window = (limit.is_some() || before.is_some() || after.is_some()).then(|| {
+                eevee_chat::store::Window {
+                    before,
+                    after,
+                    limit: limit.unwrap_or(eevee_chat::store::WINDOW_DEFAULT),
+                }
+            });
+            print_json(&chat::actions::read(&run_db, &item, window)?)
+        }
         Action::ChatSend { item, text } => print_json(&chat::actions::send(&run_db, &item, &text)?),
         Action::ChatQueueEdit { item, queue, text } => {
             print_json(&chat::actions::queue_edit(&run_db, &item, &queue, &text)?)

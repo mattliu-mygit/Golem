@@ -42,12 +42,17 @@ bin/golem chat-new --ai claude            # devin, claude, or codex at its CLI's
                                           # without --ai, the chat_harness setting's agent
 bin/golem chat-send --item chat-1a2b3c4d "Which judge should score my review drafts?"
 bin/golem chat-read --item chat-1a2b3c4d  # messages, tool calls, approvals, queue, experiments
+bin/golem chat-read --item chat-1a2b3c4d --limit 20   # only the newest 20 items
 bin/golem chat-list --query review        # a page of chats, newest activity first
 ```
 
 - `chat-read`'s `chat.status` is `idle`, `waiting` (the daemon hasn't started the turn),
   `running`, `needs_you`, or `stopping`. Poll it every minute or so; a chat stuck at `waiting`
   means no daemon runs.
+- A long chat reads in windows: `--limit N` gives the newest N items, oldest first, with
+  `chat.first_seq` (the first one's place in the chat, from 0), `has_older`, `has_newer`, and
+  `total`; `--before <first_seq>` gives the N before those, and `--after <seq>` the items added
+  after one. An item keeps its seq as it changes.
 - A message sent during a turn waits in `chat.queue`. `chat-steer` stops the turn and sends its
   message next; `chat-cancel` stops the turn and holds the queue until `chat-queue-resume`.
 - `chat-send` and `chat-steer` are not confirmed, though each turn spends on the agent's

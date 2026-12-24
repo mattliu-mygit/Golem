@@ -7,7 +7,11 @@ export type ChatCardResponse = { chat_id: string, created_at: string, harness: s
 
 export type ChatListResponse = { chats: Array<ChatCardResponse>, format: 1, };
 
-export type ChatResponse = { chat_id: string, created_at: string, experiments: Array<string>, harness: string, 
+export type ChatResponse = { chat_id: string, 
+/**
+ * The chat's first message on one line; empty before one is sent.
+ */
+title: string, created_at: string, experiments: Array<string>, harness: string, 
 /**
  * The chat's AI, model, effort, and context budget, which the picker changes; null for a
  * chat that keeps none (cursor or a custom command).
@@ -18,9 +22,10 @@ choice: AgentChoice | null,
  */
 level: "full" | "ask" | null, 
 /**
- * The chat in eevee-chat's format, which solid-ditto's AgentChat draws.
+ * The chat in eevee-chat's format, which solid-ditto's AgentChat draws: every item, or
+ * after `--limit`, `--before`, or `--after` a window of them with eevee-chat's window fields.
  */
-chat: ChatState, };
+chat: ChatState & { first_seq?: number, has_older?: boolean, has_newer?: boolean, total?: number }, };
 
 export type ExperimentArmDiffResponse = { accepted: boolean, arm: string, clears: "up" | "down" | "none", delta: number, hi: number, lo: number, mean: number, n: number, };
 

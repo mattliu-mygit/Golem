@@ -39,7 +39,9 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use eevee_chat::format::{ContextTokens, Item, QueueItem, Status};
-use eevee_chat::store::{Change, Head, Step, Store, Stored, Summary, Waiting};
+use eevee_chat::store::{
+    Change, Head, Step, Store, Stored, StoredWindow, Summary, Waiting, Window,
+};
 use eevee_chat::{ChatId, Error, HostId};
 use golem_eval::canonical_json::dumps;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -538,13 +540,23 @@ impl ChatStore {
         })
     }
 
-    /// The chat's items in order, in eevee-chat's format.
-    fn items(connection: &Connection, id: &str) -> eevee_chat::Result<Vec<Item>> {
+    /// The chat's items in order, in eevee-chat's format: those whose eevee-chat seq is in
+    /// `seqs`. Item seq `n` is row seq `n + 1`, since row 0 is the head and `put` numbers each
+    /// new row one past the last, and no row is deleted but with its whole chat.
+    fn items(
+        connection: &Connection,
+        id: &str,
+        seqs: std::ops::Range<u64>,
+    ) -> eevee_chat::Result<Vec<Item>> {
+        let row = |seq: u64| i64::try_from(seq.saturating_add(1)).unwrap_or(i64::MAX);
         let mut statement = connection
-            .prepare("SELECT seq, json FROM chat_items WHERE chat_id = ? AND seq > 0 ORDER BY seq")
+            .prepare(
+                "SELECT seq, json FROM chat_items WHERE chat_id = ? AND seq >= ? AND seq < ? \
+                 ORDER BY seq",
+            )
             .map_err(failed)?;
         let rows = statement
-            .query_map(params![id], |row| {
+            .query_map(params![id, row(seqs.start), row(seqs.end)], |row| {
                 Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
             })
             .map_err(failed)?;
@@ -615,8 +627,35 @@ impl Store for ChatStore {
         let transaction = connection.transaction().map_err(failed)?;
         let loaded = Self::load(&transaction, &id)?.filter(|loaded| !loaded.deleting);
         let head = loaded.ok_or_else(|| not_found(chat))?.head;
-        let items = Self::items(&transaction, &id)?;
+        let items = Self::items(&transaction, &id, 0..u64::MAX)?;
         Ok(Stored { head, items })
+    }
+
+    /// Reads only the window's rows, by their seqs, rather than the whole chat.
+    fn read_window(&self, chat: &ChatId, window: &Window) -> eevee_chat::Result<StoredWindow> {
+        let id = row_id(chat).ok_or_else(|| not_found(chat))?;
+        let mut connection = self.lock();
+        // One snapshot, so the head, the count, and the items agree.
+        let transaction = connection.transaction().map_err(failed)?;
+        let loaded = Self::load(&transaction, &id)?.filter(|loaded| !loaded.deleting);
+        let head = loaded.ok_or_else(|| not_found(chat))?.head;
+        // The last row's seq is the count of items (`items`).
+        let total: i64 = transaction
+            .query_row(
+                "SELECT COALESCE(MAX(seq), 0) FROM chat_items WHERE chat_id = ?",
+                params![id],
+                |row| row.get(0),
+            )
+            .map_err(failed)?;
+        let total = u64::try_from(total).unwrap_or(0);
+        let seqs = window.range(total);
+        let items = Self::items(&transaction, &id, seqs.clone())?;
+        Ok(StoredWindow {
+            head,
+            items,
+            first_seq: seqs.start,
+            total,
+        })
     }
 
     fn head(&self, chat: &ChatId) -> eevee_chat::Result<Head> {

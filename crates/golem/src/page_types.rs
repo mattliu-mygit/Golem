@@ -35,6 +35,8 @@ pub struct ChatListResponse {
 #[serde(deny_unknown_fields)]
 pub struct ChatResponse {
     pub chat_id: String,
+    /// The chat's first message on one line; empty before one is sent.
+    pub title: String,
     pub created_at: String,
     pub experiments: Vec<String>,
     pub harness: String,
@@ -45,9 +47,20 @@ pub struct ChatResponse {
     /// The level its agent runs at; null on a harness the level doesn't change.
     #[ts(type = r#""full" | "ask" | null"#)]
     pub level: Option<String>,
-    /// The chat in eevee-chat's format, which solid-ditto's AgentChat draws.
-    #[ts(type = "ChatState")]
-    pub chat: eevee_chat::format::Chat,
+    /// The chat in eevee-chat's format, which solid-ditto's AgentChat draws: every item, or
+    /// after `--limit`, `--before`, or `--after` a window of them with eevee-chat's window fields.
+    #[ts(
+        type = "ChatState & { first_seq?: number, has_older?: boolean, has_newer?: boolean, total?: number }"
+    )]
+    pub chat: ChatShown,
+}
+
+/// A chat whole, or a window of it (`eevee_chat::format::ChatWindow`).
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub enum ChatShown {
+    Window(eevee_chat::format::ChatWindow),
+    Whole(eevee_chat::format::Chat),
 }
 
 #[derive(TS, Deserialize)]
@@ -743,9 +756,16 @@ mod tests {
         store.link_experiment(&chat, "exp-1").unwrap();
         // A message sent while the turn waits goes to the queue.
         eevee_chat::actions::send(&store, &chat, "And shorter titles").unwrap();
-        let view = actions::view(&store, &chat).unwrap();
+        let view = actions::view(&store, &chat, None).unwrap();
         assert_eq!(view["chat"]["queue"].as_array().map(Vec::len), Some(1));
         check::<ChatResponse>(&view, "a chat");
+        let window = eevee_chat::store::Window::newest(1);
+        let view = actions::view(&store, &chat, Some(window)).unwrap();
+        let ChatShown::Window(read) = serde_json::from_value::<ChatResponse>(view).unwrap().chat
+        else {
+            panic!("a window reads as a window");
+        };
+        assert_eq!((read.first_seq, read.total, read.has_older), (0, 1, false));
         let [listed] = store.newest_first().unwrap().try_into().ok().unwrap();
         let list = json!({"format": 1, "chats": [actions::card(&store, &listed).unwrap()]});
         assert_eq!(list["chats"][0]["title"], "Make my reviews shorter");
