@@ -1,7 +1,8 @@
 import { For, Show } from "solid-js";
 import { plural, shortTime, signed } from "../../format";
 import { bestSoFar, climbColor, type ClimbPoint } from "../vizTypes";
-import { clearsWords, pressKeys, scale } from "./common";
+import { pressKeys, scale } from "solid-ditto/viz";
+import { clearsWords } from "./common";
 
 const WIDTH = 640;
 const HEIGHT = 210;

@@ -1,7 +1,6 @@
 import { createSignal, For, Show, untrack } from "solid-js";
-import { Button, CopyButton, Select, TextField } from "solid-ditto";
+import { Button, CopyButton, createFeedback, FeedbackLine, Select, TextField } from "solid-ditto";
 import { ViewBlock } from "solid-ditto/viz";
-import { createFeedback, FeedbackLine } from "../feedback";
 import { plural, signed } from "../format";
 import type { ArmDiff, Experiment, ExperimentComparison, ExperimentResults, ExperimentView } from "../shared/types";
 import type { PageStore } from "../store";
@@ -146,7 +145,7 @@ function Install(props: { store: PageStore; detail: Experiment; results: Experim
           </>
         )}
       </Show>
-      <FeedbackLine feedback={feedback} />
+      <FeedbackLine line={feedback.line()} onDismiss={feedback.clear} />
     </div>
   );
 }

@@ -1,12 +1,11 @@
 import { createEffect, createMemo, createSignal, flush, For, onSettled, Show } from "solid-js";
 import { AgentChat, AgentPicker, ChatHistory, ComposerChip, CONTEXT_BUDGETS, EmptyState, ErrorNotice, NewChatButton, type AgentChoice, type AgentChoices, type Ai, type ChatReply, type ChatSummary } from "solid-ditto/chat";
-import { Markdown, ShieldIcon } from "solid-ditto";
+import { createNarrowFold, Markdown, ShieldIcon } from "solid-ditto";
 import { VIEW_FENCE, ViewBlock } from "solid-ditto/viz";
 import { PageHeader } from "../PageHeader";
 import { CallError } from "solid-ditto/plugin-page";
 import { plural } from "../format";
 import type { ExperimentCard } from "../shared/types";
-import { createNarrowFold } from "../narrowFold";
 import { rememberedOpen } from "../remembered";
 import type { PageStore } from "../store";
 import type { ChatDetail } from "./chatTypes";
@@ -201,7 +200,7 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
   const [panelChosen, setPanelChosen] = rememberedOpen(PANEL_KEY);
   const fit = createNarrowFold(PANEL_FITS_REM);
   const panelOpen = () => (fit.narrow() ? fit.opened() : panelChosen());
-  const setPanelOpen = (open: boolean) => (fit.narrow() ? fit.setOpened(open) : setPanelChosen(open));
+  const setPanelOpen = (open: boolean) => (fit.narrow() ? (open ? fit.open() : fit.close()) : setPanelChosen(open));
   let rail: HTMLButtonElement | undefined;
   let fold: HTMLButtonElement | undefined;
   const openPanel = () => {

@@ -948,8 +948,7 @@ ol {
   border-color: var(--s-border-interactive);
 }
 
-.m-batch,
-.m-result {
+.m-batch {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1000,30 +999,12 @@ ol {
   color: var(--s-text-secondary);
 }
 
-/* A notice or error starts where the bar's words do. */
-.m-result {
-  padding-inline: calc(var(--s-space-12) + 1px);
-}
-
-.m-notice {
-  color: var(--s-text-secondary);
-}
-
 .m-candidates {
   display: grid;
   gap: var(--s-space-4);
   margin: 0;
   padding: 0;
   border: none;
-}
-
-/* An action's failure: "Failed:" in red, then Golem's words in the text's color. */
-.m-failed-line .m-failed {
-  font-weight: inherit;
-}
-
-.m-failed-line {
-  white-space: pre-line;
 }
 
 /* Hill climbs, after prototype F's right side: the list's cards have no checkbox; each section is a

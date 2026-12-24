@@ -1,4 +1,5 @@
 import { createSignal, type Accessor } from "solid-js";
+import { readStorage, writeStorage } from "solid-ditto";
 
 /** Each panel's choice while the page is open, by key, for when storage throws. */
 const chosen = new Map<string, boolean>();
@@ -9,20 +10,12 @@ const chosen = new Map<string, boolean>();
  * choice then lasts only while the page is open.
  */
 export function rememberedOpen(key: string): [Accessor<boolean>, (open: boolean) => void] {
-  const saved = stored(() => globalThis.localStorage.getItem(key));
-  const [open, setOpenNow] = createSignal(saved === undefined ? (chosen.get(key) ?? true) : saved !== "0");
+  const saved = readStorage(key);
+  const [open, setOpenNow] = createSignal(saved === null ? (chosen.get(key) ?? true) : saved !== "0");
   const setOpen = (next: boolean) => {
     setOpenNow(next);
     chosen.set(key, next);
-    stored(() => globalThis.localStorage.setItem(key, next ? "1" : "0"));
+    writeStorage(key, next ? "1" : "0");
   };
   return [open, setOpen];
 }
-
-const stored = <T,>(use: () => T): T | undefined => {
-  try {
-    return use();
-  } catch {
-    return undefined;
-  }
-};

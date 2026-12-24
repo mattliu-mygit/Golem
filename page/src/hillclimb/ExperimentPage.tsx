@@ -1,6 +1,5 @@
 import { createSignal, createUniqueId, Show } from "solid-js";
-import { Button } from "solid-ditto";
-import { createFeedback, FeedbackLine } from "../feedback";
+import { Button, createFeedback, FeedbackLine } from "solid-ditto";
 import { shortTime } from "../format";
 import { PageHeader } from "../PageHeader";
 import { CallError } from "solid-ditto/plugin-page";
@@ -125,7 +124,7 @@ function ExperimentBody(props: { store: PageStore; shown: HillClimb; embedded: b
   );
   const sections = () => (
     <>
-      <FeedbackLine feedback={feedback} />
+      <FeedbackLine line={feedback.line()} onDismiss={feedback.clear} />
       <Show when={status() === "draft" && editingPlan()}>
         <p id={editsWaitId} class="m-hint">
           Save or discard your edits first

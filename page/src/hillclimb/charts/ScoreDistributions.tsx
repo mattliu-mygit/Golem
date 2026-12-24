@@ -2,7 +2,8 @@ import { createMemo, createSignal, For, Show, untrack } from "solid-js";
 import { plural, signed } from "../../format";
 import type { ExperimentComparison } from "../../shared/types";
 import { armsOf, meanOf, type VizItemScores } from "../vizTypes";
-import { clearsWords, one, pressKeys, scale } from "./common";
+import { pressKeys, scale } from "solid-ditto/viz";
+import { clearsWords, one } from "./common";
 
 const WIDTH = 640;
 const LEFT = 92;

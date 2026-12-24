@@ -1,9 +1,9 @@
 import { flush, For, Match, onSettled, Switch } from "solid-js";
+import { createNarrowFold } from "solid-ditto";
 import { blockedWords } from "./format";
 import { ChatPage } from "./hillclimb/Chat";
 import { ExperimentPage } from "./hillclimb/ExperimentPage";
 import { HillClimbs } from "./hillclimb/HillClimbs";
-import { createNarrowFold } from "./narrowFold";
 import { Providers } from "./Providers";
 import { rememberedOpen } from "./remembered";
 import { Settings } from "./Settings";
@@ -51,8 +51,9 @@ export function App(props: { store: PageStore }) {
   // ⌘B while typing elsewhere leaves the focus where it is.
   const setSideOpen = (open: boolean) => {
     const moveFocus = (open ? rail : side)?.contains(document.activeElement) ?? false;
-    if (fit.narrow()) fit.setOpened(open);
-    else setSideChosen(open);
+    if (!fit.narrow()) setSideChosen(open);
+    else if (open) fit.open();
+    else fit.close();
     flush();
     if (moveFocus) (open ? fold : rail)?.focus();
   };

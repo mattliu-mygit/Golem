@@ -1,7 +1,7 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { plural } from "../../format";
 import type { VizItemScores } from "../vizTypes";
-import { pressKeys, scale } from "./common";
+import { pressKeys, scale } from "solid-ditto/viz";
 
 const SIZE = 300;
 const PAD = 40;

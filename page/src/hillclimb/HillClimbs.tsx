@@ -1,7 +1,6 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { Button } from "solid-ditto";
-import { createFeedback, FeedbackLine } from "../feedback";
+import { Button, createFeedback, FeedbackLine } from "solid-ditto";
 import { plural, SEP, shortTime } from "../format";
 import { PageHeader } from "../PageHeader";
 import type { ExperimentCard } from "../shared/types";
@@ -66,7 +65,7 @@ export function HillClimbs(props: { store: PageStore }) {
         </Button>
       </PageHeader>
       <div class="m-column">
-        <FeedbackLine feedback={feedback} />
+        <FeedbackLine line={feedback.line()} onDismiss={feedback.clear} />
         <Show
           when={list()}
           fallback={
