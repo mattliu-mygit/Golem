@@ -1261,3 +1261,44 @@ fn chat_level_confirms_going_to_full_and_the_chip_goes_to_ask_from_the_chats_nex
     assert_eq!(refused.code, 1, "{}", refused.err);
     stop(daemon);
 }
+
+#[test]
+fn a_new_chat_starts_on_every_harness_and_devin_and_claude_keep_chat_level() {
+    // The picker's AI, at chat_level's level on devin and claude.
+    let world = World::asking();
+    for (ai, level) in [
+        ("devin", json!("ask")),
+        ("claude", json!("ask")),
+        ("codex", Value::Null),
+    ] {
+        let made = world.act(&["chat-new", "--ai", ai]);
+        let read = world.read(made["chat_id"].as_str().unwrap());
+        assert_eq!(
+            (&read["harness"], &read["choice"], &read["level"]),
+            (&json!(ai), &json!({"ai": ai}), &level),
+            "{read:#}"
+        );
+    }
+    // The harness the settings choose: cursor and a custom command keep no choice or level.
+    for (settings, harness) in [
+        (json!({"chat_harness": "claude"}), "claude"),
+        (json!({"chat_harness": "cursor"}), "cursor"),
+        (
+            json!({"chat_harness": "custom", "chat_harness_command": ["my-agent", "--acp"]}),
+            "custom",
+        ),
+    ] {
+        world.act(&["save-settings", &settings.to_string()]);
+        let read = world.read(&world.new_chat());
+        let level = if harness == "claude" {
+            json!("ask")
+        } else {
+            Value::Null
+        };
+        assert_eq!(
+            (&read["harness"], &read["level"]),
+            (&json!(harness), &level),
+            "{read:#}"
+        );
+    }
+}

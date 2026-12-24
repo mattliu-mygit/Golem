@@ -141,7 +141,7 @@ pub fn history(
 /// level. Makes its folder.
 pub fn new_chat(path: &Path, settings: &Value, ai: Option<&str>) -> Result<Value> {
     let harness = match ai {
-        Some(ai) => Harness::from_setting(&json!({"ai": parse_ai(ai)?.name()})),
+        Some(ai) => Harness::preset(parse_ai(ai)?.name(), None),
         None => Harness::from_settings(settings),
     }
     .map_err(configuration)?;

@@ -152,7 +152,7 @@ pub enum Harness {
 
 impl Harness {
     /// The preset `name`, running `model` when it is a preset that takes one.
-    fn preset(name: &str, model: Option<&str>) -> Result<Harness, String> {
+    pub fn preset(name: &str, model: Option<&str>) -> Result<Harness, String> {
         let name = name.trim();
         let name = *PRESETS
             .iter()
