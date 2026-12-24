@@ -1,0 +1,34 @@
+# Golem's settings: an example of <state>/settings.toml, where <state> is $XDG_STATE_HOME/golem
+# (default ~/.local/state/golem). Prompting Time's Settings tab and Golem's page edit this file
+# and keep your comments; changes apply when Golem next starts. Every key may be left out, and
+# then takes the default shown in its commented line. schemas/plugin-settings.json checks the file.
+
+# The SQLite file holding experiments and chats; a leading ~ is your home folder. "" uses
+# $GOLEM_RUN_DB, else runs.db in the state folder.
+# run_db = ""
+
+# The Smol runtime document (examples/smol-runtime.example.json) whose image runs tool-using
+# steps on this Mac. Saving a path that isn't a file is refused. With "", steps with
+# "tools": true report a problem unless the eevee config places them on a provider.
+sandbox_runtime = "~/golem-runtime/smol-runtime.json"
+
+# "on" sends each finished experiment as an OTLP trace to the collector the .env names.
+# otel_export = "off"
+
+# "on", with otel_export on, adds each call's prompt and answer to its span.
+# otel_export_content = "off"
+
+# The agent new chats run: "devin", "claude", "codex", "cursor", or "custom".
+# chat_harness = "devin"
+
+# "full": the devin and claude agents run without asking, within Golem's deny list. "ask": they
+# ask in the chat first.
+# chat_level = "full"
+
+# The model new chats on devin or cursor run, such as Devin's swe-2-high. "" runs the agent's own
+# default.
+chat_harness_model = "swe-2-high"
+
+# Only with chat_harness = "custom", where it is required: the program and each argument, such as
+# ["/home/me/bin/my-agent", "acp"]. It must speak ACP over stdin and stdout.
+# chat_harness_command = []

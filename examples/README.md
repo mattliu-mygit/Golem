@@ -6,7 +6,7 @@ with the code that reads the real file, so an example that no longer fits fails 
 
 | Example | Copy to | What it configures |
 | --- | --- | --- |
-| `settings.example.json` | `~/.local/state/golem/settings.json` (`$XDG_STATE_HOME/golem/`) | Golem's settings: run database, sandbox runtime, OpenTelemetry export, and the chat's agent, model, and permissions. Prompting Time's Settings tab and Golem's page edit the same file. |
+| `settings.example.toml` | `~/.local/state/golem/settings.toml` (`$XDG_STATE_HOME/golem/`) | Golem's settings: run database, sandbox runtime, OpenTelemetry export, and the chat's agent, model, and permissions. Prompting Time's Settings tab and Golem's page edit the same file. |
 | `smol-runtime.example.json` | anywhere; the `sandbox_runtime` setting names it | The image and limits of the Smol machines that run tool-using steps on this Mac. |
 | `eevee-config.example.toml` | `~/.config/eevee/config.toml`, or the file `$EEVEE_CONFIG` names | Which execution provider, if any, runs experiment calls, and the images their environments start from. |
 | `golem.env.example` | `.env` in the checkout's root | Environment variables: the run database, the eevee config's path, and the OpenTelemetry collector and its token. |
@@ -15,24 +15,10 @@ The chat agent's read-only GitHub token has no file: it is stored in the macOS K
 `golem set-github-token` (README, "Give the chat's agent a read-only GitHub token"). CLI logins
 come from each CLI's own sign-in, on the Providers tab, or from the execution provider's secrets.
 
-JSON has no comments, so the fields of the two JSON examples are described below. Optional fields
-the examples leave out are listed with their defaults.
-
-## settings.example.json
-
-`schemas/plugin-settings.json` describes each field in full; Prompting Time draws its form from
-it. Every field is optional, and changes apply when Golem next starts.
-
-| Field | Example | Default when missing | What it does |
-| --- | --- | --- | --- |
-| `run_db` | `""` | `""`: `$GOLEM_RUN_DB`, else `runs.db` in the state folder | The SQLite file holding experiments and chats. A leading `~` is your home folder. |
-| `sandbox_runtime` | `"~/golem-runtime/smol-runtime.json"` | `""`: steps with `"tools": true` report a problem unless the eevee config places them on a provider | The Smol runtime document below. Saving a path that isn't a file is refused. |
-| `otel_export` | `"off"` | `"off"` | `on` sends each finished experiment as an OTLP trace to the collector the `.env` names. |
-| `otel_export_content` | `"off"` | `"off"` | `on`, with export on, adds each call's prompt and answer to its span. |
-| `chat_harness` | `"devin"` | `devin` | The agent new chats run: `devin`, `claude`, `codex`, `cursor`, or `custom`. |
-| `chat_level` | `"full"` | `full` | `full`: the devin and claude agents run without asking, within Golem's deny list. `ask`: they ask in the chat first. |
-| `chat_harness_model` | `"swe-2-high"` | `""`: the agent's own default | The model new chats on devin or cursor run, such as Devin's `swe-2-high`. |
-| `chat_harness_command` | left out | `[]` | Only with `chat_harness = "custom"`, where it is required: the program and each argument, such as `["/home/me/bin/my-agent", "acp"]`. It must speak ACP over stdin and stdout. |
+`settings.example.toml` describes each setting in its comments, and `schemas/plugin-settings.json`
+in full; Prompting Time draws its form from the schema. JSON has no comments, so the fields of the
+JSON example are described below. Optional fields the example leaves out are listed with their
+defaults.
 
 ## smol-runtime.example.json
 

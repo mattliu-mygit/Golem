@@ -26,7 +26,7 @@ action of the same name with dashes, such as `experiment_plan` and `bin/golem ex
   the user confirms, and from your shell it refuses with exit 1 ("only Prompting Time's
   confirmation runs this; nothing ran", or "an agent started this" in a Golem chat).
 - **Never edit Golem's state by hand.** The run database (`runs.db` and its `-wal`, `-shm`, and
-  lock files), `settings.json`, and the `*-request.json` files are written by actions and the
+  lock files), `settings.toml`, and the `*-request.json` files are written by actions and the
   daemon only. Change settings with `save-settings`, and experiments and chats with their actions.
   A database another schema wrote is refused, not migrated.
 - **Don't run `sign-in` to test.** Starting `codex login` deletes the user's Codex login, even if
@@ -107,7 +107,8 @@ bin/golem save-settings '{"otel_export": "on"}'   # only the keys that change
 
 `schemas/plugin-settings.json` describes each key: `run_db`, `sandbox_runtime`, `otel_export`,
 `otel_export_content`, `chat_harness`, `chat_harness_model`, `chat_harness_command`, and
-`chat_level`; `examples/settings.example.json` shows them filled in.
+`chat_level`, with the default a missing key takes; `examples/settings.example.toml` shows them.
+`save-settings` refuses a value the schema doesn't allow, naming the key.
 
 Telemetry: `otel_export` `on` sends each finished experiment as an OTLP trace to
 `OTEL_EXPORTER_OTLP_ENDPOINT` (default `http://localhost:4318`) with `OTEL_EXPORTER_OTLP_HEADERS`,
@@ -130,7 +131,7 @@ pkill -USR1 -f 'golem-run daemon'   # re-executes once no experiment or chat tur
 
 `$XDG_STATE_HOME/golem`, by default `~/.local/state/golem`:
 
-- `settings.json`, `runs.db` (unless `run_db` or `GOLEM_RUN_DB` names another), `run.lock`
+- `settings.toml`, `runs.db` (unless `run_db` or `GOLEM_RUN_DB` names another), `run.lock`
 - `experiments/<id>/`: the dataset, arm skills, the copies of them frozen at start
   (`pinned-skills/`), and transcripts; an ended experiment is packed into
   `archives/<id>.tar.xz`

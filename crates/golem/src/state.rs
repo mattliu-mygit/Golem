@@ -1,4 +1,4 @@
-//! Golem's state folder and the files in it (`plugin/settings.py`).
+//! Golem's state folder and the files in it.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;

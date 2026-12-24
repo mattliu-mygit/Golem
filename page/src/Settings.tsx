@@ -15,13 +15,8 @@ const leaves = leafFields(fields);
  * restart. */
 const APPLY_NOW = new Set(["chat_harness", "chat_harness_model", "chat_harness_command"]);
 
-/** What Golem uses for a choice nothing is saved for (a missing chat_harness means devin, and a
- * missing chat_level full, as `chat::spec` reads them), shown as the blank choice so a save
- * leaves the setting unsaved. */
-const DEFAULT_CHOICE: Record<string, string> = { chat_harness: "Devin (default)", chat_level: "Full (default)" };
-
 /** The field a refusal names: Golem's settings errors start with the setting's key, such as
- * "otel_export must be off or on". */
+ * `otel_export: "yes" is not one of "off" or "on"`. */
 function fieldOf(reason: string): { key: string; text: string } | null {
   const text = reason.replace(/^Configuration error:\s*/, "");
   const name = /^([a-z_]+(?:\.[a-z_]+)?)\b/.exec(text)?.[1];
@@ -118,12 +113,7 @@ export function Settings(props: { store: PageStore }) {
       </div>
     );
   };
-  // A choice's options, led by its default while nothing is saved, whose blank value saves nothing.
-  const choices = (leaf: Extract<LeafField, { kind: "choice" | "choices" }>) => {
-    const options = leaf.options.map((option) => ({ value: option, label: option }));
-    const unset = DEFAULT_CHOICE[leaf.path.join(".")];
-    return unset && formValue(leaf, valueAt(store.state.settings, leaf.path)) === "" ? [{ value: "", label: unset }, ...options] : options;
-  };
+  const choices = (leaf: Extract<LeafField, { kind: "choice" | "choices" }>) => leaf.options.map((option) => ({ value: option, label: option }));
   const field = (leaf: LeafField) =>
     leaf.kind === "list" ? (
       list(leaf)

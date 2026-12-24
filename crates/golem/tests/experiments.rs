@@ -964,10 +964,9 @@ fn calls_record_their_prompts_only_when_the_export_sends_them(content: &str, rec
     let endpoint = format!("http://{}", closed.local_addr().unwrap());
     drop(closed);
     let world = World::new();
-    world.plugin.write_state(
-        "settings.json",
-        &json!({"otel_export": "on", "otel_export_content": content}),
-    );
+    world
+        .plugin
+        .write_settings(&json!({"otel_export": "on", "otel_export_content": content}));
     let daemon = world.daemon_with(&[("OTEL_EXPORTER_OTLP_ENDPOINT", endpoint.as_str())]);
     world.start();
     world.wait_for("the experiment to finish", || world.finished());

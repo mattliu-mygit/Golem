@@ -56,7 +56,7 @@ impl World {
     /// A run database and `settings`, and the stand-in agents.
     fn new(settings: Value) -> World {
         let plugin = Plugin::new();
-        plugin.write_state("settings.json", &settings);
+        plugin.write_settings(&settings);
         let stand_ins = eevee::fake::stand_ins(&plugin.folder.path().join("stand-ins")).unwrap();
         let bin = plugin.folder.path().join("bin");
         stand_ins.install(&bin, &python()).unwrap();
@@ -683,7 +683,7 @@ fn a_devin_chat_runs_in_bypass_mode_with_golems_deny_list_by_default_and_warns_o
         "Exec(security)".into(),
         "Write(~/.ssh/**)".into(),
         "Write(~/.claude/skills/**)".into(),
-        format!("Write({state}/settings.json)"),
+        format!("Write({state}/settings.toml)"),
         format!("Write({state}/chats/**)"),
         format!("Write({}.daemon-lock)", world.plugin.db().display()),
         format!("Write({}.chat-host)", world.plugin.db().display()),

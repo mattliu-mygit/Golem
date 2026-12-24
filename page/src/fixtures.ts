@@ -33,13 +33,17 @@ export function providerCheck(): ProviderCheck {
   };
 }
 
-/** What get-settings prints with nothing saved but a sandbox runtime. */
+/** What get-settings prints with nothing saved but a sandbox runtime: the schema's defaults. */
 export function settings(): Record<string, unknown> {
   return {
     run_db: "",
     sandbox_runtime: "/Users/me/smol-runtime.json",
     otel_export: "off",
     otel_export_content: "off",
+    chat_harness: "devin",
+    chat_level: "full",
+    chat_harness_model: "",
+    chat_harness_command: [],
   };
 }
 

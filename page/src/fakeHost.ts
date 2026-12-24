@@ -418,18 +418,19 @@ export function createFakeGolem(options: FakeHostOptions = {}) {
       case "get-settings":
         return settings;
       case "save-settings": {
-        // Checks crates/golem/src/settings.rs makes, refused as it does.
+        // Some of the checks Golem makes (the schema and crates/golem/src/settings.rs), refused as it
+        // does.
         const changes = JSON.parse(args[0]) as Record<string, unknown>;
         const refuse = (reason: string) => new CallError(reason, { stage: "run", exit_code: 2, stderr: `Configuration error: ${reason}\n` });
         for (const key of ["otel_export", "otel_export_content"])
-          if (key in changes && changes[key] !== "off" && changes[key] !== "on") throw refuse(`${key} must be off or on`);
+          if (key in changes && changes[key] !== "off" && changes[key] !== "on") throw refuse(`${key}: ${JSON.stringify(changes[key])} is not one of "off" or "on"`);
         if (typeof changes.sandbox_runtime === "string" && changes.sandbox_runtime.startsWith("/no/such/"))
           throw refuse(`sandbox_runtime names ${changes.sandbox_runtime}, which is not a file`);
         settings = { ...settings, ...changes };
         // Saving ask makes every chat at full ask, as crates/golem/src/chat/actions.rs does.
         if (changes.chat_level === "ask")
           for (const card of chats) if (detailOf(card).level === "full") chatSettings.set(card.chat_id, { choice: detailOf(card).choice, level: "ask" });
-        changed("settings.json");
+        changed("settings.toml");
         return settings;
       }
       default:

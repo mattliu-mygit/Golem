@@ -65,6 +65,15 @@ impl Plugin {
         self.folder.path().join("state").join("golem")
     }
 
+    /// Writes `values` as the settings file, `settings.toml`, as `save-settings` would save them
+    /// but without its checks.
+    pub fn write_settings(&self, values: &Value) {
+        let mut settings = eevee_os::settings::Settings::default();
+        settings.set(&[], values).unwrap();
+        std::fs::create_dir_all(self.state()).unwrap();
+        std::fs::write(self.state().join("settings.toml"), settings.to_string()).unwrap();
+    }
+
     pub fn write_state(&self, name: &str, value: &Value) {
         std::fs::create_dir_all(self.state()).unwrap();
         std::fs::write(self.state().join(name), value.to_string()).unwrap();

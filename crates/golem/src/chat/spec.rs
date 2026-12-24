@@ -688,13 +688,13 @@ mod tests {
     }
 
     /// Rules over a state folder that holds `experiments`, a chat's working folder, and
-    /// `settings.json`, and a run database outside it.
+    /// `settings.toml`, and a run database outside it.
     fn rules(root: &Path) -> (deny::Places, PathBuf, PathBuf) {
         let state = root.join("state");
         let workdir = state.join(WORK).join("chat-1");
         std::fs::create_dir_all(state.join("experiments")).unwrap();
         std::fs::create_dir_all(&workdir).unwrap();
-        std::fs::write(state.join("settings.json"), "{}").unwrap();
+        std::fs::write(state.join("settings.toml"), "").unwrap();
         let places = deny::Places {
             plugin_state: state.clone(),
             writable: WRITABLE.map(String::from).to_vec(),
@@ -722,7 +722,7 @@ mod tests {
         assert_eq!(model.as_deref(), Some("m"));
         for rule in [
             "Exec(sudo)".to_string(),
-            format!("Write({s}/settings.json)"),
+            format!("Write({s}/settings.toml)"),
             format!("Write({s}/chats/**)"),
             format!("Write({db})"),
             format!("Write({db}-wal)"),

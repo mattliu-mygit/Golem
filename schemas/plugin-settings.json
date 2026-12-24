@@ -1,18 +1,20 @@
 {
   "title": "Golem settings",
-  "description": "The settings Golem's daemon and actions read when it runs as a Prompting Time plugin, saved in $XDG_STATE_HOME/golem/settings.json. A blank field keeps the usual source: the environment or the repository's .env. Changes apply when Golem next starts.",
+  "description": "The settings Golem's daemon and actions read when it runs as a Prompting Time plugin, saved in $XDG_STATE_HOME/golem/settings.toml. A blank field keeps the usual source: the environment or the repository's .env. Changes apply when Golem next starts.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
     "run_db": {
       "title": "Run database",
       "description": "Path of the SQLite database that holds Golem's experiments and chats. Blank uses GOLEM_RUN_DB, else runs.db in Golem's state folder (~/.local/state/golem).",
-      "type": "string"
+      "type": "string",
+      "default": ""
     },
     "sandbox_runtime": {
       "title": "Sandbox runtime",
       "description": "Path of the JSON runtime document (see examples/smol-runtime.example.json) whose image runs experiment steps that use tools, each in its own Smol machine. While it is blank, a plan with such a step reports a problem.",
-      "type": "string"
+      "type": "string",
+      "default": ""
     },
     "otel_export": {
       "title": "OpenTelemetry export",
@@ -21,7 +23,8 @@
       "enum": [
         "off",
         "on"
-      ]
+      ],
+      "default": "off"
     },
     "otel_export_content": {
       "title": "OpenTelemetry prompts and answers",
@@ -30,7 +33,8 @@
       "enum": [
         "off",
         "on"
-      ]
+      ],
+      "default": "off"
     },
     "chat_harness": {
       "title": "Chat agent",
@@ -42,7 +46,8 @@
         "codex",
         "cursor",
         "custom"
-      ]
+      ],
+      "default": "devin"
     },
     "chat_level": {
       "title": "Chat agent permissions",
@@ -51,12 +56,14 @@
       "enum": [
         "full",
         "ask"
-      ]
+      ],
+      "default": "full"
     },
     "chat_harness_model": {
       "title": "Chat agent model",
       "description": "For the devin and cursor chat agents: the model it runs, such as gemini-4-neon-high for Cursor (agent models lists Cursor's), passed as --model before acp. Blank uses the agent's own default. New chats use it; existing chats keep the model they started with.",
-      "type": "string"
+      "type": "string",
+      "default": ""
     },
     "chat_harness_command": {
       "title": "Chat agent command",
@@ -64,7 +71,8 @@
       "type": "array",
       "items": {
         "type": "string"
-      }
+      },
+      "default": []
     }
   }
 }

@@ -1,140 +1,82 @@
-//! The plugin's settings (`plugin/settings.py`). Prompting Time draws a form from
-//! `schemas/plugin-settings.json`, reads the values with `get-settings`, and saves changed fields
-//! with `save-settings '<json>'`; they live in `<state folder>/settings.json`.
+//! The plugin's settings. Prompting Time draws a form from `schemas/plugin-settings.json`, reads
+//! the values with `get-settings`, and saves changed fields with `save-settings '<json>'`; they live
+//! in `<state folder>/settings.toml`, read and saved through `prompting_time_plugin::settings`,
+//! which checks them against the schema and fills in its defaults.
 
 use std::path::PathBuf;
+use std::sync::LazyLock;
 
-use golem_eval::canonical_json::{INDENTED_ASCII, dumps};
-use serde_json::{Value, json};
+use prompting_time_plugin::settings::Schema;
+use serde_json::{Map, Value, json};
 
 use crate::failure::{Result, configuration};
 use crate::state::{expand_user, state_dir};
-use eevee_os::fs::write_atomic;
 
-const PATH_SETTINGS: [&str; 2] = ["run_db", "sandbox_runtime"];
+/// The first line of a settings file `save-settings` makes.
+const HEADER: &str = "# Golem's settings. Prompting Time's Settings tab saves changes here and keeps your comments.\n";
+static SCHEMA: LazyLock<Schema> = LazyLock::new(|| {
+    Schema::new(
+        include_str!("../../../schemas/plugin-settings.json"),
+        HEADER,
+    )
+    .with_check(tidy)
+});
 
-fn defaults() -> Value {
-    json!({
-        "run_db": "",
-        "sandbox_runtime": "",
-        "otel_export": "off",
-        "otel_export_content": "off",
-    })
+/// Golem's checks beyond the schema, on every read and save: the paths and the model trimmed
+/// (Python's `str.strip()` for the paths), the custom agent's command without blank words, and
+/// the chat's agent and level ones a chat can start with.
+fn tidy(values: &mut Map<String, Value>) -> std::result::Result<(), String> {
+    let text = |values: &Map<String, Value>, key: &str| {
+        values[key]
+            .as_str()
+            .unwrap_or_else(|| panic!("the schema makes {key} text"))
+            .to_owned()
+    };
+    for key in ["run_db", "sandbox_runtime"] {
+        let path = crate::text::py_strip(&text(values, key)).to_owned();
+        values.insert(key.into(), json!(path));
+    }
+    let model = text(values, "chat_harness_model").trim().to_owned();
+    values.insert("chat_harness_model".into(), json!(model));
+    let words: Vec<String> = (values["chat_harness_command"].as_array())
+        .expect("the schema makes chat_harness_command a list")
+        .iter()
+        .map(|word| {
+            word.as_str()
+                .expect("the schema makes each word text")
+                .trim()
+        })
+        .filter(|word| !word.is_empty())
+        .map(str::to_owned)
+        .collect();
+    values.insert("chat_harness_command".into(), json!(words));
+    let settings = Value::Object(values.clone());
+    crate::chat::spec::Harness::from_settings(&settings)?;
+    crate::chat::spec::chosen_level(&settings)?;
+    Ok(())
 }
 
-/// Python's `str.strip()`.
-fn strip(text: &str) -> String {
-    crate::text::py_strip(text).to_string()
-}
-
-/// The saved settings over the defaults: blank text and export off where nothing is saved.
+/// The saved settings over the schema's defaults. A file Golem can't read, or settings it
+/// refuses, stop the action rather than run on the defaults, a different run database among them.
 pub fn load() -> Result<Value> {
-    let path = state_dir().join("settings.json");
-    let settings = defaults();
-    // Only a missing file means nothing is saved; one Golem can't read stops the action rather
-    // than running on the defaults, a different run database among them.
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(settings),
-        Err(error) => {
-            return Err(configuration(format!(
-                "{} is not readable: {error}",
-                path.display()
-            )));
-        }
-    };
-    let saved: Value = serde_json::from_str(&text).map_err(|error| {
-        configuration(format!("{} is not readable JSON: {error}", path.display()))
-    })?;
-    merge(settings, &saved, &path.display().to_string())
+    SCHEMA.read(&state_dir()).map_err(configuration)
 }
 
-/// `settings` with `changes` applied, after checking each changed value's type.
-fn merge(mut settings: Value, changes: &Value, source: &str) -> Result<Value> {
-    let Some(changes) = changes.as_object() else {
-        return Err(configuration(format!("{source} must be a JSON object")));
-    };
-    let merged = settings.as_object_mut().expect("defaults are an object");
-    for (key, value) in changes {
-        if PATH_SETTINGS.contains(&key.as_str()) {
-            let Some(text) = value.as_str() else {
-                return Err(configuration(format!("{key} must be text")));
-            };
-            merged.insert(key.clone(), json!(strip(text)));
-        } else if key == "otel_export" || key == "otel_export_content" {
-            match value.as_str() {
-                Some(choice @ ("off" | "on")) => {
-                    merged.insert(key.clone(), json!(choice));
-                }
-                _ => return Err(configuration(format!("{key} must be off or on"))),
-            }
-        } else if key == "chat_harness" {
-            // Not among the defaults: a missing setting means devin (`chat::harness`).
-            let Some(name) = value.as_str().map(str::trim) else {
-                return Err(configuration(
-                    "chat_harness must be devin, claude, codex, cursor, or custom",
-                ));
-            };
-            merged.insert(key.clone(), json!(name));
-        } else if key == "chat_level" {
-            // Not among the defaults: a missing setting means full (`chat::harness`).
-            let Some(level) = value.as_str().map(str::trim) else {
-                return Err(configuration("chat_level must be full or ask"));
-            };
-            merged.insert(key.clone(), json!(level));
-        } else if key == "chat_harness_model" {
-            // Blank runs the agent's own default model.
-            let Some(model) = value.as_str().map(str::trim) else {
-                return Err(configuration("chat_harness_model must be text"));
-            };
-            merged.insert(key.clone(), json!(model));
-        } else if key == "chat_harness_command" {
-            let words = value
-                .as_array()
-                .and_then(|words| {
-                    words
-                        .iter()
-                        .map(|w| w.as_str().map(str::trim))
-                        .collect::<Option<Vec<_>>>()
-                })
-                .ok_or_else(|| configuration("chat_harness_command must be a list of text"))?;
-            merged.insert(
-                key.clone(),
-                json!(
-                    words
-                        .into_iter()
-                        .filter(|w| !w.is_empty())
-                        .collect::<Vec<_>>()
-                ),
-            );
-        } else {
-            return Err(configuration(format!(
-                "{key} is not one of Golem's settings"
-            )));
-        }
-    }
-    crate::chat::spec::Harness::from_settings(&settings).map_err(configuration)?;
-    crate::chat::spec::chosen_level(&settings).map_err(configuration)?;
-    Ok(settings)
-}
-
-/// Checks the changed fields, refuses a path that does not exist, and saves the result.
+/// Saves the changed fields once the settings they give pass `load`'s checks and a
+/// `sandbox_runtime` they set names a file.
 pub fn save(changes_json: &str) -> Result<Value> {
-    let changes: Value = serde_json::from_str(changes_json)
-        .map_err(|error| configuration(format!("the settings are not JSON: {error}")))?;
-    let settings = merge(load()?, &changes, "the settings")?;
-    let runtime = settings["sandbox_runtime"].as_str().unwrap_or_default();
-    if !runtime.is_empty() && !expand_user(runtime).is_file() {
-        return Err(configuration(format!(
-            "sandbox_runtime names {runtime}, which is not a file"
-        )));
+    let changes: Value = serde_json::from_str(changes_json).unwrap_or_default();
+    if let Some(runtime) = changes.get("sandbox_runtime").and_then(Value::as_str) {
+        let runtime = crate::text::py_strip(runtime);
+        if !runtime.is_empty() && !expand_user(runtime).is_file() {
+            return Err(configuration(format!(
+                "sandbox_runtime names {runtime}, which is not a file"
+            )));
+        }
     }
-    write_atomic(
-        &state_dir().join("settings.json"),
-        (dumps(&settings, &INDENTED_ASCII) + "\n").as_bytes(),
-        0o600,
-    )?;
-    Ok(settings)
+    SCHEMA
+        .save(&state_dir(), changes_json)
+        .map_err(configuration)
 }
 
 /// The run database: the run_db setting, else GOLEM_RUN_DB, else `<state folder>/runs.db`.

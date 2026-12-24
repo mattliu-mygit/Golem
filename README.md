@@ -94,8 +94,10 @@ in place once no experiment or chat turn runs, and reads its settings again.
 
 ## Settings and state
 
-The settings live in `$XDG_STATE_HOME/golem/settings.json` (default `~/.local/state/golem`), which
-Prompting Time's Settings tab and the page's Settings tab both edit:
+The settings live in `$XDG_STATE_HOME/golem/settings.toml` (default `~/.local/state/golem`), which
+Prompting Time's Settings tab and the page's Settings tab both edit, keeping your comments; a
+setting left out takes its default in `schemas/plugin-settings.json`, which checks every read and
+save:
 
 - **Run database**: the SQLite file that holds experiments and chats. Blank uses `GOLEM_RUN_DB`,
   else `<state>/runs.db`.
@@ -113,7 +115,7 @@ Prompting Time's Settings tab and the page's Settings tab both edit:
 `examples/` holds a scrubbed example of each file you write to configure Golem, with what each
 field does in `examples/README.md`:
 
-- `settings.example.json`: the settings above, in `<state>/settings.json`.
+- `settings.example.toml`: the settings above, in `<state>/settings.toml`.
 - `smol-runtime.example.json`: the sandbox runtime document.
 - `eevee-config.example.toml`: the eevee config's `[golem]` table and a provider, under "Run calls
   on an execution provider" below.
@@ -269,7 +271,7 @@ Link either folder into `~/.agents/skills` or `~/.claude/skills` so agents outsi
 
 Golem can send each finished experiment (done, failed, or cancelled) to any OTLP backend, such as
 W&B Weave, traceroot, or Jaeger. It is off by default. To turn it on, set **OpenTelemetry export**
-to `on` in Golem's settings (`"otel_export": "on"` in `settings.json`) and put the standard
+to `on` in Golem's settings (`otel_export = "on"` in `settings.toml`) and put the standard
 variables in the environment or the repository's `.env`:
 
 ```bash

@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""Converts an older Golem's settings, <state>/settings.json, into <state>/settings.toml, the file
+Golem reads since it moved to prompting-time-plugin's settings module. A one-off for the cut-over:
+Golem itself never reads settings.json.
+
+  scripts/settings-json-to-toml [--dry-run] [<state folder>]
+
+The state folder defaults to $XDG_STATE_HOME/golem when that is an absolute path, else
+~/.local/state/golem. It writes settings.toml (mode 0600, starting with the header line Golem's
+first save writes) with each setting settings.json holds, then renames settings.json to
+settings.json.bak-<time>. It refuses, changing nothing, when settings.toml exists already or
+settings.json holds what Golem's schema refuses. A blank chat_harness or chat_level, which meant
+the default, is left out, so the schema's default applies. --dry-run prints what it would write and
+changes nothing.
+
+Run it with Prompting Time quit, after installing the Golem that reads settings.toml, then check
+the result with `bin/golem get-settings`. Python 3 standard library only.
+"""
+
+import json
+import os
+import sys
+import time
+
+HEADER = "# Golem's settings. Prompting Time's Settings tab saves changes here and keeps your comments.\n"
+# schemas/plugin-settings.json's settings: the words each choice allows, else "text" or "words".
+SETTINGS = {
+    "run_db": "text",
+    "sandbox_runtime": "text",
+    "otel_export": ["off", "on"],
+    "otel_export_content": ["off", "on"],
+    "chat_harness": ["devin", "claude", "codex", "cursor", "custom"],
+    "chat_level": ["full", "ask"],
+    "chat_harness_model": "text",
+    "chat_harness_command": "words",
+}
+
+
+def state_folder(given):
+    if given:
+        return given
+    xdg = os.environ.get("XDG_STATE_HOME", "")
+    if os.path.isabs(xdg):
+        return os.path.join(xdg, "golem")
+    home = os.environ.get("HOME")
+    if not home:
+        sys.exit("settings-json-to-toml: HOME is not set; name the state folder")
+    return os.path.join(home, ".local", "state", "golem")
+
+
+def toml_text(text):
+    """A TOML basic string: JSON's escapes, which TOML shares, and DEL, which TOML refuses raw."""
+    return json.dumps(text, ensure_ascii=False).replace("\x7f", "\\u007F")
+
+
+def converted(settings):
+    """settings.toml's lines for settings, or exits naming what Golem would refuse."""
+    if not isinstance(settings, dict):
+        sys.exit("settings-json-to-toml: settings.json isn't one JSON object; nothing was changed")
+    problems, lines = [], []
+    for key in settings:
+        if key not in SETTINGS:
+            problems.append(f"{key} is not one of Golem's settings")
+    for key, kind in SETTINGS.items():
+        if key not in settings:
+            continue
+        value = settings[key]
+        if isinstance(kind, list) and value == "":
+            continue
+        if kind == "words":
+            if not isinstance(value, list) or not all(isinstance(word, str) for word in value):
+                problems.append(f"{key} must be a list of text, not {json.dumps(value)}")
+                continue
+            lines.append(f"{key} = [{', '.join(toml_text(word) for word in value)}]")
+        elif not isinstance(value, str):
+            problems.append(f"{key} must be text, not {json.dumps(value)}")
+        elif isinstance(kind, list) and value not in kind:
+            problems.append(f"{key} must be one of {', '.join(kind)}, not {json.dumps(value)}")
+        else:
+            lines.append(f"{key} = {toml_text(value)}")
+    if problems:
+        sys.exit("settings-json-to-toml: " + "; ".join(problems) + "; nothing was changed")
+    return HEADER + "".join(line + "\n" for line in lines)
+
+
+def main(args):
+    dry_run = "--dry-run" in args
+    rest = [arg for arg in args if arg != "--dry-run"]
+    if len(rest) > 1 or any(arg.startswith("-") for arg in rest):
+        sys.exit(__doc__.split("\n\n")[1])
+    state = state_folder(rest[0] if rest else None)
+    old = os.path.join(state, "settings.json")
+    new = os.path.join(state, "settings.toml")
+    if not os.path.lexists(old):
+        print(f"{old} isn't there; nothing to convert")
+        return
+    if os.path.lexists(new):
+        sys.exit(f"settings-json-to-toml: {new} exists already; nothing was changed")
+    with open(old, encoding="utf-8") as file:
+        try:
+            settings = json.load(file)
+        except json.JSONDecodeError as error:
+            sys.exit(f"settings-json-to-toml: {old} isn't JSON ({error}); nothing was changed")
+    text = converted(settings)
+    backup = f"{old}.bak-{time.strftime('%Y%m%d-%H%M%S')}"
+    if dry_run:
+        print(f"would write {new} (mode 0600):")
+        print(text, end="")
+        print(f"would rename {old} to {backup}")
+        return
+    # O_EXCL: never over a settings.toml that appeared meanwhile.
+    descriptor = os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as file:
+            os.fchmod(file.fileno(), 0o600)
+            file.write(text)
+            file.flush()
+            os.fsync(file.fileno())
+    except BaseException:
+        os.remove(new)
+        raise
+    os.rename(old, backup)
+    print(f"wrote {new}")
+    print(f"renamed {old} to {backup}")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

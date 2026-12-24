@@ -190,7 +190,9 @@ Commands exit 2 on a configuration error and 1 on any other error.
 
 - The plugin side of Prompting Time's contract comes from Prompting Time's crate
   `prompting-time-plugin`, pinned by rev: the confirmation (`confirm`), status format 2
-  (`status`), and the schemas Golem's tests check against (`schemas`).
+  (`status`), `get-settings` and `save-settings` over `<state>/settings.toml`, checked against
+  `schemas/plugin-settings.json` and Golem's own checks (`settings`, with `settings.rs`'s `tidy`),
+  and the schemas Golem's tests check against (`schemas`).
   `prompting-time-plugin.json` must fit its manifest schema, which rejects unknown keys.
 - Each action declares `timeout_seconds`, how long Prompting Time lets it run
   before it kills the action's process group: 120 for actions that only read or
@@ -351,7 +353,8 @@ Commands exit 2 on a configuration error and 1 on any other error.
 
 Golem reads only the formats it writes today: the run database at its schema version
 (`db::SCHEMA_VERSION`), by default `<state>/runs.db` (the `run_db` setting or `GOLEM_RUN_DB`
-names another), chat items in eevee-chat's format, and settings it knows. Data an older Golem
-left is converted once, outside the code, when a change needs it; add no readers, fallbacks, or
+names another), chat items in eevee-chat's format, and `<state>/settings.toml` as the schema
+allows it. Data an older Golem left is converted once, outside the code, when a change needs it,
+as `scripts/settings-json-to-toml` turns an older Golem's `settings.json` into `settings.toml`; add no readers, fallbacks, or
 migrations for old forms. The database is disposable pre-release state: a database another
 schema wrote is refused.
