@@ -808,6 +808,67 @@ fn a_tool_using_draft_shares_the_copy_of_the_skill_folder_taken_at_start() {
     }
 }
 
+/// A plan read doesn't read the local Smol image, which can be hundreds of MB; the daemon checks
+/// its digest when it pins the plan, and fails the experiment before any model call when it
+/// doesn't match.
+#[test]
+fn a_local_images_digest_is_checked_at_the_pin_not_at_each_plan_read() {
+    let world = World::new();
+    let root = world.plugin.folder.path();
+    let image = root.join("agent.smolmachine");
+    std::fs::write(&image, b"image bytes").unwrap();
+    let runtime = root.join("runtime.json");
+    write(
+        runtime.clone(),
+        &json!({"schema_version": "1", "image": image,
+                "image_digest": format!("sha256:{}", "b".repeat(64)), "timeout_seconds": 60,
+                "environment_overrides": {"HOME": "/root", "PWD": "/workspace"},
+                "executables": ["devin"]}),
+    );
+    let env = [("SMOLMACHINES_RUNTIME", runtime.to_str().unwrap())];
+    let mut plan = world.plan();
+    plan["steps"][0]["tools"] = json!(true);
+
+    let created = world.plugin.run_with(&["experiment-new"], &env).json();
+    let id = created["experiment_id"].as_str().unwrap();
+    let planned = world
+        .plugin
+        .run_with(
+            &[
+                "experiment-plan",
+                "--item",
+                id,
+                "--revision",
+                "1",
+                &plan.to_string(),
+            ],
+            &env,
+        )
+        .json();
+    let codes: Vec<&Value> = (planned["problems"].as_array().unwrap().iter())
+        .map(|problem| &problem["code"])
+        .collect();
+    assert!(
+        !codes.contains(&&json!("invalid_sandbox_runtime")),
+        "{planned}"
+    );
+
+    let daemon = world.daemon_with(&env);
+    world.start_plan(&plan);
+    world.wait_for("the experiment to finish", || world.finished());
+    stop(daemon);
+    assert_eq!(world.status(), "failed");
+    let error = world.column("error");
+    assert!(
+        error
+            .as_str()
+            .unwrap()
+            .contains("does not match image_digest"),
+        "{error}"
+    );
+    assert!(world.calls().is_empty(), "no model call ran");
+}
+
 /// A stand-in for the Smol CLI whose `machine ls` lists machines.json beside it and which
 /// appends every other command to smol.log.
 const LISTING_SMOL: &str = r#"#!/bin/sh

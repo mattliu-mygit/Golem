@@ -11,6 +11,7 @@
 //! These tables share the run database's schema version (`db::SCHEMA_VERSION`):
 //! change them only together with a bump there.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
@@ -590,33 +591,55 @@ impl ExperimentStore {
     /// Output tokens per call by step type, from the newest `PAST_CALLS_READ` succeeded calls
     /// that recorded usage in experiments that ended. Only ended experiments count, so a running
     /// one doesn't change a start's estimate, and its fingerprint, while the user confirms.
+    ///
+    /// The calls' query carries each call's experiment id, not its plan, and each plan is read
+    /// and parsed once: carrying the plan put a copy of it, up to tens of KB, in every row the
+    /// query sorts.
     pub fn past_output_tokens(&self) -> StoreResult<super::cost::Past> {
         let connection = self.lock();
         let mut statement = connection.prepare(
-            "SELECT e.plan, c.step, json_extract(c.result_json, '$.usage.output_tokens') \
+            "SELECT c.experiment_id, c.step, json_extract(c.result_json, '$.usage.output_tokens') \
              FROM experiment_calls c JOIN experiments e USING (experiment_id) \
              WHERE e.status IN ('done', 'failed', 'cancelled') AND c.status = 'succeeded' \
              AND json_type(c.result_json, '$.usage.output_tokens') = 'integer' \
              ORDER BY c.finished_at DESC LIMIT ?",
         )?;
-        let rows = statement.query_map(params![PAST_CALLS_READ], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, i64>(2)?,
-            ))
-        })?;
+        let rows = statement
+            .query_map(params![PAST_CALLS_READ], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        // Each experiment's step names and types, from its plan, read once.
+        let mut kinds: HashMap<String, HashMap<String, String>> = HashMap::new();
         let mut past = super::cost::Past::default();
-        for row in rows {
-            let (plan, step, output) = row?;
-            let plan: Value = serde_json::from_str(&plan).unwrap_or_default();
-            let kind = plan["steps"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|found| found["name"] == step.as_str())
-                .and_then(|found| found["type"].as_str());
-            if let (Some(kind), Ok(output)) = (kind, u64::try_from(output)) {
+        for (experiment, step, output) in rows {
+            if !kinds.contains_key(&experiment) {
+                let plan: Option<String> = connection
+                    .query_row(
+                        "SELECT plan FROM experiments WHERE experiment_id = ?",
+                        params![experiment],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                let plan: Value = plan
+                    .and_then(|text| serde_json::from_str(&text).ok())
+                    .unwrap_or_default();
+                let steps = (plan["steps"].as_array().into_iter().flatten())
+                    .filter_map(|found| {
+                        Some((
+                            found["name"].as_str()?.into(),
+                            found["type"].as_str()?.into(),
+                        ))
+                    })
+                    .collect();
+                kinds.insert(experiment.clone(), steps);
+            }
+            if let (Some(kind), Ok(output)) = (kinds[&experiment].get(&step), u64::try_from(output))
+            {
                 let kind = if kind == "judge" { "judge" } else { "draft" };
                 past.0.entry(kind.into()).or_default().push(output);
             }
@@ -721,6 +744,58 @@ mod tests {
             .lock()
             .query_row(sql, params![id], |r| r.get(0))
             .unwrap()
+    }
+
+    #[test]
+    fn past_output_tokens_reads_ended_experiments_calls_by_their_steps_type() {
+        let (_folder, store) = store();
+        let plan = json!({"question": "q", "steps": [
+            {"name": "draft", "type": "draft"}, {"name": "grade", "type": "judge"},
+            {"name": "check", "type": "custom"}]});
+        let usage = |output: Value| json!({"answer": {}, "usage": {"output_tokens": output}});
+        let mut ids = Vec::new();
+        for (status, outputs) in [("done", [10, 20, 30]), ("running", [40, 50, 60])] {
+            let draft = store.create(&new_id(), &plan).unwrap();
+            let id = draft.experiment_id;
+            store.start(&id, 1).unwrap();
+            for (step, output) in ["draft", "grade", "check"].into_iter().zip(outputs) {
+                let call = format!("{step}/i1/base");
+                let row = CallRow {
+                    call_id: &call,
+                    step,
+                    item_id: "i1",
+                    arm_id: Some("base"),
+                };
+                store
+                    .record_call(&id, &row, true, &usage(json!(output)), 5)
+                    .unwrap();
+            }
+            // Neither a call without usage, a failed call, nor a step the plan lacks counts.
+            for (call, succeeded, result) in [
+                ("draft/i2/base", true, json!({"answer": {}})),
+                ("draft/i3/base", false, usage(json!(99))),
+                ("gone/i1/base", true, usage(json!(99))),
+            ] {
+                let row = CallRow {
+                    call_id: call,
+                    step: call.split('/').next().unwrap(),
+                    item_id: "i",
+                    arm_id: None,
+                };
+                store.record_call(&id, &row, succeeded, &result, 5).unwrap();
+            }
+            if status == "done" {
+                store.finish(&id, &json!({})).unwrap();
+            }
+            ids.push(id);
+        }
+        let past = store.past_output_tokens().unwrap();
+        // The running experiment's calls don't count; a custom step counts as a draft.
+        let mut drafts = past.0["draft"].clone();
+        drafts.sort_unstable();
+        assert_eq!(drafts, [10, 30]);
+        assert_eq!(past.0["judge"], [20]);
+        assert_eq!(past.0.len(), 2);
     }
 
     #[test]

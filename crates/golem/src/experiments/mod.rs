@@ -62,8 +62,10 @@ pub fn check_placed(value: &Value, tools_placed: Option<bool>) -> Result<Checked
             .map(|kinds| matches!(kinds.get(&placement::Kind::Tool), Some(Some(_)))),
     };
     match placed {
-        // Tool-using calls on a provider don't use the Smol runtime.
+        // Tool-using calls on a provider don't use the Smol runtime, and a plan without them
+        // doesn't either, so neither reads the runtime document.
         Ok(true) => {}
+        Ok(false) if !plan.steps.iter().any(|step| step.tools) => {}
         Ok(false) => problems.extend(vm::check_runtime(&plan, vm::configured_runtime().as_ref())),
         Err(error) => problems.push(plan::problem("invalid_eevee_config", error)),
     }

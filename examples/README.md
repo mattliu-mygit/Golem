@@ -26,7 +26,7 @@ defaults.
 | --- | --- | --- | --- |
 | `schema_version` | `"1"` | `"1"` | The document's format; only `1` is read. |
 | `image` | an OCI reference ending `@sha256:<digest>` | required | The image each machine starts from: an OCI reference pinned by digest, or the path of a local `.smolmachine` file (a leading `~` is your home folder). |
-| `image_digest` | `sha256:` and 64 hex digits | required | The image's digest. For an OCI reference it must appear after its `@`; for a local file it must be the file's SHA-256 (`shasum -a 256 <file>`). |
+| `image_digest` | `sha256:` and 64 hex digits | required | The image's digest. For an OCI reference it must appear after its `@`; for a local file it must be the file's SHA-256 (`shasum -a 256 <file>`), which Golem's daemon checks when an experiment starts, before its first model call, rather than at each read of a plan. |
 | `timeout_seconds` | `1800` | required | How long one tool-using call may run, at least 1. |
 | `environment_overrides` | `HOME` `/root`, `PWD` `/workspace` | required | The guest's environment. It must set `HOME` and set `PWD` to `/workspace`; `PATH` defaults to `$HOME/.local/bin`, then `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`. |
 | `executables` | the programs the image installs | `[]` | The image's programs, each a bare name, each once. A tool-using step's provider, such as `devin`, must be listed, or the plan reports `provider_not_in_runtime`. |

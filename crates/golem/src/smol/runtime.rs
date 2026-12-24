@@ -16,6 +16,7 @@ static BARE_EXECUTABLE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._+-]*$").unwrap());
 
 /// `sha256:` and the hex SHA-256 of `bytes`.
+#[cfg(test)]
 fn content_digest(bytes: &[u8]) -> String {
     format!("sha256:{}", hex::encode(Sha256::digest(bytes)))
 }
@@ -51,7 +52,10 @@ fn expand(path: &Path) -> PathBuf {
 }
 
 impl SandboxRuntime {
-    /// Checks the document and resolves its paths (`SandboxRuntime` validation).
+    /// Checks the document and resolves its paths (`SandboxRuntime` validation). A local
+    /// image's digest isn't checked here, since that reads the whole image, hundreds of MB, and
+    /// every read of a draft's plan checks the document: [`SandboxRuntime::verify_image`] does,
+    /// when the daemon pins the plan before its first model call.
     pub fn validate(mut self) -> Result<SandboxRuntime, String> {
         if self.schema_version != "1" {
             return Err("schema_version must be 1".into());
@@ -68,10 +72,6 @@ impl SandboxRuntime {
         let local = expand(Path::new(&self.image));
         if local.is_file() {
             let local = local.canonicalize().map_err(|e| e.to_string())?;
-            let bytes = std::fs::read(&local).map_err(|e| e.to_string())?;
-            if content_digest(&bytes) != self.image_digest {
-                return Err("local Smol image does not match image_digest".into());
-            }
             self.image = local.to_string_lossy().into_owned();
         } else if !self.image.contains(&format!("@{}", self.image_digest)) {
             return Err("image must be a content-addressed OCI reference or local file".into());
@@ -95,6 +95,22 @@ impl SandboxRuntime {
             return Err("executables must be unique bare executable names".into());
         }
         Ok(self)
+    }
+
+    /// Checks that a local image (a file, which [`SandboxRuntime::validate`] resolved) has
+    /// `image_digest`, reading it through once; an OCI reference names its digest itself.
+    pub fn verify_image(&self) -> Result<(), String> {
+        let image = Path::new(&self.image);
+        if !image.is_file() {
+            return Ok(());
+        }
+        let mut file = std::fs::File::open(image).map_err(|e| format!("{}: {e}", self.image))?;
+        let mut hasher = Sha256::new();
+        std::io::copy(&mut file, &mut hasher).map_err(|e| format!("{}: {e}", self.image))?;
+        if format!("sha256:{}", hex::encode(hasher.finalize())) != self.image_digest {
+            return Err("local Smol image does not match image_digest".into());
+        }
+        Ok(())
     }
 
     pub fn guest_home(&self) -> &str {
@@ -160,7 +176,7 @@ mod tests {
     }
 
     #[test]
-    fn accepts_a_digest_verified_local_image() {
+    fn a_local_image_resolves_and_its_digest_is_verified_apart() {
         let dir = tempfile::tempdir().unwrap();
         let image = dir.path().join("agent.smolmachine");
         std::fs::write(&image, b"image bytes").unwrap();
@@ -173,8 +189,11 @@ mod tests {
             image.canonicalize().unwrap().to_string_lossy()
         );
         assert_eq!(runtime.memory_mib, 4096);
+        assert_eq!(runtime.verify_image(), Ok(()));
+        // Another digest loads, since loading doesn't read the image, but fails the check.
         doc["image_digest"] = json!(format!("sha256:{}", "b".repeat(64)));
-        assert!(parse(doc).unwrap_err().contains("does not match"));
+        let other = parse(doc).unwrap();
+        assert!(other.verify_image().unwrap_err().contains("does not match"));
     }
 
     #[test]

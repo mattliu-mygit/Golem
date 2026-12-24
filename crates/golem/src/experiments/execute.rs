@@ -386,8 +386,9 @@ fn execute(store: &ExperimentStore, id: &str, cancel: &AtomicBool) -> Result<(),
 }
 
 /// The sandbox runtime the plan's tool-using steps run in, none when it has none or they run on a
-/// provider (`tools_placed`), which ignores it; a missing or unusable runtime, or an image
-/// without a step's agent, fails the experiment.
+/// provider (`tools_placed`), which ignores it; a missing or unusable runtime, an image without a
+/// step's agent, or a local image whose digest isn't the document's, fails the experiment. The
+/// digest is checked here, before the first model call, rather than at each read of the plan.
 fn sandbox_runtime(plan: &Plan, tools_placed: bool) -> Result<Option<SandboxRuntime>, Stop> {
     if tools_placed || !plan.steps.iter().any(|step| step.tools) {
         return Ok(None);
@@ -400,7 +401,15 @@ fn sandbox_runtime(plan: &Plan, tools_placed: bool) -> Result<Option<SandboxRunt
             listed(&problems)
         )));
     }
-    Ok(configured.and_then(Result::ok))
+    let runtime = configured.and_then(Result::ok);
+    if let Some(runtime) = &runtime {
+        runtime.verify_image().map_err(|error| {
+            Stop::Failed(format!(
+                "The sandbox runtime tool-using steps run in is unusable: {error}"
+            ))
+        })?;
+    }
+    Ok(runtime)
 }
 
 /// What a pinned experiment runs: its checked plan, the sandbox runtime its tool-using steps run
