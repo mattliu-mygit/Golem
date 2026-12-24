@@ -127,6 +127,9 @@ and the same Ditto version in one pass, so each lockfile has one `eevee-os` and 
 - [`specs/DESIGN.md`](specs/DESIGN.md) — product purpose, parts, and boundaries
 - [`skills/hill-climb/SKILL.md`](skills/hill-climb/SKILL.md) — the workflow the
   chat's agent follows, with the plan format
+- [`skills/use-golem/SKILL.md`](skills/use-golem/SKILL.md) — for an agent outside the
+  chat: the CLI actions, what only the user confirms, settings, the daemon, and state; it can
+  be linked into `~/.agents/skills` or `~/.claude/skills`, as `hill-climb` can
 - `crates/golem/` — the binary: plugin actions (`main.rs`), the daemon
   (`daemon`), the run database (`db`), skill hill-climb experiments the daemon
   runs from a saved plan (`experiments/`, with cost estimates in

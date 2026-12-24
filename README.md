@@ -260,6 +260,11 @@ Golem copies each arm's skill folder into the experiment's `pinned-skills/`; a t
 machine reads that copy, `experiment-results` names each copy's SHA-256 in `skill_snapshots`, and a
 resumed experiment whose copy is gone fails rather than reading the live folder.
 
+Golem ships two skills for agents in `skills/`: [`hill-climb`](skills/hill-climb/SKILL.md), how to
+design, run, and read experiments, and [`use-golem`](skills/use-golem/SKILL.md), how to drive
+Golem's chats, experiments, settings, and daemon from the command line and what only you confirm.
+Link either folder into `~/.agents/skills` or `~/.claude/skills` so agents outside the chat load it.
+
 ### Export experiments as OpenTelemetry traces
 
 Golem can send each finished experiment (done, failed, or cancelled) to any OTLP backend, such as

@@ -1,6 +1,6 @@
 ---
 name: hill-climb
-description: Improve a skill by testing variants against the user's real past answers with Golem experiments. Use when asked to hill-climb a skill, or to make agents write or act more like the user, from their GitHub, Slack, or agent history.
+description: Use when asked to hill-climb a skill, to make agents write or act more like the user from their GitHub, Slack, or agent history, or to compare skill variants or judge models with Golem experiments.
 ---
 
 # Hill-climb a skill with Golem
