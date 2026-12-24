@@ -44,7 +44,7 @@ eevee-chat = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "55bdc
 eevee-os = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "55bdc873df69f3f07566a70d1b1d457cc9549ef6" }
 # The plugin side of Prompting Time's contract (confirm actions, status format 2, the settings
 # file checked against its schema, its schemas), pinned at a commit whose eevee-os is the rev above.
-prompting-time-plugin = { git = "https://github.com/mattliu-mygit/prompting-time", rev = "4eddc6e906253eb1f6f182d0b6e4786aa2dc7642" }
+prompting-time-plugin = { git = "https://github.com/mattliu-mygit/prompting-time", rev = "c8d42f8391e4cf30bccdf1f5e71063ed021c3409" }
 
 [dev-dependencies]
 # eevee's stand-in CLIs (`eevee::fake`), which the chat tests run as the agents.

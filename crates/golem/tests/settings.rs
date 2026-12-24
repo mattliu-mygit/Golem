@@ -112,10 +112,6 @@ fn save_settings_refuses_what_does_not_fit_and_keeps_the_saved_file() {
             "chat_harness_command: \"my-agent\" is not of type \"array\"",
         ),
         (
-            json!({"run_db": null}),
-            "run_db: null is not of type \"string\"",
-        ),
-        (
             json!({"chat_harness": "custom"}),
             "chat_harness_command must be",
         ),
