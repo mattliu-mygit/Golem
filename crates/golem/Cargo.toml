@@ -1,6 +1,6 @@
 [package]
 name = "golem"
-version = "0.3.0"
+version = "0.4.0"
 description = "Golem's single binary: the Prompting Time plugin actions bin/golem runs, and the daemon bin/golem-run starts."
 edition.workspace = true
 license.workspace = true
