@@ -8,7 +8,8 @@
 //! - One daemon per state folder: it holds `<state>/run.lock`, Prompting Time's run lock
 //!   (`prompting_time_plugin::run_lock`: its process ID in `run.lock/pid`; a lock whose process
 //!   is gone or no longer runs golem-run is stale and taken over), and one per run database: an
-//!   exclusive lock on `<db>.daemon-lock`, which the OS drops even on SIGKILL.
+//!   exclusive lock on `<db>.daemon-lock`, which the OS drops even on SIGKILL. Its chat host
+//!   holds eevee-chat's host lock for the chats, `<db>.chat-host` (`ChatStore::host_lock`).
 //! - At start, experiments an earlier daemon claimed go back to the queue: each of their calls is
 //!   recorded as it ends, so only the calls that hadn't succeeded run again. A chat turn an
 //!   earlier daemon ran ends with a note, since its agent stopped with it, and a chat it was
@@ -32,6 +33,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use eevee_chat::Host;
+use eevee_chat::host::{self, Until};
 use prompting_time_plugin::RUN_LOCK;
 use prompting_time_plugin::run_lock::{self, Taken};
 use rusqlite::Connection;
@@ -187,11 +189,15 @@ fn start_chats(chats: Arc<ChatStore>) -> Flight {
     let cancel = Arc::new(AtomicBool::new(false));
     let stop = cancel.clone();
     let handle = std::thread::spawn(move || {
-        let host = Host {
+        let config = Host {
             concurrency: chat::spec::CONCURRENCY,
             ..Host::default()
         };
-        if let Err(error) = eevee_chat::host::run(&*chats, &chat::spec::Golem, &host, &stop) {
+        // The daemon lock keeps every other daemon off this database, and only the daemon
+        // hosts, so the host lock is free: `Hosted::Elsewhere` comes only from a stop that
+        // arrived before it was taken, and needs nothing done.
+        let hosted = host::run(&*chats, &chat::spec::Golem, &config, Until::Stopped, &stop);
+        if let Err(error) = hosted {
             eprintln!("golem daemon: chats stopped: {error}");
         }
     });

@@ -96,7 +96,7 @@ const VIEW_GUIDE: &str = include_str!("view_guide.md");
 /// The daemon's variables the agent doesn't get.
 const WITHHELD: [&str; 3] = ["ACP_BACKEND", "WINDSURF_EXT_HOST_PID", "HOME"];
 /// What SQLite and the daemon keep beside the run database.
-const DB_SUFFIXES: [&str; 5] = ["", "-wal", "-shm", "-journal", ".daemon-lock"];
+const DB_SUFFIXES: [&str; 6] = ["", "-wal", "-shm", "-journal", ".daemon-lock", ".chat-host"];
 
 /// The level the `chat_level` setting chooses: full when it is missing.
 pub fn chosen_level(settings: &Value) -> Result<Level, String> {

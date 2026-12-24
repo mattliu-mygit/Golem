@@ -260,6 +260,8 @@ pub struct ChatStore {
     /// A connection of its own for `PRAGMA data_version`, which moves whenever another
     /// connection commits, `connection` included.
     watcher: Mutex<Connection>,
+    /// `<db>.chat-host`, which the process hosting the chats locks (`Store::host_lock`).
+    host_lock: PathBuf,
 }
 
 impl ChatStore {
@@ -277,6 +279,9 @@ impl ChatStore {
         Ok(ChatStore {
             connection: Mutex::new(connection),
             watcher: Mutex::new(open()?),
+            // Not `<db>.daemon-lock`: the daemon holds that one, and it hosts the chats, so a
+            // second lock on it from the same process would never be granted.
+            host_lock: PathBuf::from(format!("{}.chat-host", path.display())),
         })
     }
 
@@ -732,6 +737,10 @@ impl Store for ChatStore {
             .query_row("PRAGMA data_version", [], |row| row.get(0))
             .map_err(failed)?;
         Ok(version as u64)
+    }
+
+    fn host_lock(&self) -> PathBuf {
+        self.host_lock.clone()
     }
 }
 

@@ -685,6 +685,7 @@ fn a_devin_chat_runs_in_bypass_mode_with_golems_deny_list_by_default_and_warns_o
         format!("Write({state}/settings.json)"),
         format!("Write({state}/chats/**)"),
         format!("Write({}.daemon-lock)", world.plugin.db().display()),
+        format!("Write({}.chat-host)", world.plugin.db().display()),
     ] {
         assert!(deny.contains(&rule), "no {rule} in {deny:#?}");
     }
