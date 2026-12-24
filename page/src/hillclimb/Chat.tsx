@@ -90,7 +90,7 @@ export function ChatPage(props: { store: PageStore; chatId: string }) {
  * message, or starts a chat on another AI; beside it Ditto's context ring shows how full the
  * agent's context is, and its popover the last turn's and the chat's tokens and the size the agent
  * compacts at, which chat-choose sets as the choice's `context_budget`. A chat that keeps no choice
- * (cursor, a custom command, or one from before) has no picker and no Compacts at.
+ * (cursor or a custom command) has no picker and no Compacts at.
  */
 function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
   const chat = () => props.chat;

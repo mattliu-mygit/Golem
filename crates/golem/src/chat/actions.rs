@@ -53,8 +53,7 @@ fn harness_name(setting: &Value) -> String {
 }
 
 /// The level a chat's agent runs at, `full` or `ask`, as its chip shows and changes it: the
-/// chat's own. None on a harness the level doesn't change (codex, cursor, a custom command), and
-/// for a chat made before chats kept a level, which runs at `chat_level`.
+/// chat's own. None on a harness the level doesn't change (codex, cursor, a custom command).
 fn level_of(setting: &Value) -> Option<&'static str> {
     let harness = Harness::from_setting(setting).ok()?;
     let level = own_level(setting).ok().flatten()?;
@@ -63,7 +62,7 @@ fn level_of(setting: &Value) -> Option<&'static str> {
 
 /// `chat-read`, which every other chat action prints too: the chat's id, when it was made, its
 /// harness, its choice of AI, model, effort, and context budget (none for a chat that keeps no
-/// choice: cursor, a custom command, or one made before chats kept one), the level its agent
+/// choice: cursor or a custom command), the level its agent
 /// runs at, the experiments its agent created, newest first, and the chat in eevee-chat's
 /// format, which the page's AgentChat draws.
 // Prints every item; if long chats near the 8 MiB Prompting Time passes to a page, print only
@@ -199,12 +198,6 @@ fn level_request(store: &ChatStore, chat: &ChatId, level: Level) -> Result<Strin
              cursor and a custom command ask.",
             listed.id,
             harness.name()
-        )));
-    }
-    if level_of(&listed.harness).is_none() {
-        return Err(refused(format!(
-            "Chat {} was made before chats kept a level; it runs at chat_level, in Settings.",
-            listed.id
         )));
     }
     let does = match level {

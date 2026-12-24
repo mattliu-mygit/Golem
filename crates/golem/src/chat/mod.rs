@@ -911,10 +911,15 @@ mod tests {
     #[test]
     fn a_delete_removes_an_unheld_chat_now_and_has_the_host_delete_a_held_one() {
         let (_folder, store) = store();
-        let idle = store.create(json!("devin"), None).unwrap();
+        let idle = store
+            .create(json!({"ai": "devin", "level": "full"}), None)
+            .unwrap();
         store.link_experiment(&idle, "exp-a").unwrap();
         let held = store
-            .create(json!("devin"), Some("Golem chat".into()))
+            .create(
+                json!({"ai": "devin", "level": "full"}),
+                Some("Golem chat".into()),
+            )
             .unwrap();
         store.link_experiment(&held, "exp-b").unwrap();
         actions::send(&store, &held, "Hi").unwrap();
@@ -985,7 +990,9 @@ mod tests {
     #[test]
     fn a_new_host_deletes_a_chat_a_stopped_one_was_deleting() {
         let (_folder, store) = store();
-        let chat = store.create(json!("devin"), None).unwrap();
+        let chat = store
+            .create(json!({"ai": "devin", "level": "full"}), None)
+            .unwrap();
         actions::send(&store, &chat, "Hi").unwrap();
         assert!(store.claim(&chat, &HostId::new().unwrap()).unwrap());
         store.delete(&chat).unwrap();
@@ -999,7 +1006,9 @@ mod tests {
     #[test]
     fn experiments_link_only_to_a_chat_that_exists_newest_first() {
         let (_folder, store) = store();
-        let chat = store.create(json!("devin"), None).unwrap();
+        let chat = store
+            .create(json!({"ai": "devin", "level": "full"}), None)
+            .unwrap();
         assert!(store.link_experiment(&chat, "exp-a").unwrap());
         assert!(store.link_experiment(&chat, "exp-b").unwrap());
         assert!(

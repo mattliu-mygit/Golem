@@ -39,7 +39,7 @@ pub struct ChatResponse {
     pub experiments: Vec<String>,
     pub harness: String,
     /// The chat's AI, model, effort, and context budget, which the picker changes; null for a
-    /// chat that keeps none (cursor, a custom command, or one from before).
+    /// chat that keeps none (cursor or a custom command).
     #[ts(type = "AgentChoice | null")]
     pub choice: Option<eevee_chat::choice::Choice>,
     /// The level its agent runs at; null on a harness the level doesn't change.
@@ -731,7 +731,12 @@ mod tests {
         use serde_json::json;
         let folder = tempfile::tempdir().unwrap();
         let store = ChatStore::open(&folder.path().join("runs.db")).unwrap();
-        let chat = eevee_chat::actions::new_chat(&store, json!("devin"), Some("A chat")).unwrap();
+        let chat = eevee_chat::actions::new_chat(
+            &store,
+            json!({"ai": "devin", "level": "full"}),
+            Some("A chat"),
+        )
+        .unwrap();
         eevee_chat::actions::send(&store, &chat, "Make my reviews shorter").unwrap();
         store.link_experiment(&chat, "exp-1").unwrap();
         // A message sent while the turn waits goes to the queue.

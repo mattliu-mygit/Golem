@@ -10,7 +10,7 @@ export type ChatListResponse = { chats: Array<ChatCardResponse>, format: 1, };
 export type ChatResponse = { chat_id: string, created_at: string, experiments: Array<string>, harness: string, 
 /**
  * The chat's AI, model, effort, and context budget, which the picker changes; null for a
- * chat that keeps none (cursor, a custom command, or one from before).
+ * chat that keeps none (cursor or a custom command).
  */
 choice: AgentChoice | null, 
 /**

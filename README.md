@@ -128,8 +128,7 @@ without asking on every agent, and read-only commands such as `ls`, `git status`
 `gh pr view` run without asking on devin and claude. A new devin or claude chat keeps the
 setting as its own level. Saving Ask, in Settings or with the chip in a chat's composer, makes
 every chat ask from its next message; saving Full in Settings changes only new chats, and the
-chip takes its own chat to Full after Prompting Time asks you to confirm. A chat made before chats kept a level runs at the setting when its agent
-next starts.
+chip takes its own chat to Full after Prompting Time asks you to confirm.
 
 The devin and claude agents are refused, at every level; a codex chat isn't, and cursor and a
 custom agent ask before any of it:
