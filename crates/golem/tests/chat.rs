@@ -21,6 +21,7 @@ use std::process::Child;
 use std::time::{Duration, Instant};
 
 use common::Plugin;
+use prompting_time_plugin::confirm::TEST_CONFIRM_VAR;
 use serde_json::{Value, json};
 
 /// The stand-in for macOS's `security` every daemon here finds first, so no chat reads the user's
@@ -945,6 +946,41 @@ fn deleting_an_idle_chat_confirms_first_removes_its_rows_and_folder_and_keeps_it
             .run(&["chat-delete", "--item", &id, "--print"])
             .code,
         1
+    );
+}
+
+#[test]
+fn a_confirmed_action_run_from_a_shell_rather_than_prompting_time_is_refused() {
+    let world = World::new(json!({}));
+    let id = world.new_chat();
+    world.send(&id, "Hello");
+    let rows = chat_rows(&world, &id);
+    let (_, fingerprint) = print_delete(&world, &id);
+
+    // The harness stands in for Prompting Time with the test variable; an agent's shell, which
+    // isn't Prompting Time and carries no EEVEE_CHAT_AGENT, has neither.
+    let mut shell = world.plugin.command(
+        &["chat-delete", "--item", &id, "--expect", &fingerprint],
+        &[],
+    );
+    shell.env_remove(TEST_CONFIRM_VAR);
+    let refused = common::ran(shell.output_locked().unwrap());
+    assert_eq!(refused.code, 1, "{}", refused.err);
+    assert!(
+        refused
+            .err
+            .contains("only Prompting Time's confirmation runs this; nothing ran"),
+        "{}",
+        refused.err
+    );
+    assert_eq!(chat_rows(&world, &id), rows);
+    assert!(world.folder(&id).is_dir());
+    assert!(
+        world
+            .plugin
+            .state()
+            .join("chat-delete-request.json")
+            .exists()
     );
 }
 

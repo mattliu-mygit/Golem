@@ -13,8 +13,12 @@
 //! gets Golem's actions as tools (`chat::tools`), and no confirmed action is one; its shell could
 //! still run `golem`, so `--expect` is refused in a process an agent eevee-chat started (its host
 //! marks every session's environment with `EEVEE_CHAT_AGENT`), and the agent asks the user to
-//! press Start, Resume, or Install on the page. That stops an agent that tries by mistake or
-//! because a text it read told it to; one that unsets the variable first isn't stopped by it.
+//! press Start, Resume, or Install on the page. `--expect` is also refused unless the process's
+//! parent is Prompting Time (the crate checks its code signature on a Mac and the server binary on
+//! Linux), which refuses an agent started from a terminal, which carries no `EEVEE_CHAT_AGENT`;
+//! `bin/golem` `exec`s the binary so that Prompting Time stays its parent. These stop an agent
+//! that tries by mistake or because a text it read told it to, not one set on getting around
+//! them: it runs as the user, so it could build Golem without the checks.
 
 use std::path::Path;
 
@@ -38,11 +42,12 @@ pub fn confirmed(action: &str, text: &str, mode: &Mode) -> Result<bool> {
         Ok(Outcome::Printed) => Ok(false),
         Ok(Outcome::Confirmed) => Ok(true),
         Err(Refusal::Changed) => Err(Failure::RequestChanged(Refusal::Changed.to_string())),
-        Err(Refusal::StartedByAgent) => Err(refused(format!(
-            "{}. Ask the user to do it on Golem's page, such as Start, Resume, or Install on the \
-             experiment, where Prompting Time asks them to confirm.",
-            Refusal::StartedByAgent
-        ))),
+        Err(refusal @ (Refusal::StartedByAgent | Refusal::NotFromPromptingTime)) => {
+            Err(refused(format!(
+                "{refusal}. Ask the user to do it on Golem's page, such as Start, Resume, or \
+                 Install on the experiment, where Prompting Time asks them to confirm."
+            )))
+        }
         Err(refusal) => Err(refused(refusal.to_string())),
     }
 }

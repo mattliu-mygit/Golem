@@ -241,7 +241,7 @@ Ditto's chart guide, and the actions as its tools, so asking there is the easies
 bin/golem experiment-new --question "Do labeled examples help drafts reach my point?"
 # write data/items, data/answers, data/split.json and skills/<arm>/SKILL.md in the printed folder
 bin/golem experiment-plan --item <id> --revision <plan_revision> '<plan JSON>'
-bin/golem experiment-start --item <id> --revision <plan_revision> --print   # then --expect <fingerprint>
+bin/golem experiment-start --item <id> --revision <plan_revision> --print   # then the user confirms Start on the page
 bin/golem experiment-status --item <id>
 bin/golem experiment-results --item <id>
 ```

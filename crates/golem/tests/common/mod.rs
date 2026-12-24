@@ -3,6 +3,7 @@
 #![allow(dead_code)]
 
 use eevee_os::spawn::Spawn;
+use prompting_time_plugin::confirm::TEST_CONFIRM_VAR;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -98,7 +99,9 @@ impl Plugin {
         ran(child.wait_with_output().unwrap())
     }
 
-    /// The binary with the test's state folder, home, and run database, not started yet.
+    /// The binary with the test's state folder, home, and run database, not started yet. It runs
+    /// with [`TEST_CONFIRM_VAR`] set, as if Prompting Time had started it, so a confirmed action's
+    /// `--expect` runs; a test that checks the refusal from a shell removes it.
     pub fn command(&self, args: &[&str], env: &[(&str, &str)]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_golem"));
         command
@@ -110,6 +113,7 @@ impl Plugin {
             .env("XDG_CACHE_HOME", self.folder.path().join("cache"))
             .env("GOLEM_RUN_DB", self.db())
             .env("TZ", "UTC")
+            .env(TEST_CONFIRM_VAR, "1")
             .envs(env.iter().copied())
             .stdin(std::process::Stdio::null());
         command

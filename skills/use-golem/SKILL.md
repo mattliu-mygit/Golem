@@ -22,8 +22,9 @@ action of the same name with dashes, such as `experiment_plan` and `bin/golem ex
   `--print`, which saves the request in the state folder and prints the file's path and
   `fingerprint: <64 hex digits>`; it runs nothing. Then ask the user to press Start, Resume,
   Install, or the chat's buttons on Golem's page, where Prompting Time shows the request and asks
-  them to confirm. Never run `--expect` yourself. In a process a Golem chat started
-  (`EEVEE_CHAT_AGENT` set), `--expect` refuses with exit 1.
+  them to confirm. Never run `--expect` yourself: it runs only when Prompting Time runs it after
+  the user confirms, and from your shell it refuses with exit 1 ("only Prompting Time's
+  confirmation runs this; nothing ran", or "an agent started this" in a Golem chat).
 - **Never edit Golem's state by hand.** The run database (`runs.db` and its `-wal`, `-shm`, and
   lock files), `settings.json`, and the `*-request.json` files are written by actions and the
   daemon only. Change settings with `save-settings`, and experiments and chats with their actions.
