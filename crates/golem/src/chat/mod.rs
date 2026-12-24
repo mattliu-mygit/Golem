@@ -216,14 +216,20 @@ fn not_found(chat: &ChatId) -> Error {
     Error::not_found(format!("There is no chat {id}."))
 }
 
-fn status_of(column: &str) -> Status {
-    match column {
+/// The status a `chats.status` column holds, as `column_of` writes it.
+fn status_of(column: &str) -> eevee_chat::Result<Status> {
+    Ok(match column {
+        "idle" => Status::Idle,
         "waiting" => Status::Waiting,
         "running" => Status::Running,
         "needs_you" => Status::NeedsYou,
         "cancelling" => Status::Stopping,
-        _ => Status::Idle,
-    }
+        other => {
+            return Err(Error::failed(format!(
+                "a chat's status is {other:?}, which Golem doesn't write"
+            )));
+        }
+    })
 }
 
 fn column_of(status: Status) -> eevee_chat::Result<&'static str> {
@@ -344,7 +350,7 @@ impl ChatStore {
             head: Head {
                 settings: serde_json::from_str(&settings).unwrap_or(Value::Null),
                 context: extra.context,
-                status: status_of(&status),
+                status: status_of(&status)?,
                 claim: claim.map(host_of),
                 session_id,
                 workdir: extra.workdir,
@@ -744,15 +750,24 @@ impl ChatStore {
             .map_err(failed)?;
         let rows = statement
             .query_map([], |row| {
-                Ok(Listed {
-                    id: row.get(0)?,
-                    created_at: row.get(1)?,
-                    harness: serde_json::from_str(&row.get::<_, String>(2)?).unwrap_or(Value::Null),
-                    status: status_of(&row.get::<_, String>(3)?),
-                })
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
             })
             .map_err(failed)?;
-        rows.collect::<rusqlite::Result<_>>().map_err(failed)
+        rows.map(|row| {
+            let (id, created_at, harness, status) = row.map_err(failed)?;
+            Ok(Listed {
+                id,
+                created_at,
+                harness: serde_json::from_str(&harness).unwrap_or(Value::Null),
+                status: status_of(&status)?,
+            })
+        })
+        .collect()
     }
 
     /// The chat as the page lists it, unless there is none or it is being deleted.
@@ -980,6 +995,23 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM chat_items", [], |row| row.get(0))
             .unwrap();
         assert_eq!(rows, 0);
+    }
+
+    /// A status Golem doesn't write, such as `deleting`, which an older Golem marked chats with
+    /// and the cut-over finished, fails the read rather than reading as idle.
+    #[test]
+    fn a_status_golem_doesnt_write_fails_the_read() {
+        let (_folder, store) = store();
+        let chat = store
+            .create(json!({"ai": "devin", "level": "full"}), None)
+            .unwrap();
+        store
+            .lock()
+            .execute("UPDATE chats SET status = 'deleting'", [])
+            .unwrap();
+        let error = store.read(&chat).unwrap_err();
+        assert!(error.message.contains("\"deleting\""), "{}", error.message);
+        assert!(store.newest_first().is_err());
     }
 
     #[test]
