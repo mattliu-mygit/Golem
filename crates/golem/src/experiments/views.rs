@@ -9,9 +9,9 @@
 //! study (`gallery/study-fixtures.ts`), which draws them compact in a side panel and full when
 //! maximized. Golem computes every statistic, including
 //! rank ranges and tones per metric; Ditto only draws them. An agent attaches other views with
-//! `experiment-view-add`, which checks the envelope and saves them in the experiment's folder as
-//! `views.json`; the page gets them without `metrics` saved on a kind Ditto refuses them on
-//! (`repaired`). Ditto checks each kind's data when it draws it, and the page's tests run the
+//! `experiment-view-add`, which checks the envelope, refusing `metrics` on a kind Ditto refuses
+//! them on, and saves them in the experiment's folder as `views.json`. Ditto checks each kind's
+//! data when it draws it, and the page's tests run the
 //! views Golem builds through Ditto's validator (`page/src/hillclimb/golem-views.gen.json`).
 //! The answer per question (`answers`) comes first; its sections, outcome bars, items, numbered
 //! matrix with counts, and colored leader need Ditto 0.6.0. Version 2 needs Ditto 0.3.0; the options the built views use (`highlight`, a dist's `stack`,

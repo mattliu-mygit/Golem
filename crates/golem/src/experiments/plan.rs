@@ -103,8 +103,8 @@ pub struct Plan {
     #[serde(default)]
     pub compare: Option<Compare>,
     /// Where the items came from, in words, such as "your review comments on acme/api pull
-    /// requests"; the result's "What we tested" says it. Plans saved before it existed have none,
-    /// and the result says it is not recorded.
+    /// requests"; the result's "What we tested" says it, or that it is not recorded when the plan
+    /// leaves it out.
     #[serde(default)]
     pub data_source: Option<String>,
 }
@@ -1092,8 +1092,7 @@ mod tests {
         assert_eq!(codes(&valid()), Vec::<&str>::new());
     }
 
-    /// Where the items came from and how each arm was made are optional one-line words, so plans
-    /// saved before they existed still load.
+    /// Where the items came from and how each arm was made are optional one-line words.
     #[test]
     fn the_data_source_and_arm_descriptions_are_one_line_when_given() {
         let described = with(&[
