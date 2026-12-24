@@ -127,6 +127,24 @@ fn unreadable_saved_settings_stop_every_action() {
     assert!(refused.err.contains("is not readable JSON"));
 }
 
+/// Only a missing file gives the defaults: a settings file that is there but can't be read, here
+/// a link to itself, stops the action instead of running on a default run database.
+#[test]
+fn a_settings_file_that_cannot_be_read_stops_every_action() {
+    let plugin = Plugin::new();
+    std::fs::create_dir_all(plugin.state()).unwrap();
+    std::os::unix::fs::symlink("settings.json", plugin.state().join("settings.json")).unwrap();
+    for action in ["get-settings", "status"] {
+        let refused = plugin.run(&[action]);
+        assert_eq!(refused.code, 2, "{action}: {}", refused.out);
+        assert!(
+            refused.err.contains("settings.json is not readable:"),
+            "{action}: {}",
+            refused.err
+        );
+    }
+}
+
 #[test]
 fn the_state_folder_needs_home_and_ignores_a_relative_xdg_state_home() {
     let plugin = Plugin::new();

@@ -31,15 +31,21 @@ fn strip(text: &str) -> String {
 pub fn load() -> Result<Value> {
     let path = state_dir().join("settings.json");
     let settings = defaults();
-    if !path.exists() {
-        return Ok(settings);
-    }
-    let saved: Value = std::fs::read_to_string(&path)
-        .map_err(|error| error.to_string())
-        .and_then(|text| serde_json::from_str(&text).map_err(|error| error.to_string()))
-        .map_err(|error| {
-            configuration(format!("{} is not readable JSON: {error}", path.display()))
-        })?;
+    // Only a missing file means nothing is saved; one Golem can't read stops the action rather
+    // than running on the defaults, a different run database among them.
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(settings),
+        Err(error) => {
+            return Err(configuration(format!(
+                "{} is not readable: {error}",
+                path.display()
+            )));
+        }
+    };
+    let saved: Value = serde_json::from_str(&text).map_err(|error| {
+        configuration(format!("{} is not readable JSON: {error}", path.display()))
+    })?;
     merge(settings, &saved, &path.display().to_string())
 }
 
