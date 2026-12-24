@@ -8,6 +8,7 @@
 
 mod common;
 
+use eevee_os::spawn::Spawn;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -95,7 +96,7 @@ fn daemon(plugin: &Plugin, env: &[(&str, &str)], log: &Path) -> Daemon {
         plugin
             .command(&["daemon"], env)
             .stderr(std::fs::File::create(log).unwrap())
-            .spawn()
+            .spawn_locked()
             .unwrap(),
     )
 }

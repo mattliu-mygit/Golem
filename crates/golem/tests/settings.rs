@@ -3,6 +3,7 @@
 mod common;
 
 use common::*;
+use eevee_os::spawn::Spawn;
 use serde_json::json;
 
 #[test]
@@ -134,7 +135,7 @@ fn the_state_folder_needs_home_and_ignores_a_relative_xdg_state_home() {
         .command(&["save-settings", r#"{"otel_export": "on"}"#], &[])
         .env("XDG_STATE_HOME", "relative/state")
         .current_dir(plugin.folder.path())
-        .output()
+        .output_locked()
         .unwrap();
     assert_eq!(saved.status.code(), Some(0), "{saved:?}");
     let home_state = plugin.folder.path().join("home/.local/state/golem");
@@ -145,7 +146,7 @@ fn the_state_folder_needs_home_and_ignores_a_relative_xdg_state_home() {
         .command(&["get-settings"], &[])
         .env_remove("HOME")
         .env_remove("XDG_STATE_HOME")
-        .output()
+        .output_locked()
         .unwrap());
     assert_eq!(refused.code, 2, "{}", refused.err);
     assert!(refused.err.contains("HOME is not set"), "{}", refused.err);
@@ -157,7 +158,7 @@ fn without_a_run_db_setting_or_variable_the_run_database_is_in_the_state_folder(
     let made = ran(plugin
         .command(&["experiment-new", "--question", "Where?"], &[])
         .env_remove("GOLEM_RUN_DB")
-        .output()
+        .output_locked()
         .unwrap());
     assert_eq!(made.code, 0, "{}", made.err);
     assert!(plugin.state().join("runs.db").is_file());

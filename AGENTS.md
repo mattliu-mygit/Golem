@@ -274,6 +274,11 @@ Commands exit 2 on a configuration error and 1 on any other error.
 
 ## Code conventions
 
+- Every child process, tests' included, starts under eevee-os's spawn lock
+  (`eevee_os::spawn::Spawn`'s `spawn_locked`, `output_locked`, `status_locked`), which eevee
+  takes for the agents it starts in the same process; otherwise a child can inherit another's
+  pipes on macOS and keep its reader waiting. `clippy.toml` refuses std's own `spawn`,
+  `output`, and `status`.
 - A local CLI provider is one `Provider` variant in `crates/eval/src/judges/cli.rs`
   holding its retries and answer parsing. Draft and judge calls run each attempt through
   eevee (`eevee::once::run_once`, level `none`, `settings: none`), which owns the CLI's

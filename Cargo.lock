@@ -723,6 +723,7 @@ name = "golem-eval"
 version = "0.4.0"
 dependencies = [
  "eevee",
+ "eevee-os",
  "eevee-sandbox",
  "fancy-regex 0.14.0",
  "hex",

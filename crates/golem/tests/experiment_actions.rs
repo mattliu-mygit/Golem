@@ -5,6 +5,7 @@
 
 mod common;
 
+use eevee_os::spawn::Spawn;
 use std::path::{Path, PathBuf};
 
 use common::Plugin;
@@ -402,7 +403,7 @@ fn skill_install_backs_up_the_skill_then_writes_the_tested_skill_and_can_be_undo
     let undo = installed["undo"].as_str().unwrap();
     let status = std::process::Command::new("/bin/sh")
         .args(["-c", undo])
-        .status()
+        .status_locked()
         .unwrap();
     assert!(status.success());
     assert_eq!(read(skills.join("voice/SKILL.md")), "EDITED\n");

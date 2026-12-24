@@ -30,6 +30,7 @@ use crate::providers::{DETAIL_LIMIT, check_providers, current_sign_in, title, wh
 use crate::state::state_dir;
 use crate::text::{one_line, py_isspace, py_splitlines, py_strip};
 use eevee_os::fs::write_atomic;
+use eevee_os::spawn::Spawn;
 
 pub const PROVIDERS: [&str; 3] = ["claude", "codex", "devin"];
 /// Codex's device code lasts 15 minutes; a browser sign-in normally takes under one. The
@@ -191,7 +192,12 @@ pub fn sign_in(provider: &str, device_auth: bool) -> Result<Value> {
         "message": null,
     });
     write_state(&state)?;
-    let (reader, writer) = std::io::pipe()?;
+    // On macOS std makes a pipe close-on-exec only after making it; under the spawn lock no
+    // other child starts in between and inherits it.
+    let (reader, writer) = {
+        let _spawning = eevee_os::spawn::lock();
+        std::io::pipe()?
+    };
     let mut child = Command::new(&program)
         .args(&argv[1..])
         .env("WEAVE_AGENT_ADAPTER_DISABLE", "1")
@@ -200,7 +206,7 @@ pub fn sign_in(provider: &str, device_auth: bool) -> Result<Value> {
         .stdout(writer.try_clone()?)
         .stderr(writer)
         .process_group(0)
-        .spawn()?;
+        .spawn_locked()?;
     let mut stdin = child.stdin.take();
     let output = Arc::new(Mutex::new(String::new()));
     let collected = Arc::clone(&output);

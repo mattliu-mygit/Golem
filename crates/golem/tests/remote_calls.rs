@@ -8,6 +8,7 @@
 
 mod common;
 
+use eevee_os::spawn::Spawn;
 use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::time::{Duration, Instant};
@@ -210,7 +211,7 @@ impl World {
             .plugin
             .command(&["daemon"], &env)
             .stderr(std::process::Stdio::null())
-            .spawn()
+            .spawn_locked()
             .unwrap();
         self.daemons.borrow_mut().push(child.id());
         child
@@ -355,7 +356,7 @@ impl World {
             .arg("-xOJf")
             .arg(&archive)
             .arg(format!("./transcripts/draft/i1/{arm}/a1-1.json"))
-            .output()
+            .output_locked()
             .unwrap();
         assert!(
             output.status.success(),

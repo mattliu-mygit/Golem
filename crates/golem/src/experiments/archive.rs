@@ -321,6 +321,7 @@ fn unpack(path: &Path, into: &Path) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::experiments::store::{CallRow, new_id};
+    use eevee_os::spawn::Spawn;
     use serde_json::{Value, json};
 
     /// A state folder and store holding one experiment whose plan names a dataset outside its
@@ -413,7 +414,7 @@ mod tests {
     fn tar(args: &[&str]) -> String {
         let done = std::process::Command::new("/usr/bin/tar")
             .args(args)
-            .output()
+            .output_locked()
             .unwrap();
         assert!(
             done.status.success(),

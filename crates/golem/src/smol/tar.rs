@@ -237,6 +237,7 @@ pub fn read(archive: &[u8], limits: &Limits) -> Result<Vec<File>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eevee_os::spawn::Spawn;
 
     const LIMITS: Limits = Limits {
         files: 100,
@@ -299,7 +300,7 @@ mod tests {
                 root.to_str().unwrap(),
                 ".",
             ])
-            .status()
+            .status_locked()
             .unwrap();
         assert!(made.success());
         let mut files = read(&std::fs::read(&archive).unwrap(), &LIMITS).unwrap();
@@ -319,7 +320,7 @@ mod tests {
                 root.to_str().unwrap(),
                 ".",
             ])
-            .status()
+            .status_locked()
             .unwrap();
         assert!(made.success());
         let error = read(&std::fs::read(&archive).unwrap(), &LIMITS).unwrap_err();

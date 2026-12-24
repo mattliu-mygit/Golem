@@ -6,6 +6,7 @@
 
 mod common;
 
+use eevee_os::spawn::Spawn;
 use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::time::{Duration, Instant};
@@ -185,7 +186,7 @@ impl World {
             .plugin
             .command(&["daemon"], &env)
             .stderr(std::process::Stdio::null())
-            .spawn()
+            .spawn_locked()
             .unwrap();
         self.daemons.borrow_mut().push(child.id());
         child
@@ -871,7 +872,7 @@ fn an_ended_experiment_is_archived_with_each_draft_runs_transcript_and_no_loose_
     let listed = std::process::Command::new("/usr/bin/tar")
         .arg("-tJf")
         .arg(&archive)
-        .output()
+        .output_locked()
         .unwrap();
     let members = String::from_utf8(listed.stdout).unwrap();
     for item in ["i1", "i2", "i3"] {
@@ -936,7 +937,7 @@ fn a_plan_whose_dataset_starts_with_a_tilde_is_archived_with_that_dataset() {
     let listed = std::process::Command::new("/usr/bin/tar")
         .arg("-tJf")
         .arg(&archive)
-        .output()
+        .output_locked()
         .unwrap();
     let members = String::from_utf8(listed.stdout).unwrap();
     assert!(
@@ -1305,7 +1306,7 @@ fn archived_record(world: &World) -> Value {
         .arg("-xOJf")
         .arg(&archive)
         .arg("./experiment.json")
-        .output()
+        .output_locked()
         .unwrap();
     serde_json::from_slice(&out.stdout).unwrap()
 }
@@ -1370,7 +1371,7 @@ fn an_archive_that_keeps_failing_records_its_failure_once_across_daemon_starts()
             .plugin
             .command(&["daemon"], &[("PATH", world.path.as_str())])
             .stderr(std::fs::File::create(&log).unwrap())
-            .spawn()
+            .spawn_locked()
             .unwrap();
         world.wait_for("the daemon to serve", || {
             std::fs::read_to_string(&log).is_ok_and(|text| text.contains("serving"))
@@ -1392,7 +1393,7 @@ fn a_second_daemon_on_the_same_run_database_refuses_to_start() {
         .plugin
         .command(&["daemon"], &[("PATH", world.path.as_str())])
         .stderr(std::fs::File::create(&log).unwrap())
-        .spawn()
+        .spawn_locked()
         .unwrap();
     world.daemons.borrow_mut().push(first.id());
     world.wait_for("the first daemon to serve", || {
@@ -1410,7 +1411,7 @@ fn a_second_daemon_on_the_same_run_database_refuses_to_start() {
             ],
         )
         .stderr(std::process::Stdio::piped())
-        .spawn()
+        .spawn_locked()
         .unwrap();
     world.daemons.borrow_mut().push(second.id());
     world.wait_for("the second daemon to exit", || {

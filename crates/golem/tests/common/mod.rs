@@ -2,6 +2,7 @@
 //! built binary run against them (ported from `tests/plugin/fixtures.py`).
 #![allow(dead_code)]
 
+use eevee_os::spawn::Spawn;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -74,7 +75,7 @@ impl Plugin {
 
     /// `run` with more environment variables.
     pub fn run_with(&self, args: &[&str], env: &[(&str, &str)]) -> Ran {
-        let output: Output = self.command(args, env).output().unwrap();
+        let output: Output = self.command(args, env).output_locked().unwrap();
         ran(output)
     }
 
@@ -86,7 +87,7 @@ impl Plugin {
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
-            .spawn()
+            .spawn_locked()
             .unwrap();
         child
             .stdin
@@ -156,7 +157,7 @@ pub fn install_executable(source: &Path, path: &Path) {
         .args(["-m", "755"])
         .arg(source)
         .arg(path)
-        .status()
+        .status_locked()
         .unwrap();
     assert!(installed.success());
 }

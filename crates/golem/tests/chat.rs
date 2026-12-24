@@ -14,6 +14,7 @@
 
 mod common;
 
+use eevee_os::spawn::Spawn;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::process::Child;
@@ -101,7 +102,7 @@ impl World {
             .plugin
             .command(&["daemon"], &env)
             .stderr(log)
-            .spawn()
+            .spawn_locked()
             .unwrap();
         self.daemons.borrow_mut().push(child.id());
         child

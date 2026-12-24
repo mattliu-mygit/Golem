@@ -43,6 +43,7 @@
 //! `-c model_reasoning_effort="high"`, both after `--model=<model>`, edited into the record by
 //! hand; Devin's model names carry their own level, so its argv is unchanged.
 
+use eevee_os::spawn::Spawn;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
@@ -70,7 +71,7 @@ fn install_executable(source: &Path, path: &Path) {
         .args(["-m", "755"])
         .arg(source)
         .arg(path)
-        .status()
+        .status_locked()
         .unwrap();
     assert!(installed.success());
 }
@@ -424,7 +425,7 @@ fn cancelling_stops_the_cli_and_its_children_at_once() {
     std::thread::sleep(Duration::from_millis(100));
     let alive = std::process::Command::new("kill")
         .args(["-0", child.trim()])
-        .status()
+        .status_locked()
         .unwrap()
         .success();
     assert!(!alive, "the CLI's background child was stopped with it");
@@ -473,13 +474,13 @@ fn cancelling_kills_a_child_that_ignores_term() {
     std::thread::sleep(Duration::from_millis(100));
     let alive = std::process::Command::new("kill")
         .args(["-0", child.trim()])
-        .status()
+        .status_locked()
         .unwrap()
         .success();
     if alive {
         let _ = std::process::Command::new("kill")
             .args(["-9", child.trim()])
-            .status();
+            .status_locked();
     }
     assert!(!alive, "the child that ignores TERM outlived the cancel");
 }
@@ -521,7 +522,7 @@ fn a_cli_that_exits_leaves_no_background_child_running() {
     for child in children.lines() {
         let alive = std::process::Command::new("kill")
             .args(["-0", child])
-            .status()
+            .status_locked()
             .unwrap()
             .success();
         assert!(!alive, "background child {child} outlived the CLI");

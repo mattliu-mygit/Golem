@@ -793,6 +793,7 @@ fn mounted_device(plist: &str, image: &Path) -> Result<Option<String>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eevee_os::spawn::Spawn;
 
     #[test]
     fn the_smol_version_must_be_current() {
@@ -874,7 +875,7 @@ mod tests {
             .args(["-m", "755"])
             .arg(source.path())
             .arg(&path)
-            .status()
+            .status_locked()
             .unwrap();
         assert!(installed.success());
         path.to_string_lossy().into_owned()

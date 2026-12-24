@@ -4,6 +4,7 @@
 
 mod common;
 
+use eevee_os::spawn::Spawn;
 use std::time::{Duration, Instant};
 
 use common::*;
@@ -258,7 +259,7 @@ fn start_sign_in(plugin: &Plugin, env: &[(&str, &str)], args: &[&str]) -> std::p
         .command(&run, env)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
-        .spawn()
+        .spawn_locked()
         .unwrap();
     wait_for("the sign-in to wait", || {
         sign_in_state(plugin)["state"] == "waiting"
@@ -410,7 +411,7 @@ fn a_pasted_code_is_written_for_its_owner_alone() {
             Ok(())
         });
     }
-    let sent = ran(send.output().unwrap());
+    let sent = ran(send.output_locked().unwrap());
     assert_eq!(sent.json(), json!({"format": 1, "sent": true}));
     use std::os::unix::fs::PermissionsExt;
     let code = std::fs::metadata(plugin.state().join("sign-in-code")).unwrap();

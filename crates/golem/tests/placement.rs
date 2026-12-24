@@ -6,6 +6,7 @@
 
 mod common;
 
+use eevee_os::spawn::Spawn;
 use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::time::{Duration, Instant};
@@ -163,7 +164,7 @@ impl World {
             .plugin
             .command(&["daemon"], &env)
             .stderr(std::process::Stdio::null())
-            .spawn()
+            .spawn_locked()
             .unwrap();
         self.daemons.borrow_mut().push(child.id());
         child

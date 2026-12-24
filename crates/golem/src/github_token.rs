@@ -18,6 +18,8 @@ use std::io::{IsTerminal, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Output, Stdio};
 
+use eevee_os::spawn::Spawn;
+
 use crate::failure::{Failure, Result, refused};
 
 const SERVICE: &str = "golem.github-read";
@@ -45,8 +47,7 @@ pub fn stored() -> std::result::Result<Option<String>, String> {
     }
     let found = Command::new("security")
         .args(["find-generic-password", "-s", SERVICE, "-a", ACCOUNT, "-w"])
-        .stdin(Stdio::null())
-        .output()
+        .output_locked()
         .map_err(|error| format!("couldn't run security: {error}"))?;
     match found.status.code() {
         Some(0) => {
@@ -95,7 +96,7 @@ fn store(token: &str) -> Result<()> {
         });
     }
     let mut child = command
-        .spawn()
+        .spawn_locked()
         .map_err(|error| Failure::Other(format!("couldn't run security: {error}")))?;
     // A security that exits early closes its stdin; its exit status says why.
     let _ = child
@@ -151,8 +152,7 @@ pub fn status() -> Result<String> {
     let user = Command::new("gh")
         .args(["api", "user"])
         .env("GH_TOKEN", &token)
-        .stdin(Stdio::null())
-        .output()
+        .output_locked()
         .map_err(|error| Failure::Other(format!("couldn't run gh: {error}")))?;
     if !user.status.success() {
         return Err(refused(format!(

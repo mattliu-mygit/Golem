@@ -331,6 +331,9 @@ fn reexec() -> Failure {
     let argv0 = args.next().unwrap_or_default();
     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from(&argv0));
     let _blocked = eevee_os::signals::blocked();
+    // Under the spawn lock, so no pipe another thread is making for a child, which on macOS is
+    // close-on-exec only a moment after it exists, passes into the new program.
+    let _spawning = eevee_os::spawn::lock();
     let error = std::process::Command::new(exe)
         .arg0(argv0)
         .args(args)
