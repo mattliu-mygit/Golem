@@ -575,8 +575,17 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let store = ExperimentStore::open(&folder.path().join("runs.db")).unwrap();
         let exception = json!({"safeguard": "item_at", "reason": "a test"});
-        let plan = json!({"question": "q", "split": "tune",
-                          "safeguards": {"exceptions": [exception]}});
+        let plan = json!({
+            "question": "q", "dataset": "/data", "split": "tune",
+            "arms": [{"id": "a"}, {"id": "b"}],
+            "steps": [
+                {"name": "draft", "type": "draft", "provider": "claude", "model": "claude-sonnet-5"},
+                {"name": "judge", "type": "judge", "provider": "devin", "model": "m",
+                 "judges": 1, "metrics": ["reasoning"]},
+            ],
+            "primary_metric": "reasoning", "pilot_items": 1,
+            "safeguards": {"exceptions": [exception]},
+        });
         let draft = store.create("exp-1", &plan).unwrap();
         check::<ExperimentPlanResponse>(&actions::plan_view(&store, &draft).unwrap(), "the plan");
         check::<ExperimentResponse>(&actions::detail(&store, &draft).unwrap(), "a draft");
