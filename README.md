@@ -273,7 +273,8 @@ OTEL_SERVICE_NAME=golem                                     # optional; golem by
 ```
 
 Golem sends OTLP over HTTP with protobuf; `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`,
-`OTEL_EXPORTER_OTLP_TRACES_HEADERS`, and `OTEL_EXPORTER_OTLP_TIMEOUT` work too, and without an
+`OTEL_EXPORTER_OTLP_TRACES_HEADERS`, and `OTEL_EXPORTER_OTLP_TIMEOUT` work too (though every
+export stops after 10 s, so a larger timeout gives a slow collector no more time), and without an
 endpoint it posts to `http://localhost:4318`. The setting applies when the daemon next starts.
 
 Each experiment is one trace: an `experiment <id>` span with its status, primary metric, verdict,
@@ -454,7 +455,7 @@ turned back on, building the Linux archive on an Ubuntu runner.
 Golem builds against eevee, which runs its CLIs and provider calls, as a git dependency pinned by
 revision on [github.com/mattliu-mygit/rust-eevee](https://github.com/mattliu-mygit/rust-eevee)
 (`crates/eval/Cargo.toml` and `crates/golem/Cargo.toml` name the same `rev`). To take a new eevee,
-change both revs and run `cargo update -p eevee -p eevee-sandbox`.
+follow AGENTS.md's "Taking a new eevee or Ditto".
 
 Run Rust checks from the repository root:
 
