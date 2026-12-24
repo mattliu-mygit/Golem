@@ -545,6 +545,50 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
+
+    /// The example `.env` parses as `load_dotenv` reads it, with its commented-out variables
+    /// turned on too, and sets only variables Golem or its libraries read.
+    #[test]
+    fn the_example_env_file_parses() {
+        let example = include_str!("../../../examples/golem.env.example");
+        let all_on: String = example
+            .lines()
+            .map(|line| match line.strip_prefix("# ") {
+                Some(rest)
+                    if rest.split_once('=').is_some_and(|(name, _)| {
+                        !name.is_empty() && name.chars().all(|c| c.is_ascii_uppercase() || c == '_')
+                    }) =>
+                {
+                    rest
+                }
+                _ => line,
+            })
+            .map(|line| format!("{line}\n"))
+            .collect();
+        let names = |text: &str| -> Vec<String> {
+            dotenvy::from_read_iter(text.as_bytes())
+                .map(|pair| pair.unwrap().0)
+                .collect()
+        };
+        assert_eq!(
+            names(example),
+            ["OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_HEADERS"]
+        );
+        assert_eq!(
+            names(&all_on),
+            [
+                "GOLEM_RUN_DB",
+                "EEVEE_CONFIG",
+                "OTEL_EXPORTER_OTLP_ENDPOINT",
+                "OTEL_EXPORTER_OTLP_HEADERS",
+                "OTEL_SERVICE_NAME",
+                "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+                "OTEL_EXPORTER_OTLP_TRACES_HEADERS",
+                "OTEL_EXPORTER_OTLP_TIMEOUT",
+            ]
+        );
+    }
+
     #[test]
     fn the_confirmed_actions_are_the_ones_the_manifest_marks() {
         let manifest: serde_json::Value =

@@ -1,0 +1,43 @@
+# The eevee config: where Golem's experiment calls run. Golem reads ~/.config/eevee/config.toml,
+# or the file $EEVEE_CONFIG names, when an experiment starts or resumes and when its daemon starts.
+# Without the file every call runs on this Mac. Other products that use eevee keep their own
+# tables in the same file; only [providers] and the top-level default are shared.
+
+# Where every product's jobs run when neither the job nor its product says: a provider's name, or
+# "local" for this Mac. It moves Golem's calls too, unless [golem] default says otherwise.
+# default = "local"
+
+# An execution provider, which runs calls in environments it creates. The name after
+# `providers.` is yours to choose; the settings below refer to it. "local" is reserved.
+[providers.my-provider]
+# The provider's program, or the program and its first arguments; eevee adds `serve`. A leading
+# `~/` is your home folder.
+command = ["~/.local/share/eevee/my-provider/bin/my-provider-provider"]
+# Every other key in this table goes to the provider as an option; which ones it takes is the
+# provider's own, such as a team or project name.
+# team = "my-team"
+#
+# Logins come from the provider's own secrets, never from this Mac. Store the ones for the CLIs
+# your steps use with the provider: CLAUDE_CODE_OAUTH_TOKEN, CODEX_AUTH_JSON (the text of Codex's
+# auth.json), DEVIN_CREDS (the text of Devin's credentials.toml), and CURSOR_API_KEY.
+
+[golem]
+# Where Golem's calls of a kind with no setting of their own run. Unset follows the top-level
+# default; "local" keeps them on this Mac whatever the top-level default says.
+# default = "local"
+
+# Draft steps' calls: a provider's name, or "local" (the default) for this Mac.
+draft_calls = "my-provider"
+# The judge step's and custom steps' calls: a provider's name, or "local" (the default).
+judge_calls = "my-provider"
+# Steps with "tools": true: a provider's name, or "local" (the default), which runs them in Smol
+# machines from the sandbox runtime in Golem's settings.
+tool_calls = "my-provider"
+
+# The image a draft or judge call's environment starts from, built from sandbox/calls.Dockerfile.
+# Needed when draft_calls or judge_calls names a provider. Give each build a new tag.
+calls_image = "ghcr.io/example-org/golem-calls:1"
+# The image a tool-using call's environment starts from, built from sandbox/tools.Dockerfile.
+# Needed when tool_calls names a provider. A resumed experiment compares this reference, not the
+# digest it points at, so give each build a new tag or name it by digest.
+tools_image = "ghcr.io/example-org/golem-tools:2"

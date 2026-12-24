@@ -1,6 +1,6 @@
 //! The sandbox runtime document (the `sandbox_runtime` setting, which `settings::apply` passes
-//! as `SMOLMACHINES_RUNTIME`; see smol-runtime.example.json): a content-addressed image, the
-//! guest environment, the image's executables, each machine's memory, and a timeout.
+//! as `SMOLMACHINES_RUNTIME`; see examples/smol-runtime.example.json): a content-addressed image,
+//! the guest environment, the image's executables, each machine's memory, and a timeout.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -175,5 +175,16 @@ mod tests {
         assert_eq!(runtime.memory_mib, 4096);
         doc["image_digest"] = json!(format!("sha256:{}", "b".repeat(64)));
         assert!(parse(doc).unwrap_err().contains("does not match"));
+    }
+
+    #[test]
+    fn the_example_runtime_loads() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../examples/smol-runtime.example.json"
+        );
+        let runtime = load(path).unwrap();
+        assert_eq!(runtime.guest_home(), "/root");
+        assert!(runtime.executables.iter().any(|name| name == "devin"));
     }
 }

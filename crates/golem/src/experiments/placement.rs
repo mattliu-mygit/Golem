@@ -559,6 +559,38 @@ mod tests {
     }
 
     #[test]
+    fn the_example_config_places_every_kind_on_its_provider_with_its_image() {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/eevee-config.example.toml");
+        let config = Config::load_from(&path).unwrap();
+        let wanted = wanted(&config, &Kind::ALL.into_iter().collect()).unwrap();
+        let places: Vec<(Kind, &str, &str)> = wanted
+            .iter()
+            .map(|(kind, spec, image)| (*kind, spec.name.as_str(), image.as_str()))
+            .collect();
+        assert_eq!(
+            places,
+            [
+                (
+                    Kind::Draft,
+                    "my-provider",
+                    "ghcr.io/example-org/golem-calls:1"
+                ),
+                (
+                    Kind::Judge,
+                    "my-provider",
+                    "ghcr.io/example-org/golem-calls:1"
+                ),
+                (
+                    Kind::Tool,
+                    "my-provider",
+                    "ghcr.io/example-org/golem-tools:2"
+                ),
+            ]
+        );
+    }
+
+    #[test]
     fn a_setting_that_cant_be_used_is_named_by_where_the_provider_came_from() {
         let dir = tempfile::tempdir().unwrap();
         let provider = "[providers.elsewhere]\ncommand = \"/nonexistent/provider\"\n";

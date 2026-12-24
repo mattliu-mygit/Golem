@@ -1,0 +1,9 @@
+{
+  "run_db": "",
+  "sandbox_runtime": "~/golem-runtime/smol-runtime.json",
+  "otel_export": "off",
+  "otel_export_content": "off",
+  "chat_harness": "devin",
+  "chat_level": "full",
+  "chat_harness_model": "swe-2-high"
+}

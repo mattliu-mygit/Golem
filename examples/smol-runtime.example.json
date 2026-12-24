@@ -1,0 +1,37 @@
+{
+  "schema_version": "1",
+  "image": "ghcr.io/example-org/golem-agent-runtime@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "image_digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "timeout_seconds": 1800,
+  "environment_overrides": {
+    "HOME": "/root",
+    "PWD": "/workspace"
+  },
+  "executables": [
+    "awk",
+    "bash",
+    "claude",
+    "codex",
+    "corepack",
+    "curl",
+    "devin",
+    "diff",
+    "find",
+    "git",
+    "grep",
+    "gzip",
+    "node",
+    "npm",
+    "npx",
+    "perl",
+    "python",
+    "python3",
+    "sed",
+    "sh",
+    "socat",
+    "sort",
+    "tar",
+    "xargs",
+    "yarn"
+  ]
+}

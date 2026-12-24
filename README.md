@@ -100,7 +100,7 @@ Prompting Time's Settings tab and the page's Settings tab both edit:
 - **Run database**: the SQLite file that holds experiments and chats. Blank uses `GOLEM_RUN_DB`,
   else `<state>/runs.db`.
 - **Sandbox runtime**: the runtime document whose image runs tool-using steps in Smol machines.
-  Copy `smol-runtime.example.json`, set its image and `image_digest`, and install the
+  Copy `examples/smol-runtime.example.json`, set its image and `image_digest`, and install the
   [Smol CLI](https://smolmachines.com/docs/installation), 1.35.0 or newer.
 - **OpenTelemetry export** and **OpenTelemetry prompts and answers**, below.
 - **Chat agent**, **Chat agent model**, and **Chat agent command**: the agent new chats run. Claude
@@ -109,6 +109,15 @@ Prompting Time's Settings tab and the page's Settings tab both edit:
   beside it the size the agent compacts at, from the chat's next message; the picker also starts a
   chat on another AI.
 - **Chat agent permissions** (`chat_level`): `full`, the default, or `ask`. See below.
+
+`examples/` holds a scrubbed example of each file you write to configure Golem, with what each
+field does in `examples/README.md`:
+
+- `settings.example.json`: the settings above, in `<state>/settings.json`.
+- `smol-runtime.example.json`: the sandbox runtime document.
+- `eevee-config.example.toml`: the eevee config's `[golem]` table and a provider, under "Run calls
+  on an execution provider" below.
+- `golem.env.example`: the `.env` variables, such as the OpenTelemetry collector and its token.
 
 ### What the chat's agent may not do
 

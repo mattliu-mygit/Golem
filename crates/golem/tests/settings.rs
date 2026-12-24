@@ -182,3 +182,23 @@ fn without_a_run_db_setting_or_variable_the_run_database_is_in_the_state_folder(
     assert!(plugin.state().join("runs.db").is_file());
     assert!(!plugin.db().exists());
 }
+
+#[test]
+fn the_example_settings_fit_the_schema_and_read_back_unchanged() {
+    let example = include_str!("../../../examples/settings.example.json");
+    let schema: serde_json::Value =
+        serde_json::from_str(include_str!("../../../schemas/plugin-settings.json")).unwrap();
+    let parsed: serde_json::Value = serde_json::from_str(example).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    let errors: Vec<String> = validator
+        .iter_errors(&parsed)
+        .map(|e| format!("{e} at {}", e.instance_path()))
+        .collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+    let plugin = Plugin::new();
+    std::fs::create_dir_all(plugin.state()).unwrap();
+    std::fs::write(plugin.state().join("settings.json"), example).unwrap();
+    let read = plugin.run(&["get-settings"]);
+    assert_eq!(read.code, 0, "{}", read.err);
+    assert_eq!(read.json(), parsed);
+}

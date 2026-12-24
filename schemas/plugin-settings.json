@@ -11,7 +11,7 @@
     },
     "sandbox_runtime": {
       "title": "Sandbox runtime",
-      "description": "Path of the JSON runtime document (see smol-runtime.example.json) whose image runs experiment steps that use tools, each in its own Smol machine. While it is blank, a plan with such a step reports a problem.",
+      "description": "Path of the JSON runtime document (see examples/smol-runtime.example.json) whose image runs experiment steps that use tools, each in its own Smol machine. While it is blank, a plan with such a step reports a problem.",
       "type": "string"
     },
     "otel_export": {
