@@ -16,9 +16,9 @@ tiktoken-rs = "0.12"
 fancy-regex = "0.14"
 tempfile = "3"
 # A git dependency pinned by rev; bump the rev to take a new eevee.
-eevee = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "52795641ef7633a2e21c13e84946fd3a93733512" }
-eevee-sandbox = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "52795641ef7633a2e21c13e84946fd3a93733512" }
+eevee = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "55bdc873df69f3f07566a70d1b1d457cc9549ef6" }
+eevee-sandbox = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "55bdc873df69f3f07566a70d1b1d457cc9549ef6" }
 
 [dev-dependencies]
 # The spawn lock the tests start their own children under, as eevee starts the judges'.
-eevee-os = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "52795641ef7633a2e21c13e84946fd3a93733512" }
+eevee-os = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "55bdc873df69f3f07566a70d1b1d457cc9549ef6" }
