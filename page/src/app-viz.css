@@ -216,52 +216,16 @@ rect.m-viz-down {
 }
 
 /* The climb palette: one color per hill climb in a climb, by its place, oldest first, so progress
-   reads as a run of distinct marks; the words beside each mark carry what it means. Eight hues
-   that keep about 3:1 against the surface in each theme, lighter in the dark one. */
-:root {
-  --m-climb-0: #2b6cd4;
-  --m-climb-1: #c85a12;
-  --m-climb-2: #8048cc;
-  --m-climb-3: #0e8478;
-  --m-climb-4: #c13a82;
-  --m-climb-5: #8c6a14;
-  --m-climb-6: #1f86b8;
-  --m-climb-7: #5f7a1a;
-}
-
-:root[data-theme="dark"] {
-  --m-climb-0: #6ea2ff;
-  --m-climb-1: #ff9a52;
-  --m-climb-2: #b98cff;
-  --m-climb-3: #3fcfbd;
-  --m-climb-4: #ff79bd;
-  --m-climb-5: #d9b449;
-  --m-climb-6: #5cc4f2;
-  --m-climb-7: #a5c95a;
-}
-
-/* Before Prompting Time sends a theme, the page follows the system's. */
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --m-climb-0: #6ea2ff;
-    --m-climb-1: #ff9a52;
-    --m-climb-2: #b98cff;
-    --m-climb-3: #3fcfbd;
-    --m-climb-4: #ff79bd;
-    --m-climb-5: #d9b449;
-    --m-climb-6: #5cc4f2;
-    --m-climb-7: #a5c95a;
-  }
-}
-
-.m-climb-c0 { color: var(--m-climb-0); }
-.m-climb-c1 { color: var(--m-climb-1); }
-.m-climb-c2 { color: var(--m-climb-2); }
-.m-climb-c3 { color: var(--m-climb-3); }
-.m-climb-c4 { color: var(--m-climb-4); }
-.m-climb-c5 { color: var(--m-climb-5); }
-.m-climb-c6 { color: var(--m-climb-6); }
-.m-climb-c7 { color: var(--m-climb-7); }
+   reads as a run of distinct marks; the words beside each mark carry what it means. Sigil's first
+   eight chart series colors, each a light-dark() pair that follows the page's theme. */
+.m-climb-c0 { color: var(--s-chart-series-1); }
+.m-climb-c1 { color: var(--s-chart-series-2); }
+.m-climb-c2 { color: var(--s-chart-series-3); }
+.m-climb-c3 { color: var(--s-chart-series-4); }
+.m-climb-c4 { color: var(--s-chart-series-5); }
+.m-climb-c5 { color: var(--s-chart-series-6); }
+.m-climb-c6 { color: var(--s-chart-series-7); }
+.m-climb-c7 { color: var(--s-chart-series-8); }
 
 .m-viz-climb .m-viz-mark {
   fill: currentColor;
