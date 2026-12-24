@@ -17,10 +17,12 @@ function storeWithHost() {
     }),
   );
   const send = (message: object) => toPage({ version: 2, ...message });
+  /** The ids of the calls of action, in order. */
+  const calls = (action: string) => posted.flatMap((m) => (m.type === "call" && m.action === action ? [m.id] : []));
   /** The id of the last call of action. */
-  const lastCall = (action: string) => posted.flatMap((m) => (m.type === "call" && m.action === action ? [m.id] : [])).at(-1)!;
+  const lastCall = (action: string) => calls(action).at(-1)!;
   const held = () => (flush(), store.held());
-  return { store, send, lastCall, held };
+  return { store, send, calls, lastCall, held };
 }
 
 describe("the page store", () => {
@@ -106,6 +108,21 @@ describe("the page store", () => {
     }
   });
 
+  it("reads nothing when Prompting Time opens the route ready already read", async () => {
+    const { store, send, calls } = storeWithHost();
+    const settle = async () => {
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+    };
+    store.ready();
+    send({ type: "open", route: "/" });
+    await settle();
+    send({ type: "result", reply_to: calls("providers")[0], json: { format: 1, checked_at: null, providers: [], sign_in: null } });
+    send({ type: "result", reply_to: calls("experiments")[0], json: { format: 1, experiments: [] } });
+    send({ type: "result", reply_to: calls("chats")[0], json: { format: 1, chats: [] } });
+    await settle();
+    expect([calls("providers").length, calls("experiments").length, calls("chats").length]).toEqual([1, 1, 1]);
+  });
+
   // Prompting Time runs a page's calls at once, so their replies can land in any order.
   describe("reads that reply out of order", () => {
     const settle = async () => {
@@ -114,17 +131,22 @@ describe("the page store", () => {
     };
     const chat = (status: string) => ({ chat_id: "chat-1", created_at: "x", harness: "devin", experiments: [], chat: { format: 1, id: "1", status, items: [], queue: [], queue_held: false } });
 
-    it("keeps the newer of two reads of the open chat when the older replies last", async () => {
-      const { send, lastCall, store } = storeWithHost();
+    it("runs one read of the open chat at a time, and once more after it when changes came meanwhile", async () => {
+      const { send, calls, lastCall, store } = storeWithHost();
       send({ type: "open", route: "/hillclimbs/chat/chat-1" });
-      const older = lastCall("chat-read");
-      send({ type: "changed", files: ["runs-changed"] });
-      const newer = lastCall("chat-read");
-      send({ type: "result", reply_to: newer, json: chat("idle") });
       await settle();
-      send({ type: "result", reply_to: older, json: chat("running") });
+      const first = lastCall("chat-read");
+      // Three changes while the read runs ask for no read until it replies, then for one.
+      for (let i = 0; i < 3; i++) send({ type: "changed", files: ["runs-changed"] });
+      await settle();
+      expect(calls("chat-read")).toHaveLength(1);
+      send({ type: "result", reply_to: first, json: chat("running") });
+      await settle();
+      expect(calls("chat-read")).toHaveLength(2);
+      send({ type: "result", reply_to: lastCall("chat-read"), json: chat("idle") });
       await settle();
       expect(store.state.chat?.chat.status).toBe("idle");
+      expect(calls("chat-read")).toHaveLength(2);
     });
 
     it("drops a read of a route the user left", async () => {

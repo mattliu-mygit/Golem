@@ -4,6 +4,7 @@ import type { ProviderCheck, Settings } from "./actions";
 import type { AgentChoices, Ai, ChatList as ChatPage } from "solid-ditto/chat";
 import type { ChatDetail, ChatList, NewChat } from "./hillclimb/chatTypes";
 import type { Experiment, ExperimentCard, ExperimentList, ExperimentPlan, ExperimentResults } from "./shared/types";
+import { createReader } from "./reader";
 
 /** What a route shows: the hill climbs and their chats (at / and /hillclimbs), one hill climb, one
  * chat with one of its hill climbs, the provider checks, or Settings. Any other route shows the
@@ -101,8 +102,13 @@ export function createPageStore(link: HostLink) {
   const shownIn = (chat: ChatDetail): string | null => (chatShown !== null && chat.experiments.includes(chatShown) ? chatShown : (chat.experiments[0] ?? null));
 
   // Prompting Time's theme reaches Ditto's applyTheme, connectHost's default.
-  const host = connectHost(link, { open: (next) => open(next), changed: () => read() });
+  const host = connectHost(link, { open: (next) => open(next), changed: () => readAll() });
   const call = (action: string, args: string[] = []): Promise<unknown> => host.call(action, args);
+  // Reads go through the reader, which runs one read of an action with given arguments at a time
+  // and runs it once more after when asked meanwhile, so a burst of changes doesn't pile up reads.
+  // Actions that change something go through call.
+  const reader = createReader(host);
+  const read = (action: string, args: string[] = []): Promise<unknown> => reader.read(action, args);
 
   // Prompting Time runs a page's calls at once, so two reads of one view can reply in either order.
   // Each read takes the next number, and a reply older than one the page already showed is dropped.
@@ -132,13 +138,21 @@ export function createPageStore(link: HostLink) {
    * It reads files only. */
   function readSidebar() {
     const asked = route;
-    return (call("providers") as Promise<ProviderCheck>).then(
+    return (read("providers") as Promise<ProviderCheck>).then(
       (providers) =>
         setState((s) => {
-          s.providers = providers;
+          showProviders(s, providers);
         }),
       (error) => placeOf(asked).kind === "providers" && failed(asked, error),
     );
+  }
+
+  /** Shows `providers`, reconciled by id into those shown, so each provider's row keeps its
+   * elements, and a button the user is about to press stays the same button, as checks and reads
+   * replace the check. */
+  function showProviders(s: PageState, providers: ProviderCheck) {
+    if (s.providers) reconcile(providers, "id")(s.providers);
+    else s.providers = providers;
   }
 
   /** Reads what the route shows besides the sidebar; a read that lands after the route changed, or
@@ -150,7 +164,7 @@ export function createPageStore(link: HostLink) {
     const current = () => route === asked && placeReads.newest(number);
     try {
       if (place.kind === "hillclimbs") {
-        const [experiments, chats] = await Promise.all([call("experiments") as Promise<ExperimentList>, call("chats") as Promise<ChatList>]);
+        const [experiments, chats] = await Promise.all([read("experiments") as Promise<ExperimentList>, read("chats") as Promise<ChatList>]);
         if (current())
           setState((s) => {
             s.experiments = experiments;
@@ -161,13 +175,13 @@ export function createPageStore(link: HostLink) {
         const experiment = await readHillClimb(place.experimentId);
         if (current())
           setState((s) => {
-            s.experiment = experiment;
+            showExperiment(s, experiment);
             s.loadError = null;
           });
       } else if (place.kind === "chat") {
         // The chat shows as soon as chat-read replies; the hill climb beside it is read after, and
         // a failure there shows in the panel, so it doesn't hold back the conversation.
-        const chat = (await call("chat-read", ["--item", place.chatId])) as ChatDetail;
+        const chat = (await read("chat-read", ["--item", place.chatId])) as ChatDetail;
         if (!current()) return;
         setState((s) => {
           // Reconciled into the shown chat, so the items that didn't change keep their elements,
@@ -180,14 +194,14 @@ export function createPageStore(link: HostLink) {
         try {
           const [experiment, listed] = await Promise.all([
             shown === null ? null : readHillClimb(shown),
-            chat.experiments.length > 1 ? (call("experiments") as Promise<ExperimentList>) : null,
+            chat.experiments.length > 1 ? (read("experiments") as Promise<ExperimentList>) : null,
           ]);
           const linked = new Set(chat.experiments);
           const climb = (listed?.experiments ?? []).filter((card) => linked.has(card.experiment_id)).reverse();
           if (current())
             setState((s) => {
               // Dropped when the user picked another hill climb while this one was read.
-              if (shownIn(chat) === shown) s.experiment = experiment;
+              if (shownIn(chat) === shown) showExperiment(s, experiment);
               s.chatClimb = climb;
               s.chatPanelError = null;
             });
@@ -210,27 +224,35 @@ export function createPageStore(link: HostLink) {
     }
   }
 
+  /** Shows `experiment`: reconciled into the hill climb shown when it's the same one, so what
+   * didn't change keeps its elements, and a result of thousands of rows isn't drawn again whole
+   * at every change; else in its place. */
+  function showExperiment(s: PageState, experiment: HillClimb | null) {
+    if (experiment !== null && s.experiment?.detail.experiment_id === experiment.detail.experiment_id) reconcile(experiment, "id")(s.experiment);
+    else s.experiment = experiment;
+  }
+
   /** One hill climb: experiment-status, and with it a draft's plan with the problems that keep it
    * from starting, and, once the experiment has a comparison, its result with the accept decision
    * and most-disagreed items. */
   async function readHillClimb(experimentId: string): Promise<HillClimb> {
     const item = ["--item", experimentId];
-    const detail = (await call("experiment-status", item)) as Experiment;
+    const detail = (await read("experiment-status", item)) as Experiment;
     const [plan, results] = await Promise.all([
-      detail.status === "draft" ? (call("experiment-plan", item) as Promise<ExperimentPlan>) : null,
-      detail.comparison ? (call("experiment-results", item) as Promise<ExperimentResults>) : null,
+      detail.status === "draft" ? (read("experiment-plan", item) as Promise<ExperimentPlan>) : null,
+      detail.comparison ? (read("experiment-results", item) as Promise<ExperimentResults>) : null,
     ]);
     return { detail, plan, results };
   }
 
   async function readSettings(): Promise<Settings> {
-    const settings = await call("get-settings");
+    const settings = await read("get-settings");
     if (typeof settings !== "object" || settings === null || Array.isArray(settings)) throw new Error("Golem didn't print its settings as JSON.");
     return settings as Settings;
   }
 
   /** Reads the sidebar and what the route shows. */
-  function read() {
+  function readAll() {
     void readSidebar();
     void readPlace();
   }
@@ -276,21 +298,22 @@ export function createPageStore(link: HostLink) {
     }
   }
 
+  /** Shows `next`. Opening the route already shown reads nothing: Prompting Time opens the route
+   * the user opened right after ready, which has read it, and changes read it again anyway. */
   function open(next: string) {
     if (release !== undefined) holdFor(HOLD_MS);
-    if (next !== route) {
-      route = next;
-      chatShown = null;
-      setState((s) => {
-        s.route = next;
-        s.chatShown = null;
-        s.experiment = null;
-        s.chat = null;
-        s.chatPanelError = null;
-        s.loadError = null;
-      });
-    }
-    read();
+    if (next === route) return;
+    route = next;
+    chatShown = null;
+    setState((s) => {
+      s.route = next;
+      s.chatShown = null;
+      s.experiment = null;
+      s.chat = null;
+      s.chatPanelError = null;
+      s.loadError = null;
+    });
+    readAll();
   }
 
   return {
@@ -299,11 +322,11 @@ export function createPageStore(link: HostLink) {
     /** Tells the host the page listens, and reads the hill climbs it starts on. */
     ready: () => {
       host.ready();
-      read();
+      readAll();
     },
     open,
     /** Reads the open tab again. */
-    refresh: read,
+    refresh: readAll,
     /** Whether the action buttons are disabled: while an action runs, and for HOLD_MS after. */
     held,
     /** held, read at once rather than at the signal's next flush, for a click handler that must not
@@ -340,7 +363,7 @@ export function createPageStore(link: HostLink) {
     /** A page of the chats for the chat's history, newest activity first: those whose title holds
      * `query`, after the cursor `before`. */
     chatList: (query: string, before: string | null) =>
-      call("chat-list", [...(query ? ["--query", query] : []), ...(before ? ["--before", before] : [])]) as Promise<ChatPage>,
+      read("chat-list", [...(query ? ["--query", query] : []), ...(before ? ["--before", before] : [])]) as Promise<ChatPage>,
     /** The models `ai` offers the chat's picker; `refresh` reads them from its CLI now. */
     chatChoices: (ai: Ai, refresh: boolean) => call("chat-choices", [ai, ...(refresh ? ["--refresh"] : [])]) as Promise<AgentChoices>,
     /** Switches how the chat's agent runs, from its next message: to full through chat-level, which
@@ -379,7 +402,7 @@ export function createPageStore(link: HostLink) {
       const args = ["--item", provider, ...(deviceAuth ? ["--device-auth"] : [])];
       const done = (await holdingAfter(() => call("sign-in", args))) as { sign_in: ProviderCheck["sign_in"]; providers: ProviderCheck };
       setState((s) => {
-        s.providers = { ...done.providers, sign_in: done.sign_in };
+        showProviders(s, { ...done.providers, sign_in: done.sign_in });
       });
       return done.sign_in;
     },
@@ -402,7 +425,7 @@ export function createPageStore(link: HostLink) {
       try {
         const providers = (await holding(() => call("check-providers"))) as ProviderCheck;
         setState((s) => {
-          s.providers = { ...providers, sign_in: s.providers?.sign_in ?? null };
+          showProviders(s, { ...providers, sign_in: s.providers?.sign_in ?? null });
           s.loadError = null;
         });
       } catch (error) {
