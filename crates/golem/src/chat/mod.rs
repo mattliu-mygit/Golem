@@ -144,11 +144,6 @@ pub fn lists() -> PathBuf {
 
 const CHOICES: &str = "chat-choices";
 
-/// Removes the model lists a Golem from before the cache folder kept in the state folder.
-pub fn forget_old_lists() {
-    let _ = std::fs::remove_dir_all(crate::state::state_dir().join(CHOICES));
-}
-
 /// Where eevee keeps the transcripts of the chat's sessions, outside the chat's folder.
 pub fn transcripts(id: &str) -> PathBuf {
     crate::state::state_dir()

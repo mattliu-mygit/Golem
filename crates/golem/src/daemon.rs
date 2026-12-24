@@ -370,7 +370,6 @@ fn serve(db: &Path) -> Result<bool> {
         Arc::new(ExperimentStore::open(db).map_err(|e| configuration(e.to_string()))?);
     let chats = Arc::new(ChatStore::open(db).map_err(|e| configuration(e.to_string()))?);
     crate::smol::machine::own_machines_for(db);
-    crate::chat::forget_old_lists();
     recover(&experiment_store);
     remove_leftover_machines();
     let listed = Arc::new(AtomicBool::new(false));
