@@ -49,7 +49,7 @@ echo "$dry"
 [[ ! -e "$state/settings.json" ]] || fail "settings.json is still there"
 backups=("$state"/settings.json.bak-*)
 [[ ${#backups[@]} == 1 && "$(cat "${backups[0]}")" == "$before" ]] || fail "no backup holding settings.json"
-mode="$(stat -f %Lp "$state/settings.toml" 2>/dev/null || stat -c %a "$state/settings.toml")"
+mode="$(stat -c %a "$state/settings.toml" 2>/dev/null || stat -f %Lp "$state/settings.toml")"
 [[ "$mode" == 600 ]] || fail "settings.toml has mode $mode"
 [[ "$(head -1 "$state/settings.toml")" == "# Golem's settings. Prompting Time's Settings tab saves changes here and keeps your comments." ]] \
   || fail "settings.toml doesn't start with the header"
