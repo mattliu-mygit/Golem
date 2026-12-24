@@ -251,7 +251,33 @@ pub fn rank(
         let base = result["base"].as_str().unwrap_or_default();
         return rank_arms(result, base, &field, &plan.compare_subjects());
     }
-    rank_steps(plan, &compare, &field, calls, answers)
+    rank_steps(plan, &compare, &field, calls, answers, true)
+}
+
+/// The top row of the leaderboard [`rank`] gives a study that ranks steps, as the experiments
+/// list names its leader, without the rows' ranges: the order comes from each row's value alone,
+/// and resampling every step on every metric for ranges took most of the list's time. `calls`
+/// need hold only [`leader_steps`]'s. None when the plan ranks arms or no step was ranked.
+pub fn leader(
+    plan: &Plan,
+    calls: &[CallResult],
+    answers: &BTreeMap<String, Value>,
+) -> Option<Value> {
+    let compare = plan.comparison();
+    if compare.subject == Subject::Arms {
+        return None;
+    }
+    let ranked = rank_steps(plan, &compare, &plan.score_field(), calls, answers, false);
+    ranked.leaderboard["rows"].get(0).cloned()
+}
+
+/// The steps whose calls [`leader`] reads: the ranked steps and the step they're held against.
+pub fn leader_steps(plan: &Plan) -> Vec<String> {
+    let mut steps = plan.compare_subjects();
+    if let Against::Step { step } = plan.comparison().against {
+        steps.push(step);
+    }
+    steps
 }
 
 /// Each arm against the base on `field`: the paired bootstrap `execute` scores with. Its one
@@ -326,6 +352,7 @@ fn rank_steps(
     field: &str,
     calls: &[CallResult],
     answers: &BTreeMap<String, Value>,
+    ranged: bool,
 ) -> Ranked {
     let subjects: Vec<&Step> = plan
         .compare_subjects()
@@ -394,7 +421,10 @@ fn rank_steps(
                 },
                 provider: Some(step.provider.clone()),
                 model: Some(step.model.clone()),
-                measured: list.iter().map(|m| measure(*m, &per_item)).collect(),
+                measured: list
+                    .iter()
+                    .map(|m| measure(*m, &per_item, ranged))
+                    .collect(),
                 verdict: "neutral",
                 words: String::new(),
                 ranks: Vec::new(),
@@ -715,9 +745,9 @@ pub fn read_answers(plan: &Plan, calls: &[CallResult]) -> BTreeMap<String, Value
         .collect()
 }
 
-/// One step's value on `metric` from each item's (score, reference) points. Every range comes
-/// from resampling items; `n` counts the items the value rests on.
-fn measure(metric: Metric, per_item: &[Vec<(f64, f64)>]) -> Measured {
+/// One step's value on `metric` from each item's (score, reference) points, and when `ranged`
+/// its range. Every range comes from resampling items; `n` counts the items the value rests on.
+fn measure(metric: Metric, per_item: &[Vec<(f64, f64)>], ranged: bool) -> Measured {
     let mut detail = Map::new();
     if metric == Metric::Correlation {
         // Pooled over every item and arm, since one label per item makes each item's own
@@ -733,7 +763,9 @@ fn measure(metric: Metric, per_item: &[Vec<(f64, f64)>]) -> Measured {
         let value = pooled(&all);
         return Measured {
             value,
-            interval: value.and(bootstrap_items(per_item.len(), RESAMPLES, SEED, pooled)),
+            interval: value
+                .filter(|_| ranged)
+                .and_then(|_| bootstrap_items(per_item.len(), RESAMPLES, SEED, pooled)),
             n: per_item.len(),
             detail,
         };
@@ -802,7 +834,7 @@ fn measure(metric: Metric, per_item: &[Vec<(f64, f64)>]) -> Measured {
     };
     Measured {
         value: (!values.is_empty()).then(|| mean(&values)),
-        interval: (!values.is_empty()).then(|| bootstrap_mean(&values, RESAMPLES, SEED)),
+        interval: (ranged && !values.is_empty()).then(|| bootstrap_mean(&values, RESAMPLES, SEED)),
         n: values.len(),
         detail,
     }
@@ -1198,12 +1230,51 @@ mod tests {
         let measured = measure(
             Metric::Agreement,
             &[vec![(3.5, 3.0), (4.0, 3.0)], vec![(2.0, 2.0)]],
+            true,
         );
         // Per item: 1 of 2, then 1 of 1.
         assert_eq!(measured.value, Some(0.75));
         assert_eq!(measured.n, 2);
         assert_eq!(measured.detail["agree"], json!(2));
         assert_eq!(measured.detail["scores"], json!(3));
+    }
+
+    #[test]
+    fn the_leader_is_ranks_top_row_from_the_ranked_steps_calls_alone() {
+        let answers = BTreeMap::from([
+            ("i1".to_string(), json!({"gold": 5})),
+            ("i2".to_string(), json!({"gold": 1})),
+        ]);
+        for (against, metric) in [
+            (ladder(), "pairwise_order"),
+            (ladder(), "separation"),
+            (json!({"kind": "step", "step": "j_b"}), "agreement"),
+            (json!({"kind": "labels", "field": "gold"}), "mean_abs_error"),
+        ] {
+            let plan = plan(against.clone(), metric);
+            let ranked = rank(&plan, &json!({}), &calls(), &answers);
+            let steps = leader_steps(&plan);
+            let own: Vec<CallResult> = (calls().into_iter())
+                .filter(|call| steps.contains(&call.step))
+                .collect();
+            let leader = leader(&plan, &own, &answers).unwrap();
+            let top = &ranked.leaderboard["rows"][0];
+            assert_eq!(
+                (&leader["id"], &leader["label"], &leader["value"]),
+                (&top["id"], &top["label"], &top["value"]),
+                "{against} {metric}"
+            );
+            assert_eq!(leader["interval"], Value::Null, "no ranges");
+        }
+        let arms = Plan::parse(&json!({
+            "question": "q", "dataset": "/data", "split": "tune", "pilot_items": 1,
+            "arms": [{"id": "a"}, {"id": "b"}],
+            "steps": [{"name": "judge", "type": "judge", "provider": "devin", "model": "m",
+                       "judges": 1, "metrics": ["closeness"]}],
+            "primary_metric": "closeness",
+        }))
+        .unwrap();
+        assert_eq!(leader(&arms, &calls(), &answers), None);
     }
 
     #[test]

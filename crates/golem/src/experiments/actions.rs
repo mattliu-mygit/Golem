@@ -467,7 +467,7 @@ pub fn results_view(store: &ExperimentStore, found: &Experiment) -> Result<Value
     let plan = Plan::parse(&found.plan)
         .map_err(|problem| refused(format!("Experiment {id}'s plan doesn't parse: {problem}")))?;
     let calls = if plan.comparison().subject == super::plan::Subject::Steps {
-        store.succeeded_calls(id).map_err(refusal)?
+        store.succeeded_calls(id, None).map_err(refusal)?
     } else {
         Vec::new()
     };
@@ -589,9 +589,7 @@ pub fn list(path: &Path) -> Result<Value> {
             // arms' verdict.
             if experiment.plan["compare"]["subject"] == "steps"
                 && experiment.result.is_some()
-                && let Some(best) = results_view(&store, experiment)
-                    .ok()
-                    .and_then(|result| result["leaderboard"]["rows"].get(0).cloned())
+                && let Some(best) = leader(&store, experiment)
             {
                 let value = best["value"]
                     .as_f64()
@@ -605,6 +603,18 @@ pub fn list(path: &Path) -> Result<Value> {
         })
         .collect::<Vec<_>>();
     Ok(json!({"format": 1, "experiments": cards}))
+}
+
+/// The top row of a study's leaderboard, as `experiment-results` ranks it, from only the ranked
+/// steps' calls and without ranges (`compare::leader`); none when the plan doesn't parse.
+fn leader(store: &ExperimentStore, found: &Experiment) -> Option<Value> {
+    let plan = Plan::parse(&found.plan).ok()?;
+    let steps = super::compare::leader_steps(&plan);
+    let calls = store
+        .succeeded_calls(&found.experiment_id, Some(&steps))
+        .ok()?;
+    let answers = super::compare::read_answers(&plan, &calls);
+    super::compare::leader(&plan, &calls, &answers)
 }
 
 /// `experiment-cancel`: the daemon stops the experiment's calls within one poll.
@@ -760,6 +770,57 @@ mod tests {
                 &Value::Null
             ]
         );
+    }
+
+    /// A finished study that ranks steps: its card names the leader, read from only the ranked
+    /// steps' calls, not the draft calls beside them.
+    #[test]
+    fn a_step_studys_card_names_its_leader() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("runs.db");
+        let store = ExperimentStore::open(&path).unwrap();
+        let judge = |name: &str, model: &str| {
+            json!({"name": name, "type": "custom", "provider": "devin", "model": model,
+                   "prompt": "Score {{draft.reply}}",
+                   "schema": {"type": "object", "properties": {"closeness": {}}}})
+        };
+        let plan = json!({
+            "question": "Which judge orders the ladder?", "dataset": "/data", "split": "tune",
+            "pilot_items": 1, "arms": [{"id": "best"}, {"id": "mid"}, {"id": "worst"}],
+            "steps": [{"name": "draft", "type": "draft", "provider": "devin", "model": "m"},
+                      judge("j_a", "opus"), judge("j_b", "sonnet")],
+            "primary_metric": "closeness",
+            "compare": {"subject": "steps", "subjects": ["j_a", "j_b"],
+                        "metric": "pairwise_order", "score_field": "closeness",
+                        "against": {"kind": "known_order",
+                                    "order": [["best"], ["mid"], ["worst"]]}},
+        });
+        let id = store.create(&new_id(), &plan).unwrap().experiment_id;
+        store.start(&id, 1).unwrap();
+        // j_b orders every item's ladder; j_a reverses mid and worst on i1.
+        let scores = [("j_a", "i1", [5, 1, 3]), ("j_a", "i2", [5, 3, 1])]
+            .into_iter()
+            .chain([("j_b", "i1", [5, 3, 1]), ("j_b", "i2", [4, 2, 1])]);
+        for (step, item, by_arm) in scores {
+            for (arm, score) in ["best", "mid", "worst"].into_iter().zip(by_arm) {
+                for (step, result) in [
+                    (step, json!({"answer": {"closeness": score}})),
+                    ("draft", json!({"answer": {"reply": "a draft"}})),
+                ] {
+                    let call = format!("{step}/{item}/{arm}");
+                    let row = super::super::store::CallRow {
+                        call_id: &call,
+                        step,
+                        item_id: item,
+                        arm_id: Some(arm),
+                    };
+                    store.record_call(&id, &row, true, &result, 5).unwrap();
+                }
+            }
+        }
+        store.finish(&id, &json!({"comparison": {}})).unwrap();
+        let listed = list(&path).unwrap();
+        assert_eq!(listed["experiments"][0]["verdict"], "Best: sonnet 1.00");
     }
 
     #[test]

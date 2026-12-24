@@ -568,14 +568,20 @@ impl ExperimentStore {
     }
 
     /// Every succeeded call's result, which a result's leaderboard reads each step's scores
-    /// from.
-    pub fn succeeded_calls(&self, id: &str) -> StoreResult<Vec<CallResult>> {
+    /// from; with `steps`, only those steps' calls.
+    pub fn succeeded_calls(
+        &self,
+        id: &str,
+        steps: Option<&[String]>,
+    ) -> StoreResult<Vec<CallResult>> {
         let connection = self.lock();
         let mut statement = connection.prepare(
             "SELECT step, item_id, arm_id, result_json, duration_ms FROM experiment_calls \
-             WHERE experiment_id = ? AND status = 'succeeded' ORDER BY call_id",
+             WHERE experiment_id = ?1 AND status = 'succeeded' \
+             AND (?2 IS NULL OR step IN (SELECT value FROM json_each(?2))) ORDER BY call_id",
         )?;
-        let rows = statement.query_map(params![id], |row| {
+        let steps = steps.map(|steps| serde_json::json!(steps).to_string());
+        let rows = statement.query_map(params![id, steps], |row| {
             let text: String = row.get(3)?;
             Ok(CallResult {
                 step: row.get(0)?,
