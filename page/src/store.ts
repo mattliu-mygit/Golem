@@ -3,7 +3,7 @@ import { connectHost, type HostLink } from "solid-ditto/plugin-page";
 import type { ProviderCheck, Settings } from "./actions";
 import type { AgentChoices, Ai, ChatList as ChatPage } from "solid-ditto/chat";
 import type { ChatDetail, ChatList, NewChat } from "./hillclimb/chatTypes";
-import type { Experiment, ExperimentCard, ExperimentList, ExperimentPlan, ExperimentResults } from "./shared/types";
+import type { Experiment, ExperimentCallList, ExperimentCard, ExperimentList, ExperimentPlan, ExperimentResults } from "./shared/types";
 import { createReader } from "./reader";
 
 /** What a route shows: the hill climbs and their chats (at / and /hillclimbs), one hill climb, one
@@ -344,6 +344,8 @@ export function createPageStore(link: HostLink) {
         void readPlace();
       }
     },
+    /** Every call the hill climb recorded (experiment-calls), which its result's Run fold charts. */
+    experimentCalls: (experimentId: string) => read("experiment-calls", ["--item", experimentId]) as Promise<ExperimentCallList>,
     /** Shows the open chat's hill climb beside it in place of its newest, and keeps it there while
      * the chat is read again, until another route opens. */
     showChatExperiment: (experimentId: string) => {

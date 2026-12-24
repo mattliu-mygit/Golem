@@ -33,6 +33,8 @@ export interface FakeHostOptions {
   experimentDetail?: (card: ExperimentCard) => unknown;
   /** What experiment-results prints for a finished hill climb instead of its fixture result. */
   experimentResults?: (card: ExperimentCard) => unknown;
+  /** What experiment-calls prints for a hill climb instead of its fixture calls. */
+  experimentCalls?: (card: ExperimentCard) => unknown;
   /** The agent saves each hill climb's plan before the page's first plan write, so that write is
    * refused with exit 10 as the plan revision's compare-and-swap refuses it. */
   planMovedOn?: boolean;
@@ -71,6 +73,7 @@ const DECLARED = [
   "experiment-start",
   "experiment-status",
   "experiment-results",
+  "experiment-calls",
   "experiment-view-add",
   "experiment-view-remove",
   "experiment-cancel",
@@ -312,6 +315,10 @@ export function createFakeGolem(options: FakeHostOptions = {}) {
         const card = experimentOf(item(args));
         if (card.status !== "done") throw refusal(`Experiment ${card.experiment_id} is ${card.status}; it has no result yet.`);
         return options.experimentResults ? options.experimentResults(card) : fixtures.experimentResults(card);
+      }
+      case "experiment-calls": {
+        const card = experimentOf(item(args));
+        return options.experimentCalls ? options.experimentCalls(card) : fixtures.experimentCalls(card);
       }
       case "skill-install": {
         const name = flag(args, "--name");

@@ -20,7 +20,8 @@ describe("the result's charts", () => {
     const run = within(shown).getByRole("button", { name: /Run · 72 calls/ });
     expect(judges).toHaveAttribute("aria-expanded", "false");
     click(run);
-    expect(within(shown).getByRole("group", { name: "Calls succeeded and failed over time" })).toBeInTheDocument();
+    // The fold reads experiment-calls as it opens.
+    expect(await within(shown).findByRole("group", { name: "Calls succeeded and failed over time" })).toBeInTheDocument();
     expect(within(shown).getByText(/^72 succeeded/)).toBeInTheDocument();
   });
 

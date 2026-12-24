@@ -3,11 +3,11 @@
 // (crates/golem/src/experiments/answers.rs writes answer-studies.gen.json), so the page draws the
 // real format. The dev host adds them; the page's tests read them too.
 import * as fixtures from "../fixtures";
-import type { ExperimentCard, ExperimentView } from "../shared/types";
+import type { ExperimentCallList, ExperimentCard, ExperimentView } from "../shared/types";
 import generated from "./answer-studies.gen.json";
 import type { ChatItem } from "solid-ditto/chat";
 import type { ChatCard } from "./chatTypes";
-import type { VizCall, VizResults } from "./vizTypes";
+import type { VizResults } from "./vizTypes";
 
 /** The parts of experiment-results the generated file keeps. */
 interface Served {
@@ -38,6 +38,11 @@ export function answerStudyDetail(card: ExperimentCard) {
   return fixtures.experiment(card, served.plan);
 }
 
+/** What experiment-calls prints for the study. */
+export function answerStudyCalls(card: ExperimentCard): ExperimentCallList {
+  return { format: 1, experiment_id: card.experiment_id, calls: ANSWER_STUDIES[card.experiment_id].served.calls_detail as ExperimentCallList["calls"] };
+}
+
 /** What experiment-results prints for the study. */
 export function answerStudyResults(card: ExperimentCard): VizResults {
   const { served } = ANSWER_STUDIES[card.experiment_id];
@@ -49,8 +54,6 @@ export function answerStudyResults(card: ExperimentCard): VizResults {
     disagreements: [],
     item_scores: [],
     calls: served.calls,
-    calls_detail: served.calls_detail as VizCall[],
-    timeline: undefined,
     ran_without: [],
     compare: served.compare as VizResults["compare"],
     leaderboard: served.leaderboard as VizResults["leaderboard"],

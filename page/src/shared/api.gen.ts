@@ -26,6 +26,8 @@ export type ExperimentArmDiffResponse = { accepted: boolean, arm: string, clears
 
 export type ExperimentCallDetailResponse = { arm: string | null, attempt: number, call_id: string, duration_ms: number | null, finished_at: string | null, item: string, status: "succeeded" | "failed", step: string, };
 
+export type ExperimentCallListResponse = { calls: Array<ExperimentCallDetailResponse>, experiment_id: string, format: 1, };
+
 export type ExperimentCallsResponse = { failed: number, succeeded: number, total: number, };
 
 export type ExperimentCardResponse = { created_at: string, experiment_id: string, question: string, split: string, status: "draft" | "pilot" | "running" | "done" | "failed" | "cancelled", verdict: string | null, };
@@ -70,7 +72,7 @@ export type ExperimentProgressResponse = { failed: number, phase: string, pilot_
 
 export type ExperimentResponse = { comparison: ExperimentComparisonResponse | null, cost_actual: ExperimentCostActualResponse | null, cost_estimate: ExperimentCostEstimateResponse | null, created_at: string, error: string | null, event_count: number, events: Array<ExperimentEventResponse>, experiment_id: string, format: 1, plan: { [key in string]: unknown }, plan_revision: number, progress: ExperimentProgressResponse | null, question: string, ran_without: Array<SafeguardExceptionResponse>, status: "draft" | "pilot" | "running" | "done" | "failed" | "cancelled", suggestions: Array<ExperimentSuggestionResponse>, };
 
-export type ExperimentResultsResponse = { accepted: Array<string>, base: string, calls: ExperimentCallsResponse, calls_detail?: Array<ExperimentCallDetailResponse>, compare?: ExperimentCompareResponse, comparison: ExperimentComparisonResponse | null, disagreements: Array<ExperimentDisagreementResponse>, error: string | null, experiment_id: string, format: 1, install_relevant?: boolean, item_scores?: Array<ExperimentItemScoresResponse>, ladder?: ExperimentLadderResponse, leaderboard?: ExperimentLeaderboardResponse, primary_metric: string, question: string, ran_without: Array<SafeguardExceptionResponse>, skill_snapshots: { [key in string]: string }, split: string, status: "draft" | "pilot" | "running" | "done" | "failed" | "cancelled", step_scores?: { [key in string]: { [key in string]: { [key in string]: number } } }, timeline?: Array<ExperimentTimelinePointResponse>, views?: Array<ExperimentViewResponse>, };
+export type ExperimentResultsResponse = { accepted: Array<string>, base: string, calls: ExperimentCallsResponse, compare?: ExperimentCompareResponse, comparison: ExperimentComparisonResponse | null, disagreements: Array<ExperimentDisagreementResponse>, error: string | null, experiment_id: string, format: 1, install_relevant?: boolean, item_scores?: Array<ExperimentItemScoresResponse>, ladder?: ExperimentLadderResponse, leaderboard?: ExperimentLeaderboardResponse, primary_metric: string, question: string, ran_without: Array<SafeguardExceptionResponse>, skill_snapshots: { [key in string]: string }, split: string, status: "draft" | "pilot" | "running" | "done" | "failed" | "cancelled", step_scores?: { [key in string]: { [key in string]: { [key in string]: number } } }, views?: Array<ExperimentViewResponse>, };
 
 export type ExperimentSourceComparisonResponse = { arms: Array<ExperimentArmDiffResponse>, source: string, };
 
@@ -79,8 +81,6 @@ export type ExperimentStepActualResponse = { calls: number, input_tokens: number
 export type ExperimentStepEstimateResponse = { billing: string, calls: number, input_tokens: ExperimentCostSpanResponse | null, model: string, output_basis: string, output_tokens: ExperimentCostSpanResponse | null, provider: string, step: string, usd: ExperimentCostSpanResponse | null, };
 
 export type ExperimentSuggestionResponse = { kind: string, message: string, };
-
-export type ExperimentTimelinePointResponse = { at: string, failed: number, succeeded: number, };
 
 export type ExperimentViewResponse = { id: string, source: "golem" | "agent", view: { ditto_view: 1 | 2; kind: "ranking" | "intervals" | "ladder" | "heatmap" | "series" | "scatter" | "table" | "dist" | "bump" | "experiment"; title: string; summary: string; [key: string]: unknown }, };
 

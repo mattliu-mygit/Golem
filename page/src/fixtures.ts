@@ -1,6 +1,7 @@
 import type {
   ArmDiff,
   Experiment,
+  ExperimentCallList,
   ExperimentCard,
   ExperimentComparison,
   ExperimentCostActual,
@@ -261,7 +262,7 @@ export function costActual(card: ExperimentCard): ExperimentCostActual | null {
 }
 
 /** What experiment-results prints for the finished card, with the newer fields the charts read:
- * every call's time and outcome, the running counts, and every item's scores. */
+ * every item's scores. */
 export function experimentResults(card: ExperimentCard): VizResults {
   const shown = comparison(card);
   const climb = climbOf(card);
@@ -287,10 +288,13 @@ export function experimentResults(card: ExperimentCard): VizResults {
     ran_without: [],
     skill_snapshots: { base: "4f".repeat(32), labeled: "a1".repeat(32), terse: "c7".repeat(32) },
     error: null,
-    calls_detail: climb.calls_detail,
-    timeline: climb.timeline,
     item_scores: climb.items,
   };
+}
+
+/** What experiment-calls prints for the finished card: every call's time and outcome. */
+export function experimentCalls(card: ExperimentCard): ExperimentCallList {
+  return { format: 1, experiment_id: card.experiment_id, calls: climbOf(card).calls_detail as ExperimentCallList["calls"] };
 }
 
 /** A finished judge study: the plan ranks three judge steps by how many rung pairs of a known

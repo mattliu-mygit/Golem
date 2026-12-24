@@ -425,36 +425,13 @@ fn disagreements(rows: &Value, metric: &str) -> Vec<Value> {
         .collect()
 }
 
-/// The finished calls' running totals, oldest first: at each finish time, how many calls had
-/// succeeded and how many had failed by then (each call counted once, by how its last attempt
-/// ended). `calls` is `calls_detail`, in finish order.
-fn timeline(calls: &[Value]) -> Vec<Value> {
-    let (mut succeeded, mut failed) = (0, 0);
-    let mut points: Vec<Value> = Vec::new();
-    for call in calls {
-        let Some(at) = call["finished_at"].as_str() else {
-            continue;
-        };
-        if call["status"] == "succeeded" {
-            succeeded += 1;
-        } else {
-            failed += 1;
-        }
-        let point = json!({"at": at, "succeeded": succeeded, "failed": failed});
-        match points.last_mut() {
-            Some(last) if last["at"] == at => *last = point,
-            _ => points.push(point),
-        }
-    }
-    points
-}
-
 /// `experiment-results`: the comparison with each arm's interval and verdict, the arms the
-/// accept rule takes, the items the judges disagreed on most, every item's judge scores, and
-/// every call with its duration and finish time, with the running totals of finished calls; the
+/// accept rule takes, the items the judges disagreed on most, every item's judge scores, the
 /// leaderboard of what the plan's `compare` block ranks, the ladder table when it ranks steps,
 /// and the chart views built from them or attached by an agent. A failed experiment's partial
-/// result is shown too.
+/// result is shown too. Every call with its duration and finish time is `experiment-calls`'s,
+/// which the page reads only when its Run fold opens: for thousands of calls it is most of a
+/// megabyte that neither the rest of the page nor the chat's agent reads.
 pub fn results_view(store: &ExperimentStore, found: &Experiment) -> Result<Value> {
     let id = &found.experiment_id;
     let Some(result) = &found.result else {
@@ -483,7 +460,6 @@ pub fn results_view(store: &ExperimentStore, found: &Experiment) -> Result<Value
         .collect();
     let metric = result["primary_metric"].as_str().unwrap_or_default();
     let calls_detail = store.calls_detail(id).map_err(refusal)?;
-    let timeline = timeline(&calls_detail);
     let run = super::answers::Run {
         plan: &plan,
         result,
@@ -515,8 +491,6 @@ pub fn results_view(store: &ExperimentStore, found: &Experiment) -> Result<Value
         "item_scores": item_scores(&result["rows"], metric),
         "step_scores": step_scores,
         "calls": result["calls"],
-        "calls_detail": calls_detail,
-        "timeline": timeline,
         "ran_without": result["ran_without"],
         "skill_snapshots": result["skill_snapshots"],
         "error": found.error,
@@ -560,6 +534,15 @@ fn item_dates(
 pub fn results(path: &Path, id: &str) -> Result<Value> {
     let store = open(path)?;
     results_view(&store, &experiment(&store, id)?)
+}
+
+/// `experiment-calls`: every call the experiment recorded, in finish order, each with its step,
+/// item, arm, status, attempts, duration, and finish time, as the page's Run fold charts them.
+pub fn calls(path: &Path, id: &str) -> Result<Value> {
+    let store = open(path)?;
+    let found = experiment(&store, id)?;
+    let calls = store.calls_detail(id).map_err(refusal)?;
+    Ok(json!({"format": 1, "experiment_id": found.experiment_id, "calls": calls}))
 }
 
 /// `experiments`: one line per experiment, newest first.
@@ -821,23 +804,6 @@ mod tests {
         store.finish(&id, &json!({"comparison": {}})).unwrap();
         let listed = list(&path).unwrap();
         assert_eq!(listed["experiments"][0]["verdict"], "Best: sonnet 1.00");
-    }
-
-    #[test]
-    fn the_timeline_counts_finished_calls_once_per_finish_time() {
-        let calls = json!([
-            {"status": "failed", "finished_at": null},
-            {"status": "succeeded", "finished_at": "2026-12-04T00:00:01+00:00"},
-            {"status": "failed", "finished_at": "2026-12-04T00:00:02+00:00"},
-            {"status": "succeeded", "finished_at": "2026-12-04T00:00:02+00:00"},
-        ]);
-        assert_eq!(
-            timeline(calls.as_array().unwrap()),
-            [
-                json!({"at": "2026-12-04T00:00:01+00:00", "succeeded": 1, "failed": 0}),
-                json!({"at": "2026-12-04T00:00:02+00:00", "succeeded": 2, "failed": 1}),
-            ]
-        );
     }
 
     #[test]

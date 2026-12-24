@@ -179,6 +179,7 @@ const ANSWER = "golem-answer";
  */
 export function ResultSection(props: { store: PageStore; detail: Experiment; results: ExperimentResults }) {
   const results = () => props.results;
+  const readCalls = (experimentId: string) => props.store.experimentCalls(experimentId);
   const views = (source: ExperimentView["source"]) => (results().views ?? []).filter((entry) => entry.source === source);
   const answer = () => views("golem").find((entry) => entry.id === ANSWER);
   const others = () => views("golem").filter((entry) => entry.id !== ANSWER);
@@ -227,6 +228,7 @@ export function ResultSection(props: { store: PageStore; detail: Experiment; res
           <ResultCharts
             results={results() as VizResults}
             comparison={comparison()}
+            readCalls={readCalls}
             summary={() => (
               <>
                 <Show when={views("golem").length > 0} fallback={<DiffChart comparison={comparison()} />}>
@@ -251,6 +253,7 @@ export function ResultSection(props: { store: PageStore; detail: Experiment; res
               <ResultCharts
                 results={results() as VizResults}
                 comparison={comparison()}
+                readCalls={readCalls}
                 summary={() => <Show when={bySource()}>{(text) => <p class="m-quiet">By source, a rough look: {text()}</p>}</Show>}
               />
             </Fold>

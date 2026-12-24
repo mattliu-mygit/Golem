@@ -83,6 +83,11 @@ enum Action {
         #[arg(long = "item", value_name = "EXPERIMENT_ID")]
         item: String,
     },
+    /// Every call an experiment recorded, with its duration and finish time
+    ExperimentCalls {
+        #[arg(long = "item", value_name = "EXPERIMENT_ID")]
+        item: String,
+    },
     /// Attach a chart view (Ditto's view JSON) to an experiment's result
     ExperimentViewAdd {
         #[arg(long = "item", value_name = "EXPERIMENT_ID")]
@@ -359,6 +364,9 @@ fn run(action: Action, mode: Option<Mode>) -> Result<()> {
         }
         Action::ExperimentResults { item } => {
             print_json(&experiments::actions::results(&run_db, &item)?)
+        }
+        Action::ExperimentCalls { item } => {
+            print_json(&experiments::actions::calls(&run_db, &item)?)
         }
         Action::ExperimentViewAdd { item, view } => {
             print_json(&experiments::views::add(&run_db, &item, &view)?)

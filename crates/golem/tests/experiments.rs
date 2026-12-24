@@ -547,13 +547,17 @@ fn the_pilot_runs_first_then_every_item_and_each_arm_gets_its_judged_rows() {
         "{scored}"
     );
 
-    // experiment-results lists every call with its duration, and the running totals.
+    // experiment-calls lists every call with its duration, in finish order; experiment-results
+    // leaves them to it.
     let results = world
         .plugin
         .run(&["experiment-results", "--item", ID])
         .json();
-    let calls = results["calls_detail"].as_array().unwrap();
-    assert_eq!(calls.len(), 12, "{results}");
+    assert!(results.get("calls_detail").is_none() && results.get("timeline").is_none());
+    let listed = world.plugin.run(&["experiment-calls", "--item", ID]).json();
+    assert_eq!(listed["experiment_id"], ID);
+    let calls = listed["calls"].as_array().unwrap();
+    assert_eq!(calls.len(), 12, "{listed}");
     assert!(
         calls.iter().all(|call| call["status"] == "succeeded"
             && call["duration_ms"].is_number()
@@ -573,19 +577,12 @@ fn the_pilot_runs_first_then_every_item_and_each_arm_gets_its_judged_rows() {
         ),
         (&json!("judge"), &json!("i2"), &Value::Null, &json!(1))
     );
-    let timeline = results["timeline"].as_array().unwrap();
-    let last = timeline.last().unwrap();
-    assert_eq!(
-        (&last["succeeded"], &last["failed"]),
-        (&json!(12), &json!(0))
-    );
-    let totals: Vec<i64> = timeline
-        .iter()
-        .map(|point| point["succeeded"].as_i64().unwrap())
+    let finished: Vec<&str> = (calls.iter())
+        .map(|call| call["finished_at"].as_str().unwrap())
         .collect();
     assert!(
-        totals.windows(2).all(|pair| pair[0] < pair[1]),
-        "{totals:?}"
+        finished.windows(2).all(|pair| pair[0] <= pair[1]),
+        "{finished:?}"
     );
     // It lists every judged item's scores, both judges' for each arm.
     let per_item = results["item_scores"].as_array().unwrap();
@@ -1177,11 +1174,7 @@ fn a_failed_call_is_recorded_as_failed_and_fails_the_experiment_keeping_its_rows
         "{draft}"
     );
     assert!(draft["duration_ms"].is_number(), "{draft}");
-    let calls = world
-        .plugin
-        .run(&["experiment-results", "--item", ID])
-        .json()["calls_detail"]
-        .clone();
+    let calls = world.plugin.run(&["experiment-calls", "--item", ID]).json()["calls"].clone();
     let failed_rows = calls
         .as_array()
         .unwrap()

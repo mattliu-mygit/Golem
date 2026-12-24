@@ -1,5 +1,5 @@
-// The hill-climb charts' inputs. calls_detail and timeline stay local: the charts read them as
-// finished calls, while api.gen.ts allows a call with no arm or finish time. item_scores, every
+// The hill-climb charts' inputs. VizCall stays local: the Run fold reads experiment-calls' calls
+// as finished calls, while api.gen.ts allows a call with no arm or finish time. item_scores, every
 // item's scores, is experiment-results' own field.
 import type { ArmDiff, ExperimentCard, ExperimentItemScores, ExperimentResults } from "../shared/types";
 
@@ -26,10 +26,7 @@ export interface VizTimelinePoint {
 /** One item's scores: each arm's judge scores on the primary metric, judge 1 first. */
 export type VizItemScores = ExperimentItemScores;
 
-export type VizResults = Omit<ExperimentResults, "calls_detail" | "timeline"> & {
-  calls_detail?: VizCall[];
-  timeline?: VizTimelinePoint[];
-};
+export type VizResults = ExperimentResults;
 
 export const meanOf = (values: readonly number[]) => (values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : Number.NaN);
 
@@ -54,9 +51,6 @@ export function timelineFromCalls(calls: readonly VizCall[]): VizTimelinePoint[]
       return { at: call.finished_at, succeeded, failed };
     });
 }
-
-/** The result's timeline, or one built from its calls when it has only those. */
-export const timelineOf = (results: VizResults) => (results.timeline?.length ? results.timeline : timelineFromCalls(results.calls_detail ?? []));
 
 /** One hill climb on the climb chart: its best arm against the base, and its place among the
  * climb's hill climbs, oldest first, which picks its color and number. */

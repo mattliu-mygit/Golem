@@ -82,6 +82,7 @@ chip in a chat's composer changes the level: saving `ask` (`save-settings '{"cha
 bin/golem experiments                         # every experiment, newest first, with its verdict
 bin/golem experiment-status --item exp-1a2b3c4d   # status, progress, events, error, cost
 bin/golem experiment-results --item exp-1a2b3c4d  # comparison, verdict, accepted, leaderboard, views
+bin/golem experiment-calls --item exp-1a2b3c4d    # every model call: step, item, arm, status, duration
 bin/golem experiment-cancel --item exp-1a2b3c4d   # not confirmed; the daemon stops its calls
 ```
 

@@ -1,6 +1,6 @@
 import { createFakeGolem } from "../src/fakeHost";
 import * as fixtures from "../src/fixtures";
-import { ANSWER_STUDIES, answerStudyCards, answerStudyChatItems, answerStudyChats, answerStudyDetail, answerStudyResults } from "../src/hillclimb/answerFixtures";
+import { ANSWER_STUDIES, answerStudyCalls, answerStudyCards, answerStudyChatItems, answerStudyChats, answerStudyDetail, answerStudyResults } from "../src/hillclimb/answerFixtures";
 import type { ExperimentCard } from "../src/shared/types";
 
 // Shows the page as Prompting Time will: in an iframe sandboxed to scripts only, so the page talks to
@@ -25,6 +25,7 @@ const golem = createFakeGolem({
   experimentDetail: (card: ExperimentCard) => (ANSWER_STUDIES[card.experiment_id] ? answerStudyDetail(card) : fixtures.experiment(card)),
   experimentResults: (card: ExperimentCard) =>
     ANSWER_STUDIES[card.experiment_id] ? answerStudyResults(card) : card.experiment_id === study.experiment_id ? fixtures.thinkingStudyResults(card) : fixtures.experimentResults(card),
+  experimentCalls: (card: ExperimentCard) => (ANSWER_STUDIES[card.experiment_id] ? answerStudyCalls(card) : fixtures.experimentCalls(card)),
   chats: [...answerChats, studyChat, ...fixtures.chatCards()],
   chatItems: {
     [studyChat.chat_id]: () => fixtures.thinkingStudyChatItems(studyChat),

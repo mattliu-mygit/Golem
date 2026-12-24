@@ -78,6 +78,16 @@ pub struct ExperimentCallDetailResponse {
     pub step: String,
 }
 
+// What `experiment-calls` prints: every call the experiment recorded, in finish order.
+#[derive(TS, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExperimentCallListResponse {
+    pub calls: Vec<ExperimentCallDetailResponse>,
+    pub experiment_id: String,
+    #[ts(type = "1")]
+    pub format: f64,
+}
+
 #[derive(TS, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExperimentCallsResponse {
@@ -361,9 +371,6 @@ pub struct ExperimentResultsResponse {
     pub calls: ExperimentCallsResponse,
     #[ts(optional)]
     #[serde(default)]
-    pub calls_detail: Option<Vec<ExperimentCallDetailResponse>>,
-    #[ts(optional)]
-    #[serde(default)]
     pub compare: Option<ExperimentCompareResponse>,
     pub comparison: Option<ExperimentComparisonResponse>,
     pub disagreements: Vec<ExperimentDisagreementResponse>,
@@ -397,9 +404,6 @@ pub struct ExperimentResultsResponse {
     #[ts(optional)]
     #[serde(default)]
     pub step_scores: Option<HashMap<String, StepScoresResponse>>,
-    #[ts(optional)]
-    #[serde(default)]
-    pub timeline: Option<Vec<ExperimentTimelinePointResponse>>,
     #[ts(optional)]
     #[serde(default)]
     pub views: Option<Vec<ExperimentViewResponse>>,
@@ -475,14 +479,6 @@ pub struct ExperimentSuggestionResponse {
 
 #[derive(TS, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ExperimentTimelinePointResponse {
-    pub at: String,
-    pub failed: f64,
-    pub succeeded: f64,
-}
-
-#[derive(TS, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SafeguardExceptionResponse {
     pub reason: String,
     pub safeguard: String,
@@ -498,6 +494,7 @@ pub fn render() -> String {
         ChatResponse::decl(&config),
         ExperimentArmDiffResponse::decl(&config),
         ExperimentCallDetailResponse::decl(&config),
+        ExperimentCallListResponse::decl(&config),
         ExperimentCallsResponse::decl(&config),
         ExperimentCardResponse::decl(&config),
         ExperimentCompareResponse::decl(&config),
@@ -525,7 +522,6 @@ pub fn render() -> String {
         ExperimentStepActualResponse::decl(&config),
         ExperimentStepEstimateResponse::decl(&config),
         ExperimentSuggestionResponse::decl(&config),
-        ExperimentTimelinePointResponse::decl(&config),
         ExperimentViewResponse::decl(&config),
         ExperimentViewsResponse::decl(&config),
         SafeguardExceptionResponse::decl(&config),
@@ -652,18 +648,15 @@ mod tests {
             results["item_scores"],
             json!([{"item": "i1", "source": "slack", "scores": {"b": [3.0, 4.0]}}])
         );
-        let calls = results["calls_detail"].as_array().unwrap();
+        let calls = actions::calls(&folder.path().join("runs.db"), "exp-1").unwrap();
+        check::<ExperimentCallListResponse>(&calls, "the calls");
+        let calls = calls["calls"].as_array().unwrap();
         assert_eq!(calls.len(), 2);
         assert!(
             calls
                 .iter()
                 .all(|call| call["duration_ms"].is_number() && call["finished_at"].is_string()),
             "{calls:?}"
-        );
-        let last = results["timeline"].as_array().unwrap().last().unwrap();
-        assert_eq!(
-            (&last["succeeded"], &last["failed"]),
-            (&json!(1), &json!(1))
         );
         let list =
             json!({"format": 1, "experiments": [actions::card(&done), actions::card(&draft)]});
