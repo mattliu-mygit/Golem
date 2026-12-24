@@ -85,14 +85,17 @@ fn stage_files(
     // Whether the dataset the archive copies now still has the digest the experiment pinned, so a
     // reader knows whether its answers are the ones the judges compared against; null when it never
     // pinned one.
-    let dataset_changed = experiment.pinned_plan.as_ref().and_then(|pinned| {
-        let digest = pinned["dataset_sha256"].as_str()?;
-        let plan = super::plan::Plan::parse(&pinned["plan"]).ok()?;
+    let mut dataset_changed = None;
+    if let Some(pinned) = &experiment.pinned_plan
+        && let Some(digest) = pinned["dataset_sha256"].as_str()
+    {
+        let plan = super::plan::Plan::parse(&pinned["plan"])
+            .map_err(|problem| format!("the pinned plan doesn't parse: {problem}"))?;
         let now = super::dataset::load(&plan)
             .ok()
             .map(|dataset| dataset.sha256);
-        Some(now.as_deref() != Some(digest))
-    });
+        dataset_changed = Some(now.as_deref() != Some(digest));
+    }
     let record = json!({
         "experiment_id": experiment.experiment_id,
         "status": experiment.status,
@@ -744,6 +747,26 @@ mod tests {
         let failed = write(&fixture.store, &fixture.state, &fixture.id);
 
         assert!(failed.is_err());
+        assert!(fixture.folder().join("transcripts").exists());
+        assert!(!fixture.archive().exists());
+    }
+
+    #[test]
+    fn a_pinned_plan_that_no_longer_parses_fails_the_archive_and_keeps_the_transcripts() {
+        let fixture = Fixture::new();
+        fixture.store.start(&fixture.id, 1).unwrap();
+        let pinned = json!({"plan": {"question": "q", "retired_field": true},
+                            "dataset_sha256": "x"});
+        fixture.store.pin(&fixture.id, &pinned).unwrap();
+
+        let failed = write(&fixture.store, &fixture.state, &fixture.id)
+            .err()
+            .unwrap();
+
+        assert!(
+            failed.starts_with("the pinned plan doesn't parse: invalid_plan"),
+            "{failed}"
+        );
         assert!(fixture.folder().join("transcripts").exists());
         assert!(!fixture.archive().exists());
     }

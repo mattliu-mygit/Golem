@@ -464,19 +464,15 @@ pub fn results_view(store: &ExperimentStore, found: &Experiment) -> Result<Value
         )));
     };
     let comparison = &result["comparison"];
-    // A plan saved before a field it no longer has ranks the arms against the result's base.
-    let plan = super::plan::Plan::parse(&found.plan).ok();
-    let calls = match &plan {
-        Some(plan) if plan.comparison().subject == super::plan::Subject::Steps => {
-            store.succeeded_calls(id).map_err(refusal)?
-        }
-        _ => Vec::new(),
+    let plan = Plan::parse(&found.plan)
+        .map_err(|problem| refused(format!("Experiment {id}'s plan doesn't parse: {problem}")))?;
+    let calls = if plan.comparison().subject == super::plan::Subject::Steps {
+        store.succeeded_calls(id).map_err(refusal)?
+    } else {
+        Vec::new()
     };
-    let answers = plan
-        .as_ref()
-        .map(|plan| super::compare::read_answers(plan, &calls))
-        .unwrap_or_default();
-    let ranked = super::compare::rank(plan.as_ref(), result, &calls, &answers);
+    let answers = super::compare::read_answers(&plan, &calls);
+    let ranked = super::compare::rank(&plan, result, &calls, &answers);
     // Ranked steps have fixture arms, which nothing should install.
     let accepted: Vec<&Value> = comparison["arms"]
         .as_array()
@@ -489,12 +485,10 @@ pub fn results_view(store: &ExperimentStore, found: &Experiment) -> Result<Value
     let calls_detail = store.calls_detail(id).map_err(refusal)?;
     let timeline = timeline(&calls_detail);
     let run = super::answers::Run {
-        plan: plan.as_ref(),
+        plan: &plan,
         result,
         calls: &calls_detail,
-        dates: plan
-            .as_ref()
-            .and_then(|plan| item_dates(plan, result, &calls)),
+        dates: item_dates(&plan, result, &calls),
     };
     // The answer per question first; the page draws it and folds the rest under it.
     let mut views: Vec<Value> = super::answers::answer(&ranked, &run).into_iter().collect();
@@ -648,6 +642,15 @@ pub fn resume(path: &Path, id: &str, mode: &Mode) -> Result<Option<Value>> {
             listed(&problems)
         )));
     }
+    let plan = match &found.pinned_plan {
+        None => &found.plan,
+        Some(pinned) => &pinned["plan"],
+    };
+    let plan = Plan::parse(plan).map_err(|problem| {
+        refused(format!(
+            "Experiment {id}'s pinned plan doesn't parse, so nothing resumed: {problem}"
+        ))
+    })?;
     let (succeeded, failed) = store.call_counts(id).map_err(refusal)?;
     // What the calls left may spend: the start's estimate, less each step's succeeded calls.
     let cost_estimate = match store
@@ -668,32 +671,26 @@ pub fn resume(path: &Path, id: &str, mode: &Mode) -> Result<Option<Value>> {
             // Drafts and judges left run where the config places them now; tool-using calls
             // where they started, and when the config moved them the preview warns with the
             // daemon's own refusal (`ToolsPlace::moved_to`).
-            let plan = match &found.pinned_plan {
-                None => &found.plan,
-                Some(pinned) => &pinned["plan"],
-            };
-            if let Ok(plan) = Plan::parse(plan) {
-                let mut places = placement::where_kinds_run(&plan);
-                let mut moved = None;
-                if let (Ok(places), Some(started)) = (
-                    &mut places,
-                    found
-                        .pinned_plan
-                        .as_ref()
-                        .and_then(placement::ToolsPlace::pinned),
-                ) {
-                    places.insert(
-                        placement::Kind::Tool,
-                        started.provider().map(str::to_string),
-                    );
-                    moved = placement::tools_place_now()
-                        .ok()
-                        .and_then(|now| started.moved_to(&now))
-                        .map(|refusal| format!(" The resume will fail: {refusal}."));
-                }
-                cost::name_places(&mut remaining, &plan, &places);
-                remaining.summary.extend(moved);
+            let mut places = placement::where_kinds_run(&plan);
+            let mut moved = None;
+            if let (Ok(places), Some(started)) = (
+                &mut places,
+                found
+                    .pinned_plan
+                    .as_ref()
+                    .and_then(placement::ToolsPlace::pinned),
+            ) {
+                places.insert(
+                    placement::Kind::Tool,
+                    started.provider().map(str::to_string),
+                );
+                moved = placement::tools_place_now()
+                    .ok()
+                    .and_then(|now| started.moved_to(&now))
+                    .map(|refusal| format!(" The resume will fail: {refusal}."));
             }
+            cost::name_places(&mut remaining, &plan, &places);
+            remaining.summary.extend(moved);
             json!(remaining)
         }
         None => Value::Null,

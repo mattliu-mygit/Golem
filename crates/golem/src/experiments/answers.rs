@@ -35,8 +35,8 @@ const MONTHS: [&str; 12] = [
 
 /// What the sections read beyond the ranking.
 pub struct Run<'a> {
-    /// The plan as compared, or none for a saved plan that no longer parses.
-    pub plan: Option<&'a Plan>,
+    /// The plan as compared.
+    pub plan: &'a Plan,
     /// The stored result: the base arm, the judged rows, and the call counts.
     pub result: &'a Value,
     /// Every recorded call (`calls_detail`): its step, item, arm, status, and duration.
@@ -141,8 +141,7 @@ fn thinking(step: &StepScores) -> &str {
 }
 
 /// The ranked steps' prompt when every one shares it, on one line and clipped.
-fn shared_prompt(plan: Option<&Plan>, ids: &[&str]) -> Option<String> {
-    let plan = plan?;
+fn shared_prompt(plan: &Plan, ids: &[&str]) -> Option<String> {
     let prompts: Vec<&str> = ids
         .iter()
         .filter_map(|id| plan.steps.iter().find(|step| step.name == *id))
@@ -171,7 +170,7 @@ fn data_line(items: usize, run: &Run) -> Value {
             }
         });
     let items = format!("{items} {}", nouns("item", items));
-    match run.plan.and_then(|plan| plan.data_source.as_deref()) {
+    match run.plan.data_source.as_deref() {
         Some(source) => line("Data", format!("{items} from {source}{dates}.")),
         None => line(
             "Data",
@@ -184,7 +183,9 @@ fn data_line(items: usize, run: &Run) -> Value {
 fn arm_lines(arms: &[String], run: &Run, what: &str) -> Vec<Value> {
     let described = |arm: &str| {
         run.plan
-            .and_then(|plan| plan.arms.iter().find(|a| a.id == arm))
+            .arms
+            .iter()
+            .find(|a| a.id == arm)
             .and_then(|a| a.description.clone())
     };
     if arms.iter().all(|arm| described(arm).is_none()) {
@@ -370,10 +371,7 @@ fn steps(ranked: &Ranked, study: &Study, run: &Run) -> Option<Value> {
         .len();
     let arms: Vec<String> = match &study.order {
         Some(order) => order.iter().flatten().cloned().collect(),
-        None => run
-            .plan
-            .map(|plan| plan.arms.iter().map(|a| a.id.clone()).collect())
-            .unwrap_or_default(),
+        None => run.plan.arms.iter().map(|a| a.id.clone()).collect(),
     };
     // Items with a best-rung draft every step scored in the lowest quarter of the scale: likely a
     // broken draft, not a judge's mistake.
@@ -420,10 +418,7 @@ fn steps(ranked: &Ranked, study: &Study, run: &Run) -> Option<Value> {
     sections.extend(agreement_section(study, noun));
     sections.extend(items_section(study, &arms, noun, &broken));
     sections.extend(time_section(study, noun));
-    let question = run
-        .plan
-        .map(|plan| plan.question.clone())
-        .unwrap_or_else(|| text(&run.result["question"]).to_string());
+    let question = run.plan.question.clone();
     Some(json!({
         "ditto_view": VERSION, "kind": "experiment", "title": clip(&title, 200),
         "summary": clip(if question.is_empty() { &title } else { &question }, SUMMARY_CHARS),
@@ -515,15 +510,14 @@ fn tested_steps(
 
 /// What the steps are held against, in words, from the plan.
 fn study_reference(run: &Run) -> String {
-    run.plan
-        .map_or(String::new(), |plan| match plan.comparison().against {
-            super::plan::Against::Labels { field } => {
-                format!("the labels in each item's answer ({field})")
-            }
-            super::plan::Against::Step { step } => format!("step {step}'s scores"),
-            super::plan::Against::KnownOrder { .. } => "the known order".into(),
-            super::plan::Against::BaseArm {} => "the base arm".into(),
-        })
+    match run.plan.comparison().against {
+        super::plan::Against::Labels { field } => {
+            format!("the labels in each item's answer ({field})")
+        }
+        super::plan::Against::Step { step } => format!("step {step}'s scores"),
+        super::plan::Against::KnownOrder { .. } => "the known order".into(),
+        super::plan::Against::BaseArm {} => "the base arm".into(),
+    }
 }
 
 fn order_section(
@@ -1098,14 +1092,7 @@ fn arms(ranked: &Ranked, run: &Run) -> Option<Value> {
         }
     }
     let board_rows: Vec<&Value> = ranked.leaderboard["rows"].as_array()?.iter().collect();
-    let arm_ids: Vec<String> = run.plan.map_or_else(
-        || {
-            std::iter::once(base.clone())
-                .chain(board_rows.iter().map(|r| text(&r["id"]).to_string()))
-                .collect()
-        },
-        |plan| plan.arms.iter().map(|a| a.id.clone()).collect(),
-    );
+    let arm_ids: Vec<String> = run.plan.arms.iter().map(|a| a.id.clone()).collect();
     let beat: Vec<&str> = board_rows
         .iter()
         .filter(|r| r["verdict"] == "good")
@@ -1119,7 +1106,7 @@ fn arms(ranked: &Ranked, run: &Run) -> Option<Value> {
     let items = grid.len();
     let mut terms = vec![data_line(items, run)];
     terms.extend(arm_lines(&arm_ids, run, "Arms"));
-    if let Some(judge) = run.plan.and_then(Plan::judge) {
+    if let Some(judge) = run.plan.judge() {
         terms.push(line("Judged", format!("{} scored every arm's draft of an item side by side on {field}, {} {} per draft, without knowing which arm wrote it.", judge.model, judge.judges.unwrap_or(1), if judge.judges.unwrap_or(1) == 1 { "call" } else { "calls" })));
     }
     terms.push(calls_line(run, &[], items));
@@ -1324,10 +1311,7 @@ fn arms(ranked: &Ranked, run: &Run) -> Option<Value> {
         ));
     }
     // Time per item per arm: the draft step's calls.
-    let draft = run
-        .plan
-        .and_then(|plan| plan.steps.iter().find(|s| s.kind == "draft"))
-        .map(|s| s.name.clone());
+    let draft = run.plan.draft().map(|s| s.name.clone());
     if let Some(draft) = draft {
         let mut seconds: BTreeMap<String, Vec<f64>> = BTreeMap::new();
         for call in run
@@ -1380,7 +1364,7 @@ fn arms(ranked: &Ranked, run: &Run) -> Option<Value> {
             ));
         }
     }
-    let question = run.plan.map(|p| p.question.clone()).unwrap_or_default();
+    let question = run.plan.question.clone();
     Some(json!({
         "ditto_view": VERSION, "kind": "experiment", "title": clip(&title, 200),
         "summary": clip(if question.is_empty() { &title } else { &question }, SUMMARY_CHARS),
@@ -1582,9 +1566,9 @@ mod tests {
     /// What experiment-results prints for an invented study, the parts the page's answer reads.
     fn served(made: Made) -> Value {
         let (plan, result, calls, detail, saved) = made;
-        let ranked = rank(Some(&plan), &result, &calls, &Default::default());
+        let ranked = rank(&plan, &result, &calls, &Default::default());
         let run = Run {
-            plan: Some(&plan),
+            plan: &plan,
             result: &result,
             calls: &detail,
             dates: Some(("2026-11-03T12:00:00Z".into(), "2026-12-02T12:00:00Z".into())),
@@ -1713,9 +1697,9 @@ mod tests {
             6,
             0,
         );
-        let ranked = rank(Some(&plan), &result, &calls, &Default::default());
+        let ranked = rank(&plan, &result, &calls, &Default::default());
         let run = Run {
-            plan: Some(&plan),
+            plan: &plan,
             result: &result,
             calls: &detail,
             dates: None,
@@ -1750,9 +1734,9 @@ mod tests {
         for call in calls.iter_mut().filter(|call| call.step == "j_new") {
             call.result["effort"] = json!("high");
         }
-        let ranked = rank(Some(&plan), &result, &calls, &Default::default());
+        let ranked = rank(&plan, &result, &calls, &Default::default());
         let run = Run {
-            plan: Some(&plan),
+            plan: &plan,
             result: &result,
             calls: &detail,
             dates: None,
@@ -1789,9 +1773,18 @@ mod tests {
             .collect();
         let result = json!({"base": "base", "primary_metric": "reasoning", "rows": rows,
                             "calls": {"total": 24, "succeeded": 24, "failed": 0}});
-        let ranked = rank(None, &result, &[], &Default::default());
+        let plan = Plan::parse(&json!({
+            "question": "Do labels help?", "dataset": "/data", "split": "tune", "pilot_items": 1,
+            "arms": [{"id": "base"}, {"id": "labeled"}],
+            "steps": [{"name": "draft", "type": "draft", "provider": "devin", "model": "m"},
+                      {"name": "judge", "type": "judge", "provider": "devin", "model": "m",
+                       "judges": 2, "metrics": ["reasoning"]}],
+            "primary_metric": "reasoning",
+        }))
+        .unwrap();
+        let ranked = rank(&plan, &result, &[], &Default::default());
         let run = Run {
-            plan: None,
+            plan: &plan,
             result: &result,
             calls: &[],
             dates: None,
@@ -1815,9 +1808,9 @@ mod tests {
         let empty = json!({"base": "base", "primary_metric": "reasoning", "rows": [], "calls": {}});
         assert!(
             answer(
-                &rank(None, &empty, &[], &Default::default()),
+                &rank(&plan, &empty, &[], &Default::default()),
                 &Run {
-                    plan: None,
+                    plan: &plan,
                     result: &empty,
                     calls: &[],
                     dates: None
@@ -1830,12 +1823,12 @@ mod tests {
     #[test]
     fn a_study_with_no_scores_has_no_answer() {
         let (plan, result, _, detail, _) = tie();
-        let ranked = rank(Some(&plan), &result, &[], &Default::default());
+        let ranked = rank(&plan, &result, &[], &Default::default());
         assert!(
             answer(
                 &ranked,
                 &Run {
-                    plan: Some(&plan),
+                    plan: &plan,
                     result: &result,
                     calls: &detail,
                     dates: None

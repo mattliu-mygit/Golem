@@ -237,37 +237,28 @@ impl Row {
     }
 }
 
-/// Ranks what the plan's comparison names. `plan` is none for a saved plan that no longer
-/// parses, which ranks the arms against the result's base. `answers` holds each item's
-/// `answers/<id>.json`, which only a comparison against labels reads.
+/// Ranks what the plan's comparison names. `answers` holds each item's `answers/<id>.json`,
+/// which only a comparison against labels reads.
 pub fn rank(
-    plan: Option<&Plan>,
+    plan: &Plan,
     result: &Value,
     calls: &[CallResult],
     answers: &BTreeMap<String, Value>,
 ) -> Ranked {
-    let base = result["base"].as_str().unwrap_or_default();
-    let Some(plan) = plan else {
-        let field = result["primary_metric"].as_str().unwrap_or_default();
-        return rank_arms(result, base, field, None);
-    };
     let compare = plan.comparison();
     let field = plan.score_field();
     if compare.subject == Subject::Arms {
-        return rank_arms(result, base, &field, Some(&plan.compare_subjects()));
+        let base = result["base"].as_str().unwrap_or_default();
+        return rank_arms(result, base, &field, &plan.compare_subjects());
     }
     rank_steps(plan, &compare, &field, calls, answers)
 }
 
 /// Each arm against the base on `field`: the paired bootstrap `execute` scores with. Its one
 /// metric's tone is against the base, not a leader: the base is what an arm must beat.
-fn rank_arms(result: &Value, base: &str, field: &str, subjects: Option<&[String]>) -> Ranked {
+fn rank_arms(result: &Value, base: &str, field: &str, subjects: &[String]) -> Ranked {
     let rows = result["rows"].as_array().map_or(&[][..], Vec::as_slice);
     let comparison = compare(&judged_answers(rows), base, field, RESAMPLES, SEED);
-    let subjects: Vec<String> = match subjects {
-        Some(listed) => listed.to_vec(),
-        None => comparison.arms.iter().map(|d| d.arm.clone()).collect(),
-    };
     let mut ranked: Vec<Row> = subjects
         .iter()
         .map(|arm| {
@@ -1050,7 +1041,7 @@ mod tests {
     #[test]
     fn pairwise_order_skips_tied_rungs_and_counts_a_judges_ties_as_not_right() {
         let plan = plan(ladder(), "pairwise_order");
-        let ranked = rank(Some(&plan), &json!({}), &calls(), &BTreeMap::new());
+        let ranked = rank(&plan, &json!({}), &calls(), &BTreeMap::new());
         // Each item has 5 strictly ordered pairs (best-same tie skipped). j_a: 5 of 5 on i1, 4
         // of 5 on i2 (best ties mid); j_b: 4 of 5 on i1 (mid below worst), 5 of 5 on i2.
         let ids: Vec<&Value> = ranked.leaderboard["rows"]
@@ -1093,7 +1084,7 @@ mod tests {
     #[test]
     fn rank_correlation_averages_each_items_tau_b_and_skips_an_unordered_judge() {
         let plan = plan(ladder(), "rank_correlation");
-        let ranked = rank(Some(&plan), &json!({}), &calls(), &BTreeMap::new());
+        let ranked = rank(&plan, &json!({}), &calls(), &BTreeMap::new());
         // The ladder ties best and same: 5 of its 6 pairs are ordered. j_a's i1 scores tie the
         // same pair, so tau-b = 5 / sqrt(5 * 5) = 1.
         let j_a = row(&ranked, "j_a");
@@ -1122,7 +1113,7 @@ mod tests {
     #[test]
     fn a_known_order_computes_every_ladder_metric_with_the_plans_metric_as_default() {
         let plan = plan(ladder(), "separation");
-        let ranked = rank(Some(&plan), &json!({}), &calls(), &BTreeMap::new());
+        let ranked = rank(&plan, &json!({}), &calls(), &BTreeMap::new());
         let ids: Vec<&Value> = ranked.leaderboard["metrics"]
             .as_array()
             .unwrap()
@@ -1218,7 +1209,7 @@ mod tests {
     #[test]
     fn labels_and_steps_compute_distance_agreement_and_correlation() {
         let against_j_b = plan(json!({"kind": "step", "step": "j_b"}), "agreement");
-        let ranked = rank(Some(&against_j_b), &json!({}), &calls(), &BTreeMap::new());
+        let ranked = rank(&against_j_b, &json!({}), &calls(), &BTreeMap::new());
         // j_a is within 0.5 of j_b on 1 of 4 scores on i1 and 2 of 4 on i2.
         assert_eq!(row(&ranked, "j_a")["value"], json!(0.375));
         assert_eq!(row(&ranked, "j_a")["n"], json!(2));
@@ -1235,7 +1226,7 @@ mod tests {
                 json!({"gold": {"best": 5, "same": 5, "mid": 3, "worst": 1}}),
             ),
         ]);
-        let ranked = rank(Some(&labeled), &json!({}), &calls(), &answers);
+        let ranked = rank(&labeled, &json!({}), &calls(), &answers);
         assert_eq!(ranked.leaderboard["metric"]["better"], "lower");
         // The judge step scores 3: 0 from every i1 label, mean 1.5 from i2's.
         assert_eq!(row(&ranked, "judge")["value"], json!(0.75));
@@ -1315,7 +1306,7 @@ mod tests {
     #[test]
     fn the_agreement_matrix_is_symmetric_and_orders_agreeing_steps_together() {
         let plan = plan(ladder(), "pairwise_order");
-        let ranked = rank(Some(&plan), &json!({}), &calls(), &BTreeMap::new());
+        let ranked = rank(&plan, &json!({}), &calls(), &BTreeMap::new());
         let study = ranked.study.unwrap();
         let matrix = study.agreement.unwrap();
         let n = matrix.labels.len();
@@ -1379,40 +1370,36 @@ mod tests {
             "primary_metric": "r",
         }))
         .unwrap();
-        for ranked in [
-            rank(Some(&plan), &result, &[], &BTreeMap::new()),
-            rank(None, &result, &[], &BTreeMap::new()),
-        ] {
-            assert!(ranked.install_relevant);
-            assert_eq!(ranked.ladder, Value::Null);
-            for arm in stored["arms"].as_array().unwrap() {
-                let found = row(&ranked, arm["arm"].as_str().unwrap());
-                assert_eq!(found["value"], arm["delta"]);
-                assert_eq!(found["interval"], json!([arm["lo"], arm["hi"]]));
-                assert_eq!(found["n"], arm["n"]);
-                let verdict = match arm["clears"].as_str().unwrap() {
-                    "up" => "good",
-                    "down" => "bad",
-                    _ => "neutral",
-                };
-                assert_eq!(found["verdict"], verdict);
-            }
-            let ids: Vec<&Value> = ranked.leaderboard["rows"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|row| &row["id"])
-                .collect();
-            assert_eq!(ids, [&json!("a"), &json!("b")], "best first");
-            assert_eq!(ranked.leaderboard["metric_default"], "mean_diff");
-            let a = &row(&ranked, "a")["by_metric"]["mean_diff"];
-            assert_eq!(a["value"], row(&ranked, "a")["value"]);
-            // a's range lies wholly above b's, so neither could swap ranks.
-            assert_eq!(a["rank_range"], json!([1, 1]));
-            assert_eq!(
-                row(&ranked, "b")["by_metric"]["mean_diff"]["rank_range"],
-                json!([2, 2])
-            );
+        let ranked = rank(&plan, &result, &[], &BTreeMap::new());
+        assert!(ranked.install_relevant);
+        assert_eq!(ranked.ladder, Value::Null);
+        for arm in stored["arms"].as_array().unwrap() {
+            let found = row(&ranked, arm["arm"].as_str().unwrap());
+            assert_eq!(found["value"], arm["delta"]);
+            assert_eq!(found["interval"], json!([arm["lo"], arm["hi"]]));
+            assert_eq!(found["n"], arm["n"]);
+            let verdict = match arm["clears"].as_str().unwrap() {
+                "up" => "good",
+                "down" => "bad",
+                _ => "neutral",
+            };
+            assert_eq!(found["verdict"], verdict);
         }
+        let ids: Vec<&Value> = ranked.leaderboard["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| &row["id"])
+            .collect();
+        assert_eq!(ids, [&json!("a"), &json!("b")], "best first");
+        assert_eq!(ranked.leaderboard["metric_default"], "mean_diff");
+        let a = &row(&ranked, "a")["by_metric"]["mean_diff"];
+        assert_eq!(a["value"], row(&ranked, "a")["value"]);
+        // a's range lies wholly above b's, so neither could swap ranks.
+        assert_eq!(a["rank_range"], json!([1, 1]));
+        assert_eq!(
+            row(&ranked, "b")["by_metric"]["mean_diff"]["rank_range"],
+            json!([2, 2])
+        );
     }
 }

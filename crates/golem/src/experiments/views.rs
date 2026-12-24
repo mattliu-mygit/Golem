@@ -1334,7 +1334,7 @@ mod tests {
                 duration_ms: Some(1000),
             });
         }
-        super::super::compare::rank(Some(&plan), &json!({}), &calls, &Default::default())
+        super::super::compare::rank(&plan, &json!({}), &calls, &Default::default())
     }
 
     fn view<'a>(views: &'a [Value], id: &str) -> &'a Value {

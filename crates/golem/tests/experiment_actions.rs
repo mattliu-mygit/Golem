@@ -306,7 +306,7 @@ fn an_experiment_is_planned_through_its_problems_then_started_cancelled_and_resu
 fn finished(plugin: &Plugin) {
     plugin.run(&["experiments"]).json();
     let pinned = json!({
-        "plan": {"question": "q", "split": "dev"},
+        "plan": serde_json::from_str::<Value>(&plan("reasoning")).unwrap(),
         "skills": {"base": "OLD\n", "candidate": "NEW\n"},
         "dataset_sha256": "x",
     });
@@ -432,6 +432,57 @@ fn skill_install_backs_up_the_skill_then_writes_the_tested_skill_and_can_be_undo
     ]);
     assert_eq!(base_only.code, 1);
     assert!(base_only.err.contains("has no arm other with a skill"));
+}
+
+#[test]
+fn a_plan_that_no_longer_parses_is_an_error_naming_its_experiment() {
+    let plugin = Plugin::bare();
+    plugin.run(&["experiments"]).json();
+    // A failed experiment with a partial result, whose plan has a field Golem no longer knows.
+    let mut old: Value = serde_json::from_str(&plan("reasoning")).unwrap();
+    old["retired_field"] = json!(true);
+    let pinned = json!({"plan": old, "skills": {"base": "OLD\n", "candidate": "NEW\n"}});
+    rusqlite::Connection::open(plugin.db())
+        .unwrap()
+        .execute(
+            "INSERT INTO experiments (experiment_id, status, created_at, plan, pinned_plan, \
+             plan_revision, result) VALUES ('exp-old', 'failed', '2026-12-04T00:00:00+00:00', ?, \
+             ?, 1, ?)",
+            (
+                old.to_string(),
+                pinned.to_string(),
+                json!({"comparison": {"arms": []}}).to_string(),
+            ),
+        )
+        .unwrap();
+
+    let results = plugin.run(&["experiment-results", "--item", "exp-old"]);
+    assert_eq!(results.code, 1, "{}", results.out);
+    assert!(
+        results
+            .err
+            .contains("Experiment exp-old's plan doesn't parse")
+            && results.err.contains("retired_field"),
+        "{}",
+        results.err
+    );
+    let resume = plugin.run(&["experiment-resume", "--item", "exp-old", "--print"]);
+    assert_eq!(resume.code, 1, "{}", resume.out);
+    assert!(
+        resume
+            .err
+            .contains("Experiment exp-old's pinned plan doesn't parse, so nothing resumed")
+            && resume.err.contains("retired_field"),
+        "{}",
+        resume.err
+    );
+    // The list and the experiment's status still read it.
+    let listed = plugin.run(&["experiments"]).json();
+    assert_eq!(listed["experiments"][0]["experiment_id"], "exp-old");
+    let status = plugin
+        .run(&["experiment-status", "--item", "exp-old"])
+        .json();
+    assert_eq!(status["status"], "failed");
 }
 
 #[test]

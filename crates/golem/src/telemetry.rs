@@ -33,7 +33,7 @@ use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::trace::{SdkTracer, SdkTracerProvider};
 use serde_json::{Value, json};
 
-use crate::experiments::plan::Plan;
+use crate::experiments::plan::{Plan, Problem};
 use crate::experiments::store::{Experiment, ExperimentStore, FinishedCall};
 
 /// The setting that turns export on, the one that adds prompts and answers, and their value that
@@ -113,14 +113,18 @@ pub fn export_experiment(store: &ExperimentStore, id: &str) {
         .and_then(|found| Ok((found, store.finished_calls(id)?)));
     match read {
         Ok((Some(experiment), calls)) => {
-            emit(
+            let emitted = emit(
                 &provider.tracer("golem"),
                 &experiment,
                 &calls,
                 exports_content(),
                 SystemTime::now(),
             );
-            if let Err(error) = provider.force_flush() {
+            if let Err(problem) = emitted {
+                eprintln!(
+                    "Experiment {id} could not be exported: its plan doesn't parse: {problem}"
+                );
+            } else if let Err(error) = provider.force_flush() {
                 eprintln!("Experiment {id} could not be exported: {error}");
             }
         }
@@ -163,19 +167,19 @@ fn attribute(key: String, value: &Value) -> KeyValue {
 }
 
 /// Builds the experiment's trace with `tracer`, with prompts and answers when `content`; `now`
-/// ends the experiment's span.
+/// ends the experiment's span. A plan that doesn't parse builds nothing.
 fn emit(
     tracer: &SdkTracer,
     experiment: &Experiment,
     calls: &[FinishedCall],
     content: bool,
     now: SystemTime,
-) {
+) -> Result<(), Problem> {
     let source = experiment
         .pinned_plan
         .as_ref()
         .map_or(&experiment.plan, |pinned| &pinned["plan"]);
-    let plan = Plan::parse(source).ok();
+    let plan = Plan::parse(source)?;
     let timed: Vec<(&FinishedCall, (SystemTime, SystemTime))> = calls
         .iter()
         .filter_map(|call| Some((call, times(call)?)))
@@ -187,12 +191,10 @@ fn emit(
         KeyValue::new("golem.experiment.status", experiment.status.clone()),
         KeyValue::new("golem.experiment.calls", calls.len() as i64),
     ];
-    if let Some(plan) = &plan {
-        attributes.push(KeyValue::new(
-            "golem.experiment.primary_metric",
-            plan.primary_metric.clone(),
-        ));
-    }
+    attributes.push(KeyValue::new(
+        "golem.experiment.primary_metric",
+        plan.primary_metric.clone(),
+    ));
     let comparison = experiment
         .result
         .as_ref()
@@ -220,7 +222,7 @@ fn emit(
     }
     let root_cx = Context::new().with_span(root);
 
-    for step in plan.iter().flat_map(|plan| &plan.steps) {
+    for step in &plan.steps {
         let mine: Vec<&(&FinishedCall, (SystemTime, SystemTime))> = timed
             .iter()
             .filter(|(call, _)| call.step == step.name)
@@ -255,6 +257,7 @@ fn emit(
         step_cx.span().end_with_timestamp(step_end);
     }
     root_cx.span().end_with_timestamp(now);
+    Ok(())
 }
 
 /// One call's span under its step's.
@@ -498,7 +501,8 @@ mod tests {
                 &calls,
                 false,
                 SystemTime::now(),
-            );
+            )
+            .unwrap();
             provider.force_flush().unwrap();
             exporter.get_finished_spans().unwrap().len()
         };
@@ -553,7 +557,8 @@ mod tests {
             &calls,
             content,
             now,
-        );
+        )
+        .unwrap();
         provider.force_flush().unwrap();
         exporter.get_finished_spans().unwrap()
     }
@@ -743,7 +748,7 @@ mod tests {
             .with_resource(resource())
             .build();
         let now = SystemTime::now();
-        emit(&provider.tracer("golem"), &experiment(), &[], false, now);
+        emit(&provider.tracer("golem"), &experiment(), &[], false, now).unwrap();
         provider.force_flush().unwrap();
         let (head, body) = collector.join().unwrap();
         let head = head.to_ascii_lowercase();
@@ -801,6 +806,26 @@ mod tests {
         let judge = named(&on, "chat m");
         assert_eq!(get(judge, "gen_ai.input.messages"), None);
         assert!(parse(judge, "gen_ai.output.messages").is_some());
+    }
+
+    #[test]
+    fn a_pinned_plan_that_no_longer_parses_exports_nothing() {
+        let exporter = InMemorySpanExporter::default();
+        let provider = SdkTracerProvider::builder()
+            .with_simple_exporter(exporter.clone())
+            .build();
+        let mut old = experiment();
+        old.pinned_plan.as_mut().unwrap()["plan"]["retired_field"] = json!(true);
+        let refused = emit(
+            &provider.tracer("golem"),
+            &old,
+            &[],
+            false,
+            SystemTime::now(),
+        );
+        assert!(refused.unwrap_err().message.contains("retired_field"));
+        provider.force_flush().unwrap();
+        assert!(exporter.get_finished_spans().unwrap().is_empty());
     }
 
     #[test]
