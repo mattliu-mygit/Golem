@@ -358,7 +358,7 @@ impl ChatStore {
                 queue_held,
                 waiting: extra.waiting,
                 steering: extra.steering,
-                summary: Some(Self::summary(connection, id, &created_at)?),
+                summary: Self::summary(connection, id, &created_at)?,
                 context_tokens: extra.context_tokens,
             },
             deleting: extra.deleting,
