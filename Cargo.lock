@@ -378,7 +378,7 @@ version = "0.1.0"
 source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=bef9d0f5e6b265285725300b9cf3a87b71c9ea7d#bef9d0f5e6b265285725300b9cf3a87b71c9ea7d"
 dependencies = [
  "base64 0.23.1",
- "eevee-os 0.1.0 (git+https://github.com/mattliu-mygit/rust-eevee?rev=bef9d0f5e6b265285725300b9cf3a87b71c9ea7d)",
+ "eevee-os",
  "eevee-sandbox",
  "flate2",
  "jsonschema 0.65.0",
@@ -396,26 +396,13 @@ version = "0.1.0"
 source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=bef9d0f5e6b265285725300b9cf3a87b71c9ea7d#bef9d0f5e6b265285725300b9cf3a87b71c9ea7d"
 dependencies = [
  "eevee",
- "eevee-os 0.1.0 (git+https://github.com/mattliu-mygit/rust-eevee?rev=bef9d0f5e6b265285725300b9cf3a87b71c9ea7d)",
+ "eevee-os",
  "jsonschema 0.65.0",
  "libc",
  "serde",
  "serde_json",
  "sha2",
  "ts-rs",
-]
-
-[[package]]
-name = "eevee-os"
-version = "0.1.0"
-source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=55bdc873df69f3f07566a70d1b1d457cc9549ef6#55bdc873df69f3f07566a70d1b1d457cc9549ef6"
-dependencies = [
- "etcetera",
- "libc",
- "serde_json",
- "signal-hook",
- "tempfile",
- "toml_edit",
 ]
 
 [[package]]
@@ -437,7 +424,7 @@ version = "0.1.0"
 source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=bef9d0f5e6b265285725300b9cf3a87b71c9ea7d#bef9d0f5e6b265285725300b9cf3a87b71c9ea7d"
 dependencies = [
  "base64 0.23.1",
- "eevee-os 0.1.0 (git+https://github.com/mattliu-mygit/rust-eevee?rev=bef9d0f5e6b265285725300b9cf3a87b71c9ea7d)",
+ "eevee-os",
  "jsonschema 0.65.0",
  "libc",
  "serde",
@@ -474,7 +461,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -722,7 +709,7 @@ dependencies = [
  "dotenvy",
  "eevee",
  "eevee-chat",
- "eevee-os 0.1.0 (git+https://github.com/mattliu-mygit/rust-eevee?rev=bef9d0f5e6b265285725300b9cf3a87b71c9ea7d)",
+ "eevee-os",
  "eevee-sandbox",
  "golem-eval",
  "hex",
@@ -752,7 +739,7 @@ name = "golem-eval"
 version = "0.4.0"
 dependencies = [
  "eevee",
- "eevee-os 0.1.0 (git+https://github.com/mattliu-mygit/rust-eevee?rev=bef9d0f5e6b265285725300b9cf3a87b71c9ea7d)",
+ "eevee-os",
  "eevee-sandbox",
  "fancy-regex 0.14.0",
  "hex",
@@ -1500,9 +1487,9 @@ dependencies = [
 [[package]]
 name = "prompting-time-plugin"
 version = "0.1.0"
-source = "git+https://github.com/mattliu-mygit/prompting-time?rev=c8d42f8391e4cf30bccdf1f5e71063ed021c3409#c8d42f8391e4cf30bccdf1f5e71063ed021c3409"
+source = "git+https://github.com/mattliu-mygit/prompting-time?rev=c2efa973805ff499d708731e3eae321c9829e5d4#c2efa973805ff499d708731e3eae321c9829e5d4"
 dependencies = [
- "eevee-os 0.1.0 (git+https://github.com/mattliu-mygit/rust-eevee?rev=55bdc873df69f3f07566a70d1b1d457cc9549ef6)",
+ "eevee-os",
  "jsonschema 0.65.0",
  "security-framework",
  "serde",
@@ -1729,7 +1716,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2013,7 +2000,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2378,7 +2365,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
