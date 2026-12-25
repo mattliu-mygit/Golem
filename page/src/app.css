@@ -41,7 +41,7 @@ ol {
 }
 
 /* The sidebar folded to its rail: an arrow and "Golem · 2 need you" turned 90 degrees, read
-   bottom to top as Whooper's and Prompting Time's rails. */
+   bottom to top as Wooper's and Prompting Time's rails. */
 .m-page[data-folded] {
   grid-template-columns: 2rem minmax(0, 1fr);
 }

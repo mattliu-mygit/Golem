@@ -107,7 +107,7 @@ completion.
 
 ## Taking a new eevee or Ditto
 
-Prompting Time and its plugins (Golem, Rotom, Whooper, Trubbish) move to the same eevee commit
+Prompting Time and its plugins (Golem, Rotom, Wooper, Trubbish) move to the same eevee commit
 and the same Ditto version in one pass, so each lockfile has one `eevee-os` and one Ditto.
 
 - **eevee:** read `git log --oneline <old>..<new>` in rust-eevee; a subject with `!` changes
@@ -236,8 +236,8 @@ Commands exit 2 on a configuration error and 1 on any other error.
   confirmed; saving `chat_level` full in Settings changes only new chats, and saving ask, with no
   confirmation, makes every chat ask. `save-settings` refuses `chat_level` from a process the
   chat's agent started.
-- The chat's agent runs at `full` by default because Matt approved it as Whooper's
-  reviews and fixes do (Whooper ruling W11): "probably never ask unless it's
+- The chat's agent runs at `full` by default because Matt approved it as Wooper's
+  reviews and fixes do (Wooper ruling W11): "probably never ask unless it's
   harmful". `full` is Devin's bypass mode with the deny list as eevee's `reject` rules
   (`DevinOptions::reject`: a hook that refuses the call and lets the turn go on, where a
   deny rule alone ends the turn with no answer), and Claude Code's bypassPermissions mode

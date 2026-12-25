@@ -51,7 +51,7 @@
 //! folders.
 //!
 //! The agent works with its own tools, login, and the daemon's environment (without Devin
-//! Desktop's ACP_BACKEND and WINDSURF_EXT_HOST_PID, as Whooper runs Devin), passed as the spec's
+//! Desktop's ACP_BACKEND and WINDSURF_EXT_HOST_PID, as Wooper runs Devin), passed as the spec's
 //! `additions.env` over eevee's minimal environment: it is the user's agent, which builds
 //! datasets with `gh` and its own tools. A read-only GitHub token stored with `set-github-token`
 //! goes in as `GH_TOKEN`, so its `gh` reads with that token rather than the user's login; without

@@ -19,7 +19,7 @@ const SIDEBAR_FITS_REM = 48;
  * /hillclimbs/<experiment id>, and one chat with the orchestrator agent beside its newest hill
  * climb at /hillclimbs/chat/<chat id>), /providers, and /settings.
  * Prompting Time's `open {route}` selects the tab. « at the sidebar's top, or ⌘B (Ctrl+B), folds it
- * to a rail, an arrow and "Golem · 1 signed out" turned 90 degrees as Whooper's; a click on the rail or
+ * to a rail, an arrow and "Golem · 1 signed out" turned 90 degrees as Wooper's; a click on the rail or
  * ⌘B again opens it, and the page keeps the choice for every tab. In a page narrower than 48rem, as
  * Prompting Time's plugin pane often is, the sidebar starts folded whatever the choice, and a tab
  * picked from it folds it again.

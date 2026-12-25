@@ -475,7 +475,7 @@ fn a_config_naming_no_provider_for_golem_runs_every_call_locally() {
     let world = World::new();
     let config = world.config(
         "default = \"local\"\n\n[providers.elsewhere]\ncommand = \"/nonexistent/provider\"\n\n\
-         [whooper]\nreview = \"elsewhere\"\n\n[golem]\njudge_calls = \"local\"\n",
+         [wooper]\nreview = \"elsewhere\"\n\n[golem]\njudge_calls = \"local\"\n",
     );
     world.run(&world.plan(), &[("EEVEE_CONFIG", config.to_str().unwrap())]);
     assert_ran_locally(&world);

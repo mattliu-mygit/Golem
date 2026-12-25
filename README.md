@@ -124,7 +124,7 @@ field does in `examples/README.md`:
 ### What the chat's agent may not do
 
 At `chat_level = "full"`, the default, the chat's agent runs commands and edits files without
-asking you, as Whooper's reviews and fixes do, and the daemon warns once per start on its error
+asking you, as Wooper's reviews and fixes do, and the daemon warns once per start on its error
 output. The devin agent runs in Devin's bypass mode with the list below in its config, and the
 claude agent in Claude Code's bypassPermissions mode with the list as its disallowed tools. The
 codex agent runs in its workspace sandbox at both settings, and asks only before what the sandbox

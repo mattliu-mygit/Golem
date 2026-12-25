@@ -177,7 +177,7 @@ fn a_daemon_start_deletes_its_own_leftover_environments_and_not_another_owners()
              [providers.unused]\ncommand = {:?}\n\n\
              [golem]\ndraft_calls = \"nowhere\"\njudge_calls = \"first\"\n\
              tool_calls = \"second\"\n\n\
-             [whooper]\nreviews = \"unused\"\n",
+             [wooper]\nreviews = \"unused\"\n",
             second_command.display().to_string(),
             unused_command.display().to_string(),
         ),
@@ -193,9 +193,9 @@ fn a_daemon_start_deletes_its_own_leftover_environments_and_not_another_owners()
         golem_labels(&owner_tag(&plugin.db()), "exp-theirs"),
         "c",
     );
-    let mut whooper = ours("exp-whooper");
-    whooper[1].1 = "whooper".into();
-    create_with(&first, whooper, "d");
+    let mut wooper = ours("exp-wooper");
+    wooper[1].1 = "wooper".into();
+    create_with(&first, wooper, "d");
     create_with(&second, ours("exp-tools"), "e");
     create_with(&unused, ours("exp-unused"), "f");
 
@@ -217,7 +217,7 @@ fn a_daemon_start_deletes_its_own_leftover_environments_and_not_another_owners()
     running.stop();
     let logged = read(&log);
     assert_eq!(deleted(&log), 3, "{logged}");
-    assert_eq!(experiments_left(&first), ["exp-theirs", "exp-whooper"]);
+    assert_eq!(experiments_left(&first), ["exp-theirs", "exp-wooper"]);
     assert_eq!(experiments_left(&second), Vec::<String>::new());
     // The unusable setting is logged and the other kinds' providers are swept anyway.
     assert!(
