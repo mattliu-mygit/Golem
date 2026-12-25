@@ -269,24 +269,30 @@ export function createPageStore(link: HostLink) {
             s.loadError = null;
           });
       } else if (place.kind === "chat") {
-        // Only the run database holds the chat.
-        if (!changes.runs) return;
-        // The chat shows as soon as chat-read replies; the hill climb beside it is read after, and
-        // a failure there shows in the panel, so it doesn't hold back the conversation.
-        // The newest CHAT_WINDOW items, and each older window the user read, by its --before.
-        const args = ["--item", place.chatId, "--limit", String(CHAT_WINDOW)];
-        const windows = [args, ...chatBefores.map((before) => [...args, "--before", String(before)])];
-        const [chat, ...older] = (await Promise.all(windows.map((each) => read("chat-read", each)))) as ChatDetail[];
-        if (!current()) return;
-        setState((s) => {
-          // Reconciled into the shown chat, so the items that didn't change keep their elements,
-          // and an approval card the user is answering stays as it is, while the agent writes.
-          const held = s.chat?.chat_id === chat.chat_id ? snapshot(s.chat.chat) : null;
-          const shown = { ...chat, chat: joinChat(chat.chat, held, [...older.map((each) => each.chat), chat.chat]) };
-          if (held) reconcile(shown, "id")(s.chat!);
-          else s.chat = shown;
-          s.loadError = null;
-        });
+        // Only the run database holds the chat; a file in the folder of a hill climb the shown chat
+        // links changes only the panel beside it, so the chat as shown stands.
+        const drawn = state.chat?.chat_id === place.chatId ? state.chat : null;
+        if (!changes.runs && !drawn?.experiments.some((id) => changes.experiments.has(id))) return;
+        let chat: ChatDetail;
+        if (changes.runs || !drawn) {
+          // The chat shows as soon as chat-read replies; the hill climb beside it is read after, and
+          // a failure there shows in the panel, so it doesn't hold back the conversation.
+          // The newest CHAT_WINDOW items, and each older window the user read, by its --before.
+          const args = ["--item", place.chatId, "--limit", String(CHAT_WINDOW)];
+          const windows = [args, ...chatBefores.map((before) => [...args, "--before", String(before)])];
+          const [newest, ...older] = (await Promise.all(windows.map((each) => read("chat-read", each)))) as ChatDetail[];
+          chat = newest;
+          if (!current()) return;
+          setState((s) => {
+            // Reconciled into the shown chat, so the items that didn't change keep their elements,
+            // and an approval card the user is answering stays as it is, while the agent writes.
+            const held = s.chat?.chat_id === chat.chat_id ? snapshot(s.chat.chat) : null;
+            const shown = { ...chat, chat: joinChat(chat.chat, held, [...older.map((each) => each.chat), chat.chat]) };
+            if (held) reconcile(shown, "id")(s.chat!);
+            else s.chat = shown;
+            s.loadError = null;
+          });
+        } else chat = drawn;
         const shown = shownIn(chat);
         const readShown = shown !== null && (mayChange(shown, changes) || lastClimb?.id !== shown);
         // The climb chart's cards change when the chat links another hill climb, or while one hasn't ended.

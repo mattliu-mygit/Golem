@@ -69,6 +69,19 @@ describe("what a change notice reads", () => {
     });
   });
 
+  it("reads the hill climb beside a chat, and not the chat, when a file in its folder changes", { timeout: 10_000 }, async () => {
+    const shown = () => screen.findByRole("heading", { name: "Result" });
+    expect(await readsForTenNotices("/hillclimbs/chat/chat-000done", ["experiments/exp-0000done/views.json"], shown)).toEqual({
+      "experiment-status": 10,
+      "experiment-results": 10,
+      experiments: 10,
+    });
+  });
+
+  it("reads nothing beside a chat for a hill climb it doesn't link", { timeout: 10_000 }, async () => {
+    expect(await readsForTenNotices("/hillclimbs/chat/chat-000done", ["experiments/exp-0000run1/views.json"], () => screen.findByRole("heading", { name: "Result" }))).toEqual({});
+  });
+
   it("reads both lists on the hill climbs page", { timeout: 10_000 }, async () => {
     expect(await readsForTenNotices("/hillclimbs", ["runs-changed"], () => screen.findByRole("region", { name: "Untitled chat" }))).toEqual({ experiments: 10, chats: 10 });
   });
