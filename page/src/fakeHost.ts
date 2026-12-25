@@ -23,7 +23,8 @@ export interface FakeHostOptions {
   chatQueues?: Record<string, QueueItem[]>;
   /** Prompting Time's confirmation of a confirm action; without it every confirmation is cancelled. */
   confirm?: (action: string, args: string[]) => boolean | Promise<boolean>;
-  /** The route the host opens once the page is ready, as when the user opened a row. */
+  /** The route the host opens once the page is ready, as when the user opened a row; `/` unless
+   * given, as Prompting Time always opens one. */
   openOnReady?: string;
   /** Keeps a sign-in waiting until `finishSignIn` or `sign-in-cancel`, as a real browser sign-in does. */
   holdSignIn?: boolean;
@@ -464,7 +465,7 @@ export function createFakeGolem(options: FakeHostOptions = {}) {
     actions: Object.fromEntries(DECLARED.map((action) => [action, (args: string[]) => printed(action, args)])),
     confirm: preview,
     confirmActions: CONFIRM,
-    openOnReady: options.openOnReady,
+    openOnReady: options.openOnReady ?? "/",
   });
 
   return {

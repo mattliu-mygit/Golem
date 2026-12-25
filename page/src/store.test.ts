@@ -108,19 +108,50 @@ describe("the page store", () => {
     }
   });
 
-  it("reads nothing when Prompting Time opens the route ready already read", async () => {
-    const { store, send, calls } = storeWithHost();
+  // Prompting Time sends the route the user opened right after the page says it is ready, so each
+  // route opened directly reads the sidebar once and only its own data.
+  describe("opening a route directly", () => {
     const settle = async () => {
       for (let i = 0; i < 5; i++) await Promise.resolve();
     };
-    store.ready();
-    send({ type: "open", route: "/" });
-    await settle();
-    send({ type: "result", reply_to: calls("providers")[0], json: { format: 1, checked_at: null, providers: [], sign_in: null } });
-    send({ type: "result", reply_to: calls("experiments")[0], json: { format: 1, experiments: [] } });
-    send({ type: "result", reply_to: calls("chats")[0], json: { format: 1, chats: [] } });
-    await settle();
-    expect([calls("providers").length, calls("experiments").length, calls("chats").length]).toEqual([1, 1, 1]);
+    const PROVIDERS = { format: 1, checked_at: null, providers: [], sign_in: null };
+    /** The reads of each action once the first providers read replied, since a second read of one
+     * action waits for the first. */
+    async function reads(send: (message: object) => void, calls: (action: string) => number[]) {
+      await settle();
+      send({ type: "result", reply_to: calls("providers")[0], json: PROVIDERS });
+      await settle();
+      return Object.fromEntries(["providers", "experiments", "chats", "experiment-status"].map((action) => [action, calls(action).length]));
+    }
+
+    it("reads the providers and the hill climb, not the hill climbs list, for /hillclimbs/<id>", async () => {
+      const { store, send, calls } = storeWithHost();
+      store.ready();
+      send({ type: "open", route: "/hillclimbs/exp-1" });
+      expect(await reads(send, calls)).toEqual({ providers: 1, experiments: 0, chats: 0, "experiment-status": 1 });
+    });
+
+    it("reads the providers and the hill climbs once for /", async () => {
+      const { store, send, calls } = storeWithHost();
+      store.ready();
+      send({ type: "open", route: "/" });
+      expect(await reads(send, calls)).toEqual({ providers: 1, experiments: 1, chats: 1, "experiment-status": 0 });
+    });
+
+    it("reads the providers once for /providers", async () => {
+      const { store, send, calls } = storeWithHost();
+      store.ready();
+      send({ type: "open", route: "/providers" });
+      expect(await reads(send, calls)).toEqual({ providers: 1, experiments: 0, chats: 0, "experiment-status": 0 });
+    });
+
+    it("reads only the hill climb when the user opens one from /", async () => {
+      const { store, send, calls } = storeWithHost();
+      store.ready();
+      send({ type: "open", route: "/" });
+      send({ type: "open", route: "/hillclimbs/exp-1" });
+      expect(await reads(send, calls)).toEqual({ providers: 1, experiments: 1, chats: 1, "experiment-status": 1 });
+    });
   });
 
   // Prompting Time runs a page's calls at once, so their replies can land in any order.

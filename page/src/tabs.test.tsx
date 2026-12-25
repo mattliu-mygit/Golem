@@ -13,9 +13,11 @@ const tab = (name: RegExp) => screen.getByRole("button", { name });
 
 describe("Golem's tab sidebar", () => {
   it("starts on Hill climbs, counts signed-out providers, and opens each tab's route", async () => {
-    renderWithFakeHost();
+    const host = renderWithFakeHost();
+    // The hill climbs are read once Prompting Time opened /, before the user picks a tab.
+    await waitFor(() => expect(host.calls()).toContainEqual(["experiments"]));
     const sidebar = screen.getByRole("navigation", { name: "Golem" });
-    expect(await within(sidebar).findByRole("button", { name: /^Hill climbs/ })).toHaveAttribute("aria-current", "page");
+    expect(within(sidebar).getByRole("button", { name: /^Hill climbs/ })).toHaveAttribute("aria-current", "page");
     expect(within(sidebar).getAllByRole("button").map((button) => button.textContent)).toEqual(["Hill climbs", "Providers", "Settings"]);
 
     fireEvent.click(tab(/^Providers/));

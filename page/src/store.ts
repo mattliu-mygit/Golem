@@ -120,6 +120,8 @@ export function createPageStore(link: HostLink) {
   // The open route, kept beside the store, which applies a change only at its next flush, so reads
   // that finish after the user moved on are dropped.
   let route = "/";
+  /** Whether Prompting Time has opened a route yet; the page reads nothing before it does. */
+  let opened = false;
   let chatShown: string | null = null;
   /** The `--before` of each older window of the open chat the user read, oldest last, which each
    * read of the chat reads again, as eevee-chat's windows are refreshed. */
@@ -182,8 +184,8 @@ export function createPageStore(link: HostLink) {
     else s.providers = providers;
   }
 
-  /** Reads what the route shows besides the sidebar; a read that lands after the route changed, or
-   * after a newer read landed, is dropped. */
+  /** Reads what the route shows, on Providers the sidebar's provider check; a read that lands after
+   * the route changed, or after a newer read landed, is dropped. */
   async function readPlace() {
     const asked = route;
     const place = placeOf(asked);
@@ -243,6 +245,8 @@ export function createPageStore(link: HostLink) {
               s.chatPanelError = message(error);
             });
         }
+      } else if (place.kind === "providers") {
+        await readSidebar();
       } else if (place.kind === "settings") {
         const settings = await readSettings();
         if (current())
@@ -283,9 +287,9 @@ export function createPageStore(link: HostLink) {
     return settings as Settings;
   }
 
-  /** Reads the sidebar and what the route shows. */
+  /** Reads the sidebar and what the route shows; on Providers, what the route shows is the sidebar's. */
   function readAll() {
-    void readSidebar();
+    if (placeOf(route).kind !== "providers") void readSidebar();
     void readPlace();
   }
 
@@ -330,11 +334,14 @@ export function createPageStore(link: HostLink) {
     }
   }
 
-  /** Shows `next`. Opening the route already shown reads nothing: Prompting Time opens the route
-   * the user opened right after ready, which has read it, and changes read it again anyway. */
+  /** Shows `next`. Prompting Time opens the route the user opened right after ready, and the first
+   * open reads the sidebar with it; a later one reads only what the route shows, since changes read
+   * the sidebar again. Opening the route already shown reads nothing. */
   function open(next: string) {
     if (release !== undefined) holdFor(HOLD_MS);
-    if (next === route) return;
+    if (opened && next === route) return;
+    const first = !opened;
+    opened = true;
     route = next;
     chatShown = null;
     chatBefores = [];
@@ -346,17 +353,15 @@ export function createPageStore(link: HostLink) {
       s.chatPanelError = null;
       s.loadError = null;
     });
-    readAll();
+    if (first) readAll();
+    else void readPlace();
   }
 
   return {
     state,
     place: () => placeOf(state.route),
-    /** Tells the host the page listens, and reads the hill climbs it starts on. */
-    ready: () => {
-      host.ready();
-      readAll();
-    },
+    /** Tells the host the page listens; the route it opens next says what to read. */
+    ready: () => host.ready(),
     open,
     /** Reads the open tab again. */
     refresh: readAll,
