@@ -115,13 +115,16 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
     }
   }
   /** Runs a chat action, saying why it failed, unless the user cancelled Prompting Time's
-   * confirmation, which is their choice. `title` heads the failure. */
-  const act = async (title: string, action: Parameters<PageStore["chatAction"]>[0], args: string[] = []) => {
+   * confirmation, which is their choice. `title` heads the failure. Resolves true once the action
+   * ran and false when it didn't, so AgentChat puts a message that wasn't sent back in the box. */
+  const act = async (title: string, action: Parameters<PageStore["chatAction"]>[0], args: string[] = []): Promise<boolean> => {
     setNotice(null);
     try {
       await props.store.chatAction(action, chat().chat_id, args);
+      return true;
     } catch (failure) {
       if (!(failure instanceof CallError && failure.failure.stage === "cancelled")) setNotice({ title, why: message(failure) });
+      return false;
     }
   };
   /** The hill climb shown on the right: the one the user picked while the chat links it, else the newest. */
@@ -420,8 +423,8 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
               </EmptyState>
             }
             actions={{
-              send: (text) => void act("Not sent:", "chat-send", [text]),
-              steer: (steered) => void act("Not sent:", "chat-steer", "text" in steered ? [steered.text] : ["--queue", steered.queued]),
+              send: (text) => act("Not sent:", "chat-send", [text]),
+              steer: (steered) => act("Not sent:", "chat-steer", "text" in steered ? [steered.text] : ["--queue", steered.queued]),
               stop: () => void act("Not stopped:", "chat-cancel"),
               answer: (request, reply) => void act("Not answered:", "chat-approve", answerArgs(request, reply)),
               queueEdit: (id, text) => void act("Not changed:", "chat-queue-edit", ["--queue", id, text]),

@@ -327,6 +327,21 @@ describe("a chat", () => {
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(await screen.findByText("Not sent:")).toBeInTheDocument();
     expect(screen.getByText("The run database is busy.")).toBeInTheDocument();
+    // The message stays in the box to send again.
+    await waitFor(() => expect(box).toHaveValue("Hello"));
+  });
+
+  it("keeps a steer's text in the box when it isn't sent", async () => {
+    renderWithFakeHost({
+      openOnReady: "/hillclimbs/chat/chat-000ask1",
+      wait: (action) => (action === "chat-steer" ? Promise.reject(new Error("The run database is busy.")) : undefined),
+    });
+    const box = await screen.findByRole("textbox", { name: "Message" });
+    dom.input(box, { target: { value: "Stop and check the dates first" } });
+    flush();
+    dom.keyDown(box, { key: "Enter" });
+    expect(await screen.findByText("Not sent:")).toBeInTheDocument();
+    await waitFor(() => expect(box).toHaveValue("Stop and check the dates first"));
   });
 
   it("shows queued messages under the conversation; Send now steers with one", async () => {
