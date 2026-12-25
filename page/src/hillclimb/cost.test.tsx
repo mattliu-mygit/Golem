@@ -51,7 +51,8 @@ describe("a hill climb's cost", () => {
     expect(actuals).toEqual(["Actual", "$0.58, 50k tokens", "not reported"]);
 
     const before = host.calls().length;
-    host.changed(["runs-changed"]);
+    // A change the notice doesn't name reads everything again.
+    host.changed(null);
     await waitFor(() => expect(host.calls().length).toBeGreaterThan(before));
     await new Promise((resolve) => setTimeout(resolve, 50));
     flush();

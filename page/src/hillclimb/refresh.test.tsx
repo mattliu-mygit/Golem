@@ -12,7 +12,8 @@ describe("a refresh", () => {
     flush();
     expect(first).toHaveAttribute("aria-expanded", "true");
     const before = host.calls().length;
-    host.changed(["runs-changed"]);
+    // A change the notice doesn't name reads everything again.
+    host.changed(null);
     await waitFor(() => expect(host.calls().length).toBeGreaterThan(before));
     await new Promise((r) => setTimeout(r, 50));
     const again = screen.getByRole("table", { name: "Mean judge score per item and arm" }).querySelector("tbody tr button") as HTMLButtonElement;

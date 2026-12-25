@@ -95,12 +95,46 @@ export function joinChat(head: ChatShown, held: ChatShown | null, windows: ChatS
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+/** What a change notice makes the page read: `all`, everything the route and the sidebar show;
+ * else the run database's change (`runs`, Golem's runs-changed file, which every write to the
+ * database touches) and the hill climbs whose folders changed (`experiments`). */
+export interface Changes {
+  all: boolean;
+  runs: boolean;
+  experiments: Set<string>;
+}
+
+/** What a change to `files` in Golem's state folder makes the page read again: the run database
+ * for runs-changed, a hill climb for a file in its folder or its archive; nothing for what the
+ * page doesn't show (the chat agent's working folders, eevee's transcripts and Devin's data in
+ * chats/, locks, confirmation requests, the provider owner id, and a run database kept in the
+ * state folder, whose writes touch runs-changed too); everything for settings, provider checks,
+ * sign-ins, any other file, and an unknown change. */
+export function readsFor(files: readonly string[] | null): Changes {
+  const all = { all: true, runs: true, experiments: new Set<string>() };
+  if (files === null || files.length === 0) return all;
+  const changes: Changes = { all: false, runs: false, experiments: new Set() };
+  const quiet = (file: string) =>
+    /^(chat-work|chats|locks)\//.test(file) || /^(run\.lock|provider-owner)(\/|$)/.test(file) || /^[^/]+-request\.json$/.test(file) || file.startsWith("runs.db");
+  for (const file of files) {
+    const folder = /^experiments\/([^/]+)\//.exec(file) ?? /^archives\/([^/]+?)\.tar\.xz/.exec(file);
+    if (file === "runs-changed") changes.runs = true;
+    else if (folder) changes.experiments.add(folder[1]);
+    else if (!quiet(file)) return all;
+  }
+  return changes;
+}
+
+/** The statuses a hill climb leaves only through an action the user confirms on this page
+ * (experiment-resume, skill-install), which reads the route again after it. */
+const ENDED = new Set<Experiment["status"]>(["done", "failed", "cancelled"]);
+
 /**
  * The page's state, read from Golem through the host with page protocol 2 (Ditto's connectHost):
  * each read calls one of the manifest's actions and returns a promise that settles with what it
  * printed, or rejects with a CallError: Golem's reason from its stderr when it refused, else the
  * host's message. The page shows the route Prompting Time opens, starting at the hill climbs,
- * and reads again when files in Golem's state folder change.
+ * and reads again what files changed in Golem's state folder can change (`readsFor`).
  */
 export function createPageStore(link: HostLink) {
   const [state, setState] = createStore<PageState>({
@@ -131,7 +165,14 @@ export function createPageStore(link: HostLink) {
   const shownIn = (chat: ChatDetail): string | null => (chatShown !== null && chat.experiments.includes(chatShown) ? chatShown : (chat.experiments[0] ?? null));
 
   // Prompting Time's theme reaches Ditto's applyTheme, connectHost's default.
-  const host = connectHost(link, { open: (next) => open(next), changed: () => readAll() });
+  const host = connectHost(link, {
+    open: (next) => open(next),
+    changed: (files) => {
+      const changes = readsFor(files);
+      if (changes.all) readAll();
+      else if (changes.runs || changes.experiments.size > 0) void readPlace(changes);
+    },
+  });
   const call = (action: string, args: string[] = []): Promise<unknown> => host.call(action, args);
   // Reads go through the reader, which runs one read of an action with given arguments at a time
   // and runs it once more after when asked meanwhile, so a burst of changes doesn't pile up reads.
@@ -184,9 +225,24 @@ export function createPageStore(link: HostLink) {
     else s.providers = providers;
   }
 
-  /** Reads what the route shows, on Providers the sidebar's provider check; a read that lands after
-   * the route changed, or after a newer read landed, is dropped. */
-  async function readPlace() {
+  /** The hill climb read last, with its experiment-status as printed, so a notice that leaves its
+   * status as it was reads neither its plan nor its result again. */
+  let lastClimb: { id: string; status: string; climb: HillClimb } | null = null;
+  /** The ids of the hill climbs the open chat's climb chart was read for, and whether one of them
+   * hadn't ended then. */
+  let climbRead: { ids: string; running: boolean } | null = null;
+
+  /** Whether `changes` can change hill climb `experimentId`: a file in its folder did, or the run
+   * database changed while it hadn't ended when last read. A change that only the run database
+   * shows can't move an ended hill climb (ENDED); if something other than this page's confirmed
+   * actions ever resumes one, its notice must say which (a file in its folder) for the page to see it. */
+  const mayChange = (experimentId: string, changes: Changes) =>
+    changes.all || changes.experiments.has(experimentId) || (changes.runs && !(lastClimb?.id === experimentId && ENDED.has(lastClimb.climb.detail.status)));
+
+  /** Reads what the route shows, on Providers the sidebar's provider check: all of it, or after a
+   * change notice only what `changes` can change. A read that lands after the route changed, or
+   * after a newer read landed, is dropped. */
+  async function readPlace(changes: Changes = readsFor(null)) {
     const asked = route;
     const place = placeOf(asked);
     const number = placeReads.next();
@@ -201,13 +257,16 @@ export function createPageStore(link: HostLink) {
             s.loadError = null;
           });
       } else if (place.kind === "hillclimb") {
-        const experiment = await readHillClimb(place.experimentId);
+        if (!mayChange(place.experimentId, changes)) return;
+        const experiment = await readHillClimb(place.experimentId, changes);
         if (current())
           setState((s) => {
             showExperiment(s, experiment);
             s.loadError = null;
           });
       } else if (place.kind === "chat") {
+        // Only the run database holds the chat.
+        if (!changes.runs) return;
         // The chat shows as soon as chat-read replies; the hill climb beside it is read after, and
         // a failure there shows in the panel, so it doesn't hold back the conversation.
         // The newest CHAT_WINDOW items, and each older window the user read, by its --before.
@@ -225,18 +284,25 @@ export function createPageStore(link: HostLink) {
           s.loadError = null;
         });
         const shown = shownIn(chat);
+        const readShown = shown !== null && (mayChange(shown, changes) || lastClimb?.id !== shown);
+        // The climb chart's cards change when the chat links another hill climb, or while one hasn't ended.
+        const ids = chat.experiments.join(" ");
+        const readClimb = chat.experiments.length > 1 && (changes.all || climbRead?.ids !== ids || climbRead.running || chat.experiments.some((id) => changes.experiments.has(id)));
+        if (!readShown && !readClimb && (shown !== null || chat.experiments.length > 1)) return;
         try {
           const [experiment, listed] = await Promise.all([
-            shown === null ? null : readHillClimb(shown),
-            chat.experiments.length > 1 ? (read("experiments") as Promise<ExperimentList>) : null,
+            readShown ? readHillClimb(shown, changes) : null,
+            readClimb ? (read("experiments") as Promise<ExperimentList>) : null,
           ]);
           const linked = new Set(chat.experiments);
           const climb = (listed?.experiments ?? []).filter((card) => linked.has(card.experiment_id)).reverse();
+          if (listed) climbRead = { ids, running: climb.some((card) => !ENDED.has(card.status)) };
           if (current())
             setState((s) => {
               // Dropped when the user picked another hill climb while this one was read.
-              if (shownIn(chat) === shown) showExperiment(s, experiment);
-              s.chatClimb = climb;
+              if (readShown && shownIn(chat) === shown) showExperiment(s, experiment);
+              if (shown === null) s.experiment = null;
+              if (readClimb || chat.experiments.length <= 1) s.chatClimb = climb;
               s.chatPanelError = null;
             });
         } catch (error) {
@@ -246,8 +312,9 @@ export function createPageStore(link: HostLink) {
             });
         }
       } else if (place.kind === "providers") {
-        await readSidebar();
+        if (changes.all) await readSidebar();
       } else if (place.kind === "settings") {
+        if (!changes.all) return;
         const settings = await readSettings();
         if (current())
           setState((s) => {
@@ -270,15 +337,22 @@ export function createPageStore(link: HostLink) {
 
   /** One hill climb: experiment-status, and with it a draft's plan with the problems that keep it
    * from starting, and, once the experiment has a comparison, its result with the accept decision
-   * and most-disagreed items. */
-  async function readHillClimb(experimentId: string): Promise<HillClimb> {
+   * and most-disagreed items. After a notice that changed only the run database, a status as it
+   * was last read keeps the plan and result read with it, since every call, plan revision, and
+   * event moves the status. */
+  async function readHillClimb(experimentId: string, changes: Changes): Promise<HillClimb> {
     const item = ["--item", experimentId];
     const detail = (await read("experiment-status", item)) as Experiment;
+    const status = JSON.stringify(detail);
+    const kept = !changes.all && !changes.experiments.has(experimentId) && lastClimb?.id === experimentId && lastClimb.status === status;
+    if (kept) return lastClimb!.climb;
     const [plan, results] = await Promise.all([
       detail.status === "draft" ? (read("experiment-plan", item) as Promise<ExperimentPlan>) : null,
       detail.comparison ? (read("experiment-results", item) as Promise<ExperimentResults>) : null,
     ]);
-    return { detail, plan, results };
+    const climb = { detail, plan, results };
+    lastClimb = { id: experimentId, status, climb };
+    return climb;
   }
 
   async function readSettings(): Promise<Settings> {

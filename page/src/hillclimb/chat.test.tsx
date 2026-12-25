@@ -216,9 +216,16 @@ describe("a chat", () => {
     expect(host.calls()).toContainEqual(["experiment-status", "--item", "exp-00noise1"]);
     expect(picks().map((pick) => pick.getAttribute("aria-pressed"))).toEqual(["false", "true", "false"]);
 
-    // The agent writes and the chat is read again: the pick stays, and only it is read.
+    // The agent writes and the chat is read again: the pick stays, and its hill climbs, all
+    // ended, aren't read again.
     const before = host.calls().length;
     host.changed(["runs-changed"]);
+    await waitFor(() => expect(host.calls().slice(before).map(([action]) => action)).toContain("chat-read"));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    flush();
+    expect(host.calls().slice(before).map(([action]) => action)).toEqual(["chat-read"]);
+    // A change it doesn't name reads the picked one, and not the newest.
+    host.changed(null);
     await waitFor(() => expect(host.calls().slice(before)).toContainEqual(["experiment-status", "--item", "exp-00noise1"]));
     await new Promise((resolve) => setTimeout(resolve, 50));
     flush();

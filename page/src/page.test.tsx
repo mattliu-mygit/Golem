@@ -21,8 +21,12 @@ describe("Golem's page with the fake host", () => {
   it("reads again when Prompting Time says the state folder changed", async () => {
     const host = renderWithFakeHost();
     await waitFor(() => expect(host.calls()).toEqual(START));
+    // The run database changed: the lists, not the provider check.
     host.changed(["runs-changed"]);
-    await waitFor(() => expect(host.calls()).toEqual([...START, ...START]));
+    await waitFor(() => expect(host.calls()).toEqual([...START, ["experiments"], ["chats"]]));
+    // A change the notice doesn't name: everything.
+    host.changed(null);
+    await waitFor(() => expect(host.calls()).toEqual([...START, ["experiments"], ["chats"], ...START]));
   });
 
   it("checks every provider from the providers page", async () => {
