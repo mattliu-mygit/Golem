@@ -1248,40 +1248,36 @@ fn a_chosen_model_and_context_budget_run_from_the_chats_next_message() {
 }
 
 #[test]
-fn a_new_chat_starts_on_the_chat_model_and_a_chat_on_default_runs_it() {
+fn a_new_chat_records_the_chat_model_and_a_chat_without_one_keeps_the_ais_own() {
     let world = World::new(json!({}));
     let daemon = world.daemon();
-    // A chat from before the setting named a model keeps no model: its choice is Devin's
-    // Default, which the picker shows, and chat-choose works on it.
+    // With the setting blank, a new chat names no model: Devin's own default, which the picker
+    // shows as Default, and chat-choose works on it.
     let older = world.new_chat();
     assert_eq!(world.read(&older)["choice"], json!({"ai": "devin"}));
-    assert_eq!(world.read(&older)["default_model"], Value::Null);
     world.act(&["save-settings", r#"{"chat_harness_model": "swe-2-high"}"#]);
-    // New chats, from New chat or the picker's Devin, start on the setting's model.
+    // New chats, from New chat or the picker's Devin, record the setting's model by name.
     for args in [&["chat-new"][..], &["chat-new", "--ai", "devin"]] {
         let made = world.act(args);
         assert_eq!(
-            (&made["choice"], &made["default_model"]),
-            (
-                &json!({"ai": "devin", "model": "swe-2-high"}),
-                &json!("swe-2-high")
-            ),
+            made["choice"],
+            json!({"ai": "devin", "model": "swe-2-high"}),
             "{args:?}: {made:#}"
         );
     }
     // The setting is Devin's: a Claude chat runs Claude Code's own default.
     let claude = world.act(&["chat-new", "--ai", "claude"]);
-    assert_eq!(
-        (&claude["choice"], &claude["default_model"]),
-        (&json!({"ai": "claude"}), &Value::Null)
-    );
-    // The older chat's Default is now the setting's model, which its next session runs.
-    assert_eq!(world.read(&older)["default_model"], "swe-2-high");
+    assert_eq!(claude["choice"], json!({"ai": "claude"}));
+    // The chat from before keeps running Devin's own default model: its session gets no --model.
+    assert_eq!(world.read(&older)["choice"], json!({"ai": "devin"}));
     world.send(&older, "Hello");
     world.ended(&older, 1);
     let started = world.events(&older, "started");
     let argv: Vec<String> = serde_json::from_value(started[0]["argv"].clone()).unwrap();
-    assert!(argv.contains(&"--model=swe-2-high".to_string()), "{argv:?}");
+    assert!(
+        !argv.iter().any(|word| word.starts_with("--model")),
+        "{argv:?}"
+    );
     let choice = json!({"ai": "devin", "model": "swe-2"});
     let chosen = world.act(&["chat-choose", "--item", &older, &choice.to_string()]);
     assert_eq!(chosen["choice"], choice);
@@ -1423,13 +1419,8 @@ fn a_new_chat_starts_on_every_harness_and_devin_and_claude_keep_chat_level() {
             (Value::Null, Value::Null)
         };
         assert_eq!(
-            (
-                &read["harness"],
-                &read["level"],
-                &read["choice"],
-                &read["default_model"]
-            ),
-            (&json!(harness), &level, &choice, &Value::Null),
+            (&read["harness"], &read["level"], &read["choice"]),
+            (&json!(harness), &level, &choice),
             "{read:#}"
         );
     }

@@ -109,9 +109,9 @@ save:
   and Codex run at high effort; Devin's and Cursor's model names carry theirs. In a devin, claude,
   or codex chat, the picker by Send chooses the model and effort, and the context ring's popover
   beside it the size the agent compacts at, from the chat's next message; the picker also starts a
-  chat on another AI. A new devin chat starts on Chat agent model, and the picker's Default row,
-  "Golem's chat model", runs it too, so a chat on Default follows the setting from its next
-  session. A cursor or custom chat shows its agent's name where the picker goes.
+  chat on another AI. A new devin chat, from New chat or the picker, starts on Chat agent model,
+  which the picker shows chosen; Default is the AI's own model. A cursor or custom chat shows its
+  agent's name where the picker goes.
 - **Chat agent permissions** (`chat_level`): `full`, the default, or `ask`. See below.
 
 `examples/` holds a scrubbed example of each file you write to configure Golem, with what each

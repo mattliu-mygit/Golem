@@ -189,17 +189,14 @@ export function createFakeGolem(options: FakeHostOptions = {}) {
   }
   const itemsOf = (card: ChatCard) => chatItems.get(card.chat_id) ?? (options.chatItems?.[card.chat_id] ?? ((items: ChatItem[]) => items))(fixtures.chatItems(card));
   const queueOf = (card: ChatCard) => chatQueues.get(card.chat_id) ?? { queue: [], held: false };
-  /** The model the settings give `harness`'s chats, as crates/golem/src/chat/spec.rs's
-   * `default_model` does: chat_harness_model, on the chat agent the settings choose. */
+  /** The model a new chat on `harness` records, as crates/golem/src/chat/spec.rs's
+   * `settings_model` does: chat_harness_model, on the chat agent the settings choose. */
   const settingsModel = (harness: string): string | null => {
     const chosen = String(settings.chat_harness || "devin");
     const model = String(settings.chat_harness_model ?? "").trim();
     return chosen === harness && (harness === "devin" || harness === "cursor") && model ? model : null;
   };
-  const detailOf = (card: ChatCard): ChatDetail => {
-    const detail = { ...fixtures.chatDetail(card, itemsOf(card), queueOf(card).queue, queueOf(card).held), ...chatSettings.get(card.chat_id) };
-    return { ...detail, default_model: detail.choice ? settingsModel(detail.choice.ai) : null };
-  };
+  const detailOf = (card: ChatCard): ChatDetail => ({ ...fixtures.chatDetail(card, itemsOf(card), queueOf(card).queue, queueOf(card).held), ...chatSettings.get(card.chat_id) });
   /** The chat as chat-list lists it, its last activity its newest item's time, else when it was made. */
   function summaryOf(card: ChatCard): ChatSummary {
     const detail = detailOf(card);

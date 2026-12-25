@@ -89,11 +89,12 @@ describe("a chat", () => {
     expect(within(log).getByRole("article", { name: "Assistant message" })).toHaveTextContent("I found 2,410 past situations where you replied");
 
     const steps = within(log).getByRole("list", { name: "The agent's steps" });
-    expect(steps).toHaveTextContent("mcp__golem__experiment_new");
+    // Ditto names an MCP tool by its server and words.
+    expect(steps).toHaveTextContent("golem · experiment new");
     expect(steps).toHaveTextContent("Done");
     expect(steps).toHaveTextContent("Read ~/notes/voice-corpus/answers");
     expect(steps).toHaveTextContent("Failed");
-    expect(screen.getByRole("button", { name: "1 request waiting" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "1 approval waiting" })).toBeInTheDocument();
 
     // The whole climb sits above the newest of the chat's two hill climbs.
     expect(await screen.findByRole("region", { name: "Climb" })).toHaveTextContent("Climb · 2 experiments");
@@ -475,27 +476,20 @@ describe("a chat's header and composer", () => {
 });
 
 describe("a chat's picker and empty state", () => {
-  it("names the Default row Golem's chat model with the setting's model, and a new chat starts on it", async () => {
+  it("keeps Ditto's Default row, the AI's own model, and a new chat starts on the setting's model", async () => {
     const host = renderWithFakeHost({ openOnReady: "/hillclimbs/chat/chat-0000new", settings: { chat_harness_model: "swe-2-high" } });
-    // A chat from before the setting, on Default: Golem's chat model is what it runs.
-    fireEvent.click(await screen.findByRole("button", { name: /^Agent: .*Golem's chat model/ }));
+    // A chat with no model runs the AI's own default, whatever the setting says.
+    fireEvent.click(await screen.findByRole("button", { name: /^Agent: / }));
     const model = within(await screen.findByRole("group", { name: /^Model/ }));
-    const row = model.getByRole("menuitemradio", { name: /^Golem's chat model/ });
+    const row = model.getByRole("menuitemradio", { name: /^Default/ });
     expect(row).toHaveAttribute("aria-checked", "true");
-    expect(row).toHaveTextContent("swe-2-high");
+    expect(row).toHaveTextContent("The AI's own default model");
+    expect(screen.queryByText(/Golem's chat model/)).not.toBeInTheDocument();
     dom.keyDown(row, { key: "Escape" });
     fireEvent.click(screen.getByRole("button", { name: "New chat" }));
     await waitFor(() => expect(host.calls()).toContainEqual(["chat-read", "--item", "chat-0000new1", "--limit", "80"]));
-    // The new chat names the model, so the picker checks it rather than Default.
+    // The new chat records the model, so the picker checks it.
     expect(await screen.findByRole("button", { name: /^Agent: .*SWE 2 High/ })).toBeInTheDocument();
-  });
-
-  it("keeps Ditto's Default row when the setting names no model", async () => {
-    renderWithFakeHost({ openOnReady: "/hillclimbs/chat/chat-0000new" });
-    fireEvent.click(await screen.findByRole("button", { name: /^Agent: / }));
-    const model = within(await screen.findByRole("group", { name: /^Model/ }));
-    expect(model.getByRole("menuitemradio", { name: /^Default/ })).toHaveTextContent("The AI's own default model");
-    expect(screen.queryByText("Golem's chat model")).not.toBeInTheDocument();
   });
 
   it.each([
@@ -504,7 +498,10 @@ describe("a chat's picker and empty state", () => {
   ] as const)("shows a %s chat's agent in a chip where the picker goes, saying why it can't change", async (harness, name) => {
     const card = { ...fixtures.chatCards()[0], chat_id: "chat-0other1", harness };
     renderWithFakeHost({ chats: [card, ...fixtures.chatCards()], openOnReady: `/hillclimbs/chat/${card.chat_id}` });
-    const chip = await screen.findByRole("button", { name: `Agent: ${name}` });
+    // Ditto draws a chip with nothing to choose as words, not a button, read as its label.
+    const chip = (await screen.findByText(`Agent: ${name}`)).closest(".sc-composer-chip")!;
+    expect(chip).toHaveAttribute("data-static");
+    expect(chip).toHaveTextContent(name);
     expect(chip).toHaveAttribute("title", expect.stringMatching(/start a new chat/i));
     expect(screen.queryByRole("button", { name: /^Agent: .*(Default|model)/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Context/ })).not.toBeInTheDocument();

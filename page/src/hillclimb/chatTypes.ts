@@ -19,8 +19,7 @@ type WindowFields = Omit<ChatWindow, keyof ChatState>;
 /** What `chat-read --item <chat>` prints. `title` is its first message on one line, empty
  * before one is sent. `choice` is the chat's AI, model, effort, and context
  * budget, which its picker changes, or null for a chat that keeps none (cursor or a custom
- * command); `default_model` is what it runs while its choice names no model, Golem's
- * `chat_harness_model`, or null where that is the AI's own default; `level` is how its agent runs, which its chip switches, or null where Golem doesn't
+ * command); `level` is how its agent runs, which its chip switches, or null where Golem doesn't
  * change it. `experiments` are the experiments the chat's agent made, newest first; `chat`
  * is the chat itself, with the window fields when only a window of its items was read. */
 export interface ChatDetail {
@@ -29,7 +28,6 @@ export interface ChatDetail {
   created_at: string;
   harness: string;
   choice: AgentChoice | null;
-  default_model: string | null;
   level: "full" | "ask" | null;
   experiments: string[];
   chat: ChatState & Partial<WindowFields>;

@@ -21,8 +21,8 @@
 //! Cursor's `agent acp`), Claude Code's print mode, and Codex's app-server. `chat_harness_model`
 //! picks the devin or cursor preset's model, whose name carries its effort (such as
 //! `swe-2-high`); Claude and Codex run their default model at high effort. A new chat on the
-//! preset starts on that model by name, and a devin chat whose choice names no model, the
-//! picker's Default, runs it as its session opens (`default_model`). A custom command is
+//! preset records that model by name in its choice (`settings_model`), from New chat or the
+//! picker; a chat whose choice names no model runs the AI's own default. A custom command is
 //! any program that speaks ACP over stdio, with the variables it adds. A chat keeps the harness
 //! it was made with, as the chat's settings (`Harness::setting`), since a session resumes only
 //! in the agent that started it.
@@ -113,11 +113,9 @@ pub fn chosen_level(settings: &Value) -> Result<Level, String> {
     }
 }
 
-/// The model a chat on preset `name` runs when its choice names none, as the picker's Default
-/// row says: `chat_harness_model`, when `chat_harness` is that preset and takes a model; else
-/// None, the CLI's own default. A new chat on that preset starts on it by name
-/// (`Harness::from_settings`).
-pub fn default_model(settings: &Value, name: &str) -> Option<String> {
+/// The model a new chat on preset `name` records: `chat_harness_model`, when `chat_harness` is
+/// that preset and takes a model; else None, the CLI's own default (`Harness::from_settings`).
+pub fn settings_model(settings: &Value, name: &str) -> Option<String> {
     match Harness::from_settings(settings) {
         Ok(Harness::Preset {
             name: chosen,
@@ -455,17 +453,10 @@ impl Product for Golem {
 /// timeout. `Golem::open` applies the chat's choice to it.
 pub fn spec(chat: &ChatId, setting: &Value) -> Result<RunSpec, String> {
     let id = row_id(chat).ok_or_else(|| format!("{chat} isn't a Golem chat"))?;
-    let mut harness = Harness::from_setting(setting)?;
+    let harness = Harness::from_setting(setting)?;
     let workdir = make_folder(&id)
         .map_err(|error| format!("Couldn't create {}: {error}", super::folder(&id).display()))?;
     let settings = crate::settings::load().map_err(|error| error.to_string())?;
-    // A chat whose choice names no model runs the settings' model for its AI, its Default.
-    if let Harness::Preset { name, model } = &mut harness
-        && model.is_none()
-        && *name != "cursor"
-    {
-        *model = default_model(&settings, name);
-    }
     // Devin and Claude keep their own level (`Harness::from_setting`); the others' level doesn't
     // depend on one.
     let level = harness.level(own_level(setting)?.unwrap_or(Level::Ask));

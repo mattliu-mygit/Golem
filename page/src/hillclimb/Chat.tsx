@@ -90,10 +90,10 @@ export function ChatPage(props: { store: PageStore; chatId: string }) {
  * picker by Send chooses the model and effort (Ditto's compact AgentPicker), from the chat's next
  * message, or starts a chat on another AI; beside it Ditto's context ring shows how full the
  * agent's context is, and its popover the last turn's and the chat's tokens and the size the agent
- * compacts at, which chat-choose sets as the choice's `context_budget`. The picker's Default row is
- * "Golem's chat model" with the model when the settings give the chat's AI one (`default_model`),
- * which a chat on Default runs. A chat that keeps no choice (cursor or a custom command) has no
- * Compacts at, and in the picker's place a chip naming its agent says why its model can't change.
+ * compacts at, which chat-choose sets as the choice's `context_budget`. A new chat records Chat
+ * agent model in its choice, so the picker checks it; Default is the AI's own model. A chat that
+ * keeps no choice (cursor or a custom command) has no Compacts at, and in the picker's place a
+ * chip naming its agent says why its model can't change.
  * The chat's heading is "Ask Golem", as every Prompting Time chat's is "Ask <product>", and an empty
  * chat suggests what to ask; picking one sends it.
  */
@@ -408,7 +408,6 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
                     onChoose={choose}
                     onNewChat={(ai) => void startChat(ai)}
                     onRefresh={() => void listModels(choice().ai, true)}
-                    defaultModel={chat().default_model ? { label: "Golem's chat model", description: chat().default_model! } : undefined}
                   />
                 )}
               </Show>

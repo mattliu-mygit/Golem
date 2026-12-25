@@ -18,12 +18,6 @@ title: string, created_at: string, experiments: Array<string>, harness: string,
  */
 choice: AgentChoice | null, 
 /**
- * The model the chat runs while its choice names none, the picker's Default: Golem's
- * `chat_harness_model` when the settings' chat agent is the chat's AI; null where that is
- * the AI's own default, and for a chat that keeps no choice.
- */
-default_model: string | null, 
-/**
  * The level its agent runs at; null on a harness the level doesn't change.
  */
 level: "full" | "ask" | null, 
