@@ -1,10 +1,9 @@
 import { createSignal, createStore, reconcile, snapshot } from "solid-js";
-import { connectHost, type HostLink } from "solid-ditto/plugin-page";
+import { connectHost, createReader, type HostLink } from "solid-ditto/plugin-page";
 import type { ProviderCheck, Settings } from "./actions";
 import type { AgentChoices, Ai, ChatItem, ChatList as ChatPage } from "solid-ditto/chat";
 import type { ChatDetail, ChatList, NewChat } from "./hillclimb/chatTypes";
 import type { Experiment, ExperimentCallList, ExperimentCard, ExperimentList, ExperimentPlan, ExperimentResults } from "./shared/types";
-import { createReader } from "./reader";
 
 /** What a route shows: the hill climbs and their chats (at / and /hillclimbs), one hill climb, one
  * chat with one of its hill climbs, the provider checks, or Settings. Any other route shows the

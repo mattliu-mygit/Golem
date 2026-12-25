@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, flush, For, onSettled, Show } from "solid-js";
 import { AgentChat, AgentPicker, ChatHistory, ComposerChip, CONTEXT_BUDGETS, EmptyState, ErrorNotice, NewChatButton, type AgentChoice, type AgentChoices, type Ai, type ChatReply, type ChatSummary } from "solid-ditto/chat";
-import { Button, createNarrowFold, Markdown, ShieldIcon } from "solid-ditto";
+import { createNarrowFold, Markdown, ShieldIcon } from "solid-ditto";
 import { VIEW_FENCE, ViewBlock } from "solid-ditto/viz";
 import { PageHeader } from "../PageHeader";
 import { CallError } from "solid-ditto/plugin-page";
@@ -98,16 +98,14 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
   const title = () => chat().title;
   /** Why the last action on the chat failed. */
   const [notice, setNotice] = createSignal<{ title: string; why: string } | null>(null);
-  const [loadingOlder, setLoadingOlder] = createSignal(false);
-  /** Reads the chat's older items, saying why when that fails. */
-  async function showOlder() {
-    setLoadingOlder(true);
+  /** Reads the chat's older items for AgentChat, saying why when that fails; the rejection stops
+   * AgentChat asking again as the user scrolls, until they press Show older messages. */
+  async function loadOlder() {
     try {
       await props.store.loadOlderChat();
     } catch (failure) {
       setNotice({ title: "Older messages not read:", why: message(failure) });
-    } finally {
-      setLoadingOlder(false);
+      throw failure;
     }
   }
   /** Runs a chat action, saying why it failed, unless the user cancelled Prompting Time's
@@ -335,17 +333,10 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
               </p>
             )}
           </Show>
-          {/* Until AgentChat takes hasOlder and onLoadOlder (solid-ditto 0.18.0), which draw this at
-              the top of the conversation and keep the reading position. */}
-          <Show when={chat().chat.has_older}>
-            <p class="m-hc-older">
-              <Button disabled={loadingOlder()} onClick={() => void showOlder()}>
-                {loadingOlder() ? "Loading older messages…" : "Show older messages"}
-              </Button>
-            </p>
-          </Show>
           <AgentChat
             state={chat().chat}
+            hasOlder={chat().chat.has_older}
+            onLoadOlder={loadOlder}
             placeholder="Ask for a hill climb, or about a result…"
             header={
               <>

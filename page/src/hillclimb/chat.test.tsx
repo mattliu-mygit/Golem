@@ -3,6 +3,7 @@ import { flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import * as fixtures from "../fixtures";
 import type { ExperimentCard } from "../shared/types";
+import { CHAT_WINDOW } from "../store";
 import { renderWithFakeHost } from "../test/connect";
 import type { ChatItem } from "solid-ditto/chat";
 
@@ -112,17 +113,22 @@ describe("a chat", () => {
   it("reads a long chat's newest items first, older ones when asked, and keeps both as the chat is read again", async () => {
     const notes = Array.from({ length: 150 }, (_, at): ChatItem => ({ kind: "note", id: `n${at}`, text: `Note ${at}.` }));
     let added: ChatItem[] = [];
-    const host = renderWithFakeHost({ openOnReady: "/hillclimbs/chat/chat-000done", chatItems: { "chat-000done": (items) => [...items, ...notes, ...added] } });
+    let fixture = 0;
+    const host = renderWithFakeHost({
+      openOnReady: "/hillclimbs/chat/chat-000done",
+      chatItems: { "chat-000done": (items) => ((fixture = items.length), [...items, ...notes, ...added]) },
+    });
     const log = await screen.findByRole("log", { name: "Conversation" });
     expect(await within(log).findByText("Note 149.")).toBeInTheDocument();
     expect(within(log).queryByText("Note 0.")).not.toBeInTheDocument();
     // The title is the chat's first message, which the newest items don't hold.
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/^Do past replies help/);
 
+    // AgentChat's Show older messages reads the window before the oldest item shown, Note 70.
     fireEvent.click(screen.getByRole("button", { name: "Show older messages" }));
     expect(await within(log).findByText("Note 69.")).toBeInTheDocument();
     const before = host.calls().find((args) => args[0] === "chat-read" && args.includes("--before"))!;
-    expect(before.slice(0, 4)).toEqual(["chat-read", "--item", "chat-000done", "--limit"]);
+    expect(before).toEqual(["chat-read", "--item", "chat-000done", "--limit", String(CHAT_WINDOW), "--before", String(fixture + 70)]);
 
     // The agent writes: the page reads the newest items and the older window again, by its --before.
     added = [{ kind: "assistant", id: "a9", text: "One more thing.", streaming: false }];
