@@ -1248,6 +1248,47 @@ fn a_chosen_model_and_context_budget_run_from_the_chats_next_message() {
 }
 
 #[test]
+fn a_new_chat_starts_on_the_chat_model_and_a_chat_on_default_runs_it() {
+    let world = World::new(json!({}));
+    let daemon = world.daemon();
+    // A chat from before the setting named a model keeps no model: its choice is Devin's
+    // Default, which the picker shows, and chat-choose works on it.
+    let older = world.new_chat();
+    assert_eq!(world.read(&older)["choice"], json!({"ai": "devin"}));
+    assert_eq!(world.read(&older)["default_model"], Value::Null);
+    world.act(&["save-settings", r#"{"chat_harness_model": "swe-2-high"}"#]);
+    // New chats, from New chat or the picker's Devin, start on the setting's model.
+    for args in [&["chat-new"][..], &["chat-new", "--ai", "devin"]] {
+        let made = world.act(args);
+        assert_eq!(
+            (&made["choice"], &made["default_model"]),
+            (
+                &json!({"ai": "devin", "model": "swe-2-high"}),
+                &json!("swe-2-high")
+            ),
+            "{args:?}: {made:#}"
+        );
+    }
+    // The setting is Devin's: a Claude chat runs Claude Code's own default.
+    let claude = world.act(&["chat-new", "--ai", "claude"]);
+    assert_eq!(
+        (&claude["choice"], &claude["default_model"]),
+        (&json!({"ai": "claude"}), &Value::Null)
+    );
+    // The older chat's Default is now the setting's model, which its next session runs.
+    assert_eq!(world.read(&older)["default_model"], "swe-2-high");
+    world.send(&older, "Hello");
+    world.ended(&older, 1);
+    let started = world.events(&older, "started");
+    let argv: Vec<String> = serde_json::from_value(started[0]["argv"].clone()).unwrap();
+    assert!(argv.contains(&"--model=swe-2-high".to_string()), "{argv:?}");
+    let choice = json!({"ai": "devin", "model": "swe-2"});
+    let chosen = world.act(&["chat-choose", "--item", &older, &choice.to_string()]);
+    assert_eq!(chosen["choice"], choice);
+    stop(daemon);
+}
+
+#[test]
 fn chat_level_confirms_going_to_full_and_the_chip_goes_to_ask_from_the_chats_next_message() {
     let world = World::asking();
     let daemon = world.daemon();
@@ -1376,14 +1417,19 @@ fn a_new_chat_starts_on_every_harness_and_devin_and_claude_keep_chat_level() {
     ] {
         world.act(&["save-settings", &settings.to_string()]);
         let read = world.read(&world.new_chat());
-        let level = if harness == "claude" {
-            json!("ask")
+        let (level, choice) = if harness == "claude" {
+            (json!("ask"), json!({"ai": "claude"}))
         } else {
-            Value::Null
+            (Value::Null, Value::Null)
         };
         assert_eq!(
-            (&read["harness"], &read["level"]),
-            (&json!(harness), &level),
+            (
+                &read["harness"],
+                &read["level"],
+                &read["choice"],
+                &read["default_model"]
+            ),
+            (&json!(harness), &level, &choice, &Value::Null),
             "{read:#}"
         );
     }

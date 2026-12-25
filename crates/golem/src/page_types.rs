@@ -44,6 +44,10 @@ pub struct ChatResponse {
     /// chat that keeps none (cursor or a custom command).
     #[ts(type = "AgentChoice | null")]
     pub choice: Option<eevee_chat::choice::Choice>,
+    /// The model the chat runs while its choice names none, the picker's Default: Golem's
+    /// `chat_harness_model` when the settings' chat agent is the chat's AI; null where that is
+    /// the AI's own default, and for a chat that keeps no choice.
+    pub default_model: Option<String>,
     /// The level its agent runs at; null on a harness the level doesn't change.
     #[ts(type = r#""full" | "ask" | null"#)]
     pub level: Option<String>,

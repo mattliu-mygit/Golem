@@ -484,6 +484,7 @@ export function chatDetail(card: ChatCard, items = chatItems(card), queue: Queue
     created_at: card.created_at,
     harness: card.harness,
     choice: card.harness === "devin" || card.harness === "claude" || card.harness === "codex" ? { ai: card.harness } : null,
+    default_model: null,
     level: card.harness === "devin" || card.harness === "claude" ? "full" : null,
     experiments: card.experiments,
     chat: { format: 1, id: `000000000000000000000000${card.chat_id.slice(5)}`, status: card.status, items, queue, queue_held: queueHeld, context: card.chat_id === "chat-000ask1" ? ASK1_CONTEXT : null },

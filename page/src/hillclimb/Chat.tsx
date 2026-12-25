@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, flush, For, onSettled, Show } from "solid-js";
-import { AgentChat, AgentPicker, ChatHistory, ComposerChip, CONTEXT_BUDGETS, EmptyState, ErrorNotice, NewChatButton, type AgentChoice, type AgentChoices, type Ai, type ChatReply, type ChatSummary } from "solid-ditto/chat";
+import { AgentChat, AgentPicker, ChatHistory, ComposerChip, CONTEXT_BUDGETS, EmptyState, ErrorNotice, NewChatButton, Suggestions, type AgentChoice, type AgentChoices, type Ai, type ChatReply, type ChatSummary } from "solid-ditto/chat";
 import { createNarrowFold, Markdown, ShieldIcon } from "solid-ditto";
 import { VIEW_FENCE, ViewBlock } from "solid-ditto/viz";
 import { PageHeader } from "../PageHeader";
@@ -12,7 +12,7 @@ import type { ChatDetail } from "./chatTypes";
 import { ClimbHistory } from "./charts/ClimbHistory";
 import { ExperimentPage, NotRead } from "./ExperimentPage";
 import { climbColor, climbPoints, oldestFirst } from "./vizTypes";
-import { CHAT_STATUS_WORDS, harnessName, STATUS_WORDS, verdictWords } from "./words";
+import { AIS, CHAT_STATUS_WORDS, harnessName, STATUS_WORDS, verdictWords } from "./words";
 
 const PANEL_KEY = "golem.hillclimb.experiment-panel";
 /** Narrower than this, the chat and the experiment's panel (at least 512px, app.css) don't both fit
@@ -24,12 +24,14 @@ const FENCES = {
   [VIEW_FENCE]: (fence: { code: string; closed: boolean }) => <ViewBlock source={fence.code} streaming={!fence.closed} mode="compact" />,
 };
 
-/** The AIs the chat's picker and history name, as eevee-chat names them. */
-const AIS = [
-  { id: "claude", label: "Claude Code" },
-  { id: "codex", label: "Codex" },
-  { id: "devin", label: "Devin" },
-] as const;
+/** What an empty chat suggests asking, each sent as it reads. */
+export const SUGGESTED = ["Make my PR review replies sound like me", "Which thinking level writes the best answers?", "Do past replies help drafts sound like me?"] as const;
+
+/** Why a chat on Cursor or a custom command shows its agent where the picker goes. */
+const FIXED_AGENT = {
+  cursor: "This chat runs Cursor, whose model Golem's picker can't change: Chat agent model in Settings chooses it as a chat starts. To run another model, start a new chat.",
+  custom: "This chat runs your custom command, Chat agent command in Settings, which chooses its own model. To run another agent, start a new chat.",
+} as const;
 
 /** The composer's chip's menu: each level a chat's agent runs at, and what it lets the agent do.
  * Choosing Full goes through Prompting Time's confirmation (chat-level) and applies to this chat;
@@ -88,8 +90,12 @@ export function ChatPage(props: { store: PageStore; chatId: string }) {
  * picker by Send chooses the model and effort (Ditto's compact AgentPicker), from the chat's next
  * message, or starts a chat on another AI; beside it Ditto's context ring shows how full the
  * agent's context is, and its popover the last turn's and the chat's tokens and the size the agent
- * compacts at, which chat-choose sets as the choice's `context_budget`. A chat that keeps no choice
- * (cursor or a custom command) has no picker and no Compacts at.
+ * compacts at, which chat-choose sets as the choice's `context_budget`. The picker's Default row is
+ * "Golem's chat model" with the model when the settings give the chat's AI one (`default_model`),
+ * which a chat on Default runs. A chat that keeps no choice (cursor or a custom command) has no
+ * Compacts at, and in the picker's place a chip naming its agent says why its model can't change.
+ * The chat's heading is "Ask Golem", as every Prompting Time chat's is "Ask <product>", and an empty
+ * chat suggests what to ask; picking one sends it.
  */
 function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
   const chat = () => props.chat;
@@ -335,12 +341,14 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
           </Show>
           <AgentChat
             state={chat().chat}
+            label="Message Golem"
+            headingLevel={3}
             hasOlder={chat().chat.has_older}
             onLoadOlder={loadOlder}
             placeholder="Ask for a hill climb, or about a result…"
             header={
               <>
-                <h2 class="m-hc-chat-heading">Chat with {agent()}</h2>
+                <h2 class="m-hc-chat-heading">Ask Golem</h2>
                 <ChatHistory
                   chats={chats()}
                   current={chat().chat_id}
@@ -379,7 +387,14 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
               choose(size === undefined ? rest : { ...rest, context_budget: size });
             }}
             composerToolbarEnd={
-              <Show when={chat().choice}>
+              <Show
+                when={chat().choice}
+                fallback={
+                  <ComposerChip label={`Agent: ${agent()}`} title={chat().harness === "cursor" ? FIXED_AGENT.cursor : FIXED_AGENT.custom}>
+                    {agent()}
+                  </ComposerChip>
+                }
+              >
                 {(choice) => (
                   <AgentPicker
                     variant="compact"
@@ -390,13 +405,17 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
                     onChoose={choose}
                     onNewChat={(ai) => void startChat(ai)}
                     onRefresh={() => void listModels(choice().ai, true)}
+                    defaultModel={chat().default_model ? { label: "Golem's chat model", description: chat().default_model! } : undefined}
                   />
                 )}
               </Show>
             }
             renderText={(text) => <Markdown content={text()} fences={FENCES} />}
             empty={
-              <EmptyState title="What do you want agents to do better?">
+              <EmptyState
+                title="What do you want agents to do better?"
+                actions={<Suggestions label="Or try" items={SUGGESTED} onPick={(text) => void act("Not sent:", "chat-send", [text])} />}
+              >
                 Plain words are fine. {agent()} looks at your data and plans a hill climb, which you start; the plan and result show on the right.
               </EmptyState>
             }

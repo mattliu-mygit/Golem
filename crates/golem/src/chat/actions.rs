@@ -18,7 +18,7 @@ use eevee_chat::{ChatId, Kind, actions};
 use prompting_time_plugin::confirm::Mode;
 use serde_json::{Value, json};
 
-use super::spec::{Harness, LEVEL, chosen_level, level_word, own_level};
+use super::spec::{Harness, LEVEL, chosen_level, default_model, level_word, own_level};
 use super::{ChatStore, Deletion, Listed, chat_id, folder, lists, remove_folder, row_id};
 use crate::confirm;
 use crate::failure::{Failure, Result, configuration, refused};
@@ -63,7 +63,8 @@ fn level_of(setting: &Value) -> Option<&'static str> {
 /// `chat-read`, which every other chat action prints too: the chat's id, its title (its first
 /// message on one line, which a window of a long chat may not hold), when it was made, its
 /// harness, its choice of AI, model, effort, and context budget (none for a chat that keeps no
-/// choice: cursor or a custom command), the level its agent
+/// choice: cursor or a custom command), the model a choice without one runs when that is the
+/// settings' rather than the AI's own ([`default_model`]), the level its agent
 /// runs at, the experiments its agent created, newest first, and the chat in eevee-chat's
 /// format, which the page's AgentChat draws: every item, or with `window` only the window's,
 /// with eevee-chat's `first_seq`, `has_older`, `has_newer`, and `total` (`ChatWindow`).
@@ -76,12 +77,18 @@ pub fn view(store: &ChatStore, chat: &ChatId, window: Option<Window>) -> Result<
         }
     }
     .expect("a chat encodes");
+    let choice = Choice::of(&listed.harness).ok().flatten();
+    // Settings that don't load leave the Default row the AI's own; the chat still reads.
+    let default_model = (choice.as_ref())
+        .zip(crate::settings::load().ok())
+        .and_then(|(choice, settings)| default_model(&settings, choice.ai.name()));
     Ok(json!({
         "chat_id": listed.id,
         "title": first_message(store, &listed.id)?,
         "created_at": listed.created_at,
         "harness": harness_name(&listed.harness),
-        "choice": Choice::of(&listed.harness).ok().flatten(),
+        "choice": choice,
+        "default_model": default_model,
         "level": level_of(&listed.harness),
         "experiments": store.experiments(&listed.id).map_err(refusal)?,
         "chat": read,
@@ -143,12 +150,15 @@ pub fn history(
     Ok(page)
 }
 
-/// `chat-new`: an idle chat with the harness the settings choose now, or with `ai` at its CLI's
-/// default model, as the picker starts one; on devin and claude it keeps `chat_level` as its own
-/// level. Makes its folder.
+/// `chat-new`: an idle chat with the harness the settings choose now, or with `ai`, as the picker
+/// starts one, on the settings' model when it is their AI ([`default_model`]), else its CLI's
+/// default model; on devin and claude it keeps `chat_level` as its own level. Makes its folder.
 pub fn new_chat(path: &Path, settings: &Value, ai: Option<&str>) -> Result<Value> {
     let harness = match ai {
-        Some(ai) => Harness::preset(parse_ai(ai)?.name(), None),
+        Some(ai) => {
+            let name = parse_ai(ai)?.name();
+            Harness::preset(name, default_model(settings, name).as_deref())
+        }
         None => Harness::from_settings(settings),
     }
     .map_err(configuration)?;

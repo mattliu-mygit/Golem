@@ -14,8 +14,16 @@ export const CHAT_STATUS_WORDS: Record<ChatStatus, string> = {
   stopping: "Stopping",
 };
 
-/** "devin" → "Devin"; a custom command's name as the server gives it. */
-export const harnessName = (harness: string) => (harness ? harness[0].toUpperCase() + harness.slice(1) : "Agent");
+/** The AIs the chat's picker and history name, as Ditto's pickers name them. */
+export const AIS = [
+  { id: "claude", label: "Claude Code" },
+  { id: "codex", label: "Codex" },
+  { id: "devin", label: "Devin" },
+] as const;
+
+/** A chat's agent in words: an AI by AIS's name, "cursor" Cursor, and a custom command "Custom agent". */
+export const harnessName = (harness: string) =>
+  AIS.find((ai) => ai.id === harness)?.label ?? (harness === "custom" ? "Custom agent" : harness ? harness[0].toUpperCase() + harness.slice(1) : "Agent");
 
 export const STATUS_WORDS: Record<ExperimentStatus, string> = {
   draft: "Draft",

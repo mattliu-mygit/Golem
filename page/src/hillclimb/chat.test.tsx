@@ -35,7 +35,7 @@ describe("the Hill climbs list's chats", () => {
     expect(head(asking)).toHaveTextContent("Running");
     expect(head(asking)).toHaveTextContent("2 experiments");
     expect(within(head(done)).getByText(/labeled vs base: \+0\.22/)).toBeInTheDocument();
-    expect(head(done)).toHaveTextContent("Claude");
+    expect(head(done)).toHaveTextContent("Claude Code");
     expect(head(done)).toHaveTextContent("Done");
     expect(head(done)).toHaveTextContent("3 experiments");
     expect(within(head(other)).getByText("Failed")).toHaveClass("m-failed");
@@ -48,6 +48,8 @@ describe("the Hill climbs list's chats", () => {
     expect(host.calls()).toContainEqual(["chat-read", "--item", "chat-0000new1", "--limit", "80"]);
     expect(screen.getByText("What do you want agents to do better?")).toBeInTheDocument();
     expect(screen.getByText("No experiment yet; the agent will plan one")).toBeInTheDocument();
+    // Every chat's heading is "Ask Golem"; the page's header names the agent.
+    expect(screen.getByRole("heading", { level: 2, name: "Ask Golem" })).toBeInTheDocument();
   });
 });
 
@@ -362,7 +364,8 @@ describe("a chat", () => {
 describe("a chat's header and composer", () => {
   it("lists past chats from chat-list, newest activity first, opens one, and starts a chat with New chat", async () => {
     const host = renderWithFakeHost({ openOnReady: "/hillclimbs/chat/chat-000ask1" });
-    expect(await screen.findByRole("heading", { name: "Chat with Devin" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 2, name: "Ask Golem" })).toBeInTheDocument();
+    expect(document.querySelector(".m-header")).toHaveTextContent("Devin");
     await waitFor(() => expect(host.calls()).toContainEqual(["chat-list"]));
     fireEvent.click(screen.getByRole("button", { name: "Chat history" }));
     const search = await screen.findByRole("combobox", { name: "Search chats" });
@@ -372,7 +375,7 @@ describe("a chat's header and composer", () => {
     await waitFor(() => expect(host.calls()).toContainEqual(["chat-list", "--query", "past replies"]));
     await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(1));
     fireEvent.click(screen.getByRole("option", { name: /Do past replies help/ }));
-    expect(await screen.findByRole("heading", { name: "Chat with Claude" })).toBeInTheDocument();
+    await waitFor(() => expect(document.querySelector(".m-header")).toHaveTextContent("Claude Code · chat-000done"));
     expect(host.calls()).toContainEqual(["chat-read", "--item", "chat-000done", "--limit", "80"]);
 
     fireEvent.click(screen.getByRole("button", { name: "New chat" }));
@@ -443,9 +446,56 @@ describe("a chat's header and composer", () => {
     expect(JSON.parse(chosen[3])).toMatchObject({ ai: "devin", model: expect.stringMatching(/^swe-2-/) });
     fireEvent.click(within(screen.getByRole("group", { name: /^AI/ })).getByRole("menuitemradio", { name: "Codex" }));
     await waitFor(() => expect(host.calls()).toContainEqual(["chat-new", "--ai", "codex"]));
-    expect(await screen.findByRole("heading", { name: "Chat with Codex" })).toBeInTheDocument();
+    await waitFor(() => expect(document.querySelector(".m-header")).toHaveTextContent("Codex · chat-0000new1"));
     // Codex runs in its sandbox: no level to switch.
     expect(screen.queryByRole("button", { name: /^Permissions/ })).not.toBeInTheDocument();
+  });
+});
+
+describe("a chat's picker and empty state", () => {
+  it("names the Default row Golem's chat model with the setting's model, and a new chat starts on it", async () => {
+    const host = renderWithFakeHost({ openOnReady: "/hillclimbs/chat/chat-0000new", settings: { chat_harness_model: "swe-2-high" } });
+    // A chat from before the setting, on Default: Golem's chat model is what it runs.
+    fireEvent.click(await screen.findByRole("button", { name: /^Agent: .*Golem's chat model/ }));
+    const model = within(await screen.findByRole("group", { name: /^Model/ }));
+    const row = model.getByRole("menuitemradio", { name: /^Golem's chat model/ });
+    expect(row).toHaveAttribute("aria-checked", "true");
+    expect(row).toHaveTextContent("swe-2-high");
+    dom.keyDown(row, { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    await waitFor(() => expect(host.calls()).toContainEqual(["chat-read", "--item", "chat-0000new1", "--limit", "80"]));
+    // The new chat names the model, so the picker checks it rather than Default.
+    expect(await screen.findByRole("button", { name: /^Agent: .*SWE 2 High/ })).toBeInTheDocument();
+  });
+
+  it("keeps Ditto's Default row when the setting names no model", async () => {
+    renderWithFakeHost({ openOnReady: "/hillclimbs/chat/chat-0000new" });
+    fireEvent.click(await screen.findByRole("button", { name: /^Agent: / }));
+    const model = within(await screen.findByRole("group", { name: /^Model/ }));
+    expect(model.getByRole("menuitemradio", { name: /^Default/ })).toHaveTextContent("The AI's own default model");
+    expect(screen.queryByText("Golem's chat model")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["cursor", "Cursor"],
+    ["custom", "Custom agent"],
+  ] as const)("shows a %s chat's agent in a chip where the picker goes, saying why it can't change", async (harness, name) => {
+    const card = { ...fixtures.chatCards()[0], chat_id: "chat-0other1", harness };
+    renderWithFakeHost({ chats: [card, ...fixtures.chatCards()], openOnReady: `/hillclimbs/chat/${card.chat_id}` });
+    const chip = await screen.findByRole("button", { name: `Agent: ${name}` });
+    expect(chip).toHaveAttribute("title", expect.stringMatching(/start a new chat/i));
+    expect(screen.queryByRole("button", { name: /^Agent: .*(Default|model)/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Context/ })).not.toBeInTheDocument();
+    expect(document.querySelector(".m-header")).toHaveTextContent(`${name} · chat-0other1`);
+  });
+
+  it("suggests what to ask in an empty chat, and a suggestion sends it", async () => {
+    const host = renderWithFakeHost({ openOnReady: "/hillclimbs/chat/chat-0000new" });
+    const suggestions = await screen.findByRole("list", { name: "Or try" });
+    const first = within(suggestions).getAllByRole("button")[0];
+    const text = first.textContent!;
+    fireEvent.click(first);
+    await waitFor(() => expect(host.calls()).toContainEqual(["chat-send", "--item", "chat-0000new", text]));
   });
 });
 

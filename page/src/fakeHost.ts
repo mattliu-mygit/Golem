@@ -187,7 +187,17 @@ export function createFakeGolem(options: FakeHostOptions = {}) {
   }
   const itemsOf = (card: ChatCard) => chatItems.get(card.chat_id) ?? (options.chatItems?.[card.chat_id] ?? ((items: ChatItem[]) => items))(fixtures.chatItems(card));
   const queueOf = (card: ChatCard) => chatQueues.get(card.chat_id) ?? { queue: [], held: false };
-  const detailOf = (card: ChatCard): ChatDetail => ({ ...fixtures.chatDetail(card, itemsOf(card), queueOf(card).queue, queueOf(card).held), ...chatSettings.get(card.chat_id) });
+  /** The model the settings give `harness`'s chats, as crates/golem/src/chat/spec.rs's
+   * `default_model` does: chat_harness_model, on the chat agent the settings choose. */
+  const settingsModel = (harness: string): string | null => {
+    const chosen = String(settings.chat_harness || "devin");
+    const model = String(settings.chat_harness_model ?? "").trim();
+    return chosen === harness && (harness === "devin" || harness === "cursor") && model ? model : null;
+  };
+  const detailOf = (card: ChatCard): ChatDetail => {
+    const detail = { ...fixtures.chatDetail(card, itemsOf(card), queueOf(card).queue, queueOf(card).held), ...chatSettings.get(card.chat_id) };
+    return { ...detail, default_model: detail.choice ? settingsModel(detail.choice.ai) : null };
+  };
   /** The chat as chat-list lists it, its last activity its newest item's time, else when it was made. */
   function summaryOf(card: ChatCard): ChatSummary {
     const detail = detailOf(card);
@@ -378,9 +388,12 @@ export function createFakeGolem(options: FakeHostOptions = {}) {
       }
       case "chat-new": {
         const chat_id = `chat-0000new${++made}`;
-        const ai = args.includes("--ai") ? flag(args, "--ai") : "devin";
+        const ai = args.includes("--ai") ? flag(args, "--ai") : String(settings.chat_harness || "devin");
         chats = [{ chat_id, created_at: "2026-12-04T20:00:00+00:00", harness: ai, status: "idle", title: "", experiments: [] }, ...chats];
         chatItems.set(chat_id, []);
+        // As chat-new does: a new chat starts on the settings' model by name.
+        const model = settingsModel(ai);
+        if (model && ai !== "cursor") chatSettings.set(chat_id, { choice: { ai: ai as AgentChoice["ai"], model }, level: detailOf(chatOf(chat_id)).level });
         changed("runs-changed");
         return detailOf(chatOf(chat_id));
       }
