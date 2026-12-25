@@ -27,11 +27,15 @@ const FENCES = {
 /** What an empty chat suggests asking, each sent as it reads. */
 export const SUGGESTED = ["Make my PR review replies sound like me", "Which thinking level writes the best answers?", "Do past replies help drafts sound like me?"] as const;
 
-/** Why a chat on Cursor or a custom command shows its agent where the picker goes. */
-const FIXED_AGENT = {
+/** Why a chat on Cursor or a custom command shows its agent where the picker goes, by the chat's harness. */
+const FIXED_AGENT: Record<string, string> = {
   cursor: "This chat runs Cursor, whose model Golem's picker can't change: Chat agent model in Settings chooses it as a chat starts. To run another model, start a new chat.",
   custom: "This chat runs your custom command, Chat agent command in Settings, which chooses its own model. To run another agent, start a new chat.",
-} as const;
+};
+/** The chip's title for a chat on `harness` with no choice: FIXED_AGENT's, or for a harness it
+ * doesn't name, that Golem's picker can't change its model. */
+export const fixedAgentWhy = (harness: string) =>
+  Object.hasOwn(FIXED_AGENT, harness) ? FIXED_AGENT[harness] : `This chat runs ${harnessName(harness)}, whose model Golem's picker can't change. To run another agent, start a new chat.`;
 
 /** The composer's chip's menu: each level a chat's agent runs at, and what it lets the agent do.
  * Choosing Full goes through Prompting Time's confirmation (chat-level) and applies to this chat;
@@ -393,7 +397,7 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
               <Show
                 when={chat().choice}
                 fallback={
-                  <ComposerChip label={`Agent: ${agent()}`} title={chat().harness === "cursor" ? FIXED_AGENT.cursor : FIXED_AGENT.custom}>
+                  <ComposerChip label={`Agent: ${agent()}`} title={fixedAgentWhy(chat().harness)}>
                     {agent()}
                   </ComposerChip>
                 }

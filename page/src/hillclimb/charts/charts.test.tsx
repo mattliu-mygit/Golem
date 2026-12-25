@@ -2,7 +2,7 @@ import { fireEvent as dom, screen, within } from "@testing-library/dom";
 import { flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as fixtures from "../../fixtures";
-import { render } from "../../test/render";
+import { cleanup, render } from "../../test/render";
 import { CLEAR_WIN, NOISE } from "../vizFixtures";
 import { armsOf, bestSoFar, climbPoints, itemScoresOf, timelineFromCalls, verdictArms } from "../vizTypes";
 import { ClimbHistory } from "./ClimbHistory";
@@ -86,7 +86,7 @@ describe("Items × arms, read in either theme", () => {
 });
 
 /** A ResizeObserver that reports every observed element `width` wide, as a box that wide lays out. */
-function boxesAre(width: number) {
+function boxesAre(width: number, disconnect: () => void = () => {}) {
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -95,7 +95,9 @@ function boxesAre(width: number) {
         this.report([{ target, contentRect: { width } } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver);
       }
       unobserve() {}
-      disconnect() {}
+      disconnect() {
+        disconnect();
+      }
     },
   );
 }
@@ -112,6 +114,16 @@ describe("Scores per arm, at its box's width", () => {
     expect(chart.getAttribute("viewBox")).toMatch(/^0 0 640 /);
     const note = within(chart).getByText("+0.22 beats base");
     expect(Number(note.getAttribute("x"))).toBeGreaterThan(400);
+  });
+
+  it("stops watching its box once it is gone", () => {
+    const disconnect = vi.fn();
+    boxesAre(900, disconnect);
+    render(() => <ScoreDistributions items={CLEAR_WIN.items} comparison={comparison} every />);
+    flush();
+    expect(disconnect).not.toHaveBeenCalled();
+    cleanup();
+    expect(disconnect).toHaveBeenCalledOnce();
   });
 
   it("puts the notes under each row in a narrow box rather than shrinking the text", () => {

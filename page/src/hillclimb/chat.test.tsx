@@ -493,15 +493,18 @@ describe("a chat's picker and empty state", () => {
   });
 
   it.each([
-    ["cursor", "Cursor"],
-    ["custom", "Custom agent"],
-  ] as const)("shows a %s chat's agent in a chip where the picker goes, saying why it can't change", async (harness, name) => {
+    ["cursor", "Cursor", /^This chat runs Cursor, .*Chat agent model in Settings/],
+    ["custom", "Custom agent", /^This chat runs your custom command/],
+    // A harness Golem has no words for says only that the picker can't change it.
+    ["gemini", "Gemini", /^This chat runs Gemini, whose model Golem's picker can't change/],
+  ] as const)("shows a %s chat's agent in a chip where the picker goes, saying why it can't change", async (harness, name, why) => {
     const card = { ...fixtures.chatCards()[0], chat_id: "chat-0other1", harness };
     renderWithFakeHost({ chats: [card, ...fixtures.chatCards()], openOnReady: `/hillclimbs/chat/${card.chat_id}` });
     // Ditto draws a chip with nothing to choose as words, not a button, read as its label.
     const chip = (await screen.findByText(`Agent: ${name}`)).closest(".sc-composer-chip")!;
     expect(chip).toHaveAttribute("data-static");
     expect(chip).toHaveTextContent(name);
+    expect(chip).toHaveAttribute("title", expect.stringMatching(why));
     expect(chip).toHaveAttribute("title", expect.stringMatching(/start a new chat/i));
     expect(screen.queryByRole("button", { name: /^Agent: .*(Default|model)/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Context/ })).not.toBeInTheDocument();
