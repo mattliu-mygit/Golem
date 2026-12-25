@@ -152,7 +152,9 @@ export function createFakeGolem(options: FakeHostOptions = {}) {
   /** Each chat's choice and level after chat-choose or chat-level changed them, by chat ID. */
   const chatSettings = new Map<string, Pick<ChatDetail, "choice" | "level">>();
   let made = 0;
-  const changed = (file: string) => queueMicrotask(() => link.send({ type: "changed", files: [file] }));
+  // Golem writes each file whole (eevee-os's write_atomic): a temporary `.<name>.<6 characters>`
+  // beside it, renamed over it, and Prompting Time's notice names both.
+  const changed = (file: string) => queueMicrotask(() => link.send({ type: "changed", files: [file.replace(/([^/]+)$/, ".$1.Ab12Cd"), file] }));
 
   function flag(args: string[], name: string): string {
     const at = args.indexOf(name);

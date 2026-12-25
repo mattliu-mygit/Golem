@@ -109,14 +109,18 @@ export interface Changes {
  * page doesn't show (the chat agent's working folders, eevee's transcripts and Devin's data in
  * chats/, locks, confirmation requests, the provider owner id, and a run database kept in the
  * state folder, whose writes touch runs-changed too); everything for settings, provider checks,
- * sign-ins, any other file, and an unknown change. */
+ * sign-ins, any other file, and an unknown change. A temporary file Golem writes one through
+ * counts as that file. */
 export function readsFor(files: readonly string[] | null): Changes {
   const all = { all: true, runs: true, experiments: new Set<string>() };
   if (files === null || files.length === 0) return all;
   const changes: Changes = { all: false, runs: false, experiments: new Set() };
   const quiet = (file: string) =>
     /^(chat-work|chats|locks)\//.test(file) || /^(run\.lock|provider-owner)(\/|$)/.test(file) || /^[^/]+-request\.json$/.test(file) || file.startsWith("runs.db");
-  for (const file of files) {
+  for (const written of files) {
+    // Golem writes a file whole through `.<name>.<6 characters>` beside it (eevee-os's
+    // write_atomic), which the notice names too: it stands for the file.
+    const file = written.replace(/(^|\/)\.([^/]+)\.[A-Za-z0-9]{6}$/, "$1$2");
     const folder = /^experiments\/([^/]+)\//.exec(file) ?? /^archives\/([^/]+?)\.tar\.xz/.exec(file);
     if (file === "runs-changed") changes.runs = true;
     else if (folder) changes.experiments.add(folder[1]);

@@ -16,7 +16,8 @@ async function readsForTenNotices(route: string, files: string[], drawn: () => P
   await new Promise((resolve) => setTimeout(resolve, GAP_MS));
   const before = host.calls().length;
   for (let i = 0; i < 10; i++) {
-    host.changed(files);
+    // Each with the temporary file Golem wrote it through, as Prompting Time's notices name it.
+    host.changed(files.flatMap((file) => [file.replace(/([^/]+)$/, ".$1.Zz9Yx8"), file]));
     await new Promise((resolve) => setTimeout(resolve, GAP_MS));
   }
   const counts: Record<string, number> = {};
@@ -27,6 +28,10 @@ async function readsForTenNotices(route: string, files: string[], drawn: () => P
 describe("what a change notice reads", () => {
   it("routes each file of Golem's state folder to what it can change", () => {
     expect(readsFor(["runs-changed"])).toEqual({ all: false, runs: true, experiments: new Set() });
+    // Golem writes each file whole through a temporary file beside it, which the notice names too.
+    expect(readsFor([".runs-changed.Ab12Cd", "runs-changed"])).toEqual({ all: false, runs: true, experiments: new Set() });
+    expect(readsFor(["experiments/exp-1/.views.json.x9Y8z7"])).toEqual({ all: false, runs: false, experiments: new Set(["exp-1"]) });
+    expect(readsFor([".settings.toml.Ab12Cd"]).all).toBe(true);
     expect(readsFor(["experiments/exp-1/views.json", "archives/exp-2.tar.xz", "experiments/exp-1/transcripts/a.json"])).toEqual({
       all: false,
       runs: false,
