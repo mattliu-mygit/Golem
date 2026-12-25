@@ -1,4 +1,4 @@
-import type { AgentChoice, ChatState, ChatStatus as FormatStatus } from "solid-ditto/chat";
+import type { AgentChoice, ChatState, ChatWindow, ChatStatus as FormatStatus } from "solid-ditto/chat";
 import type { ChatCardResponse, ChatResponse } from "../shared/api.gen";
 
 // What the chat actions print, as the page reads it: `chats`, `chat-new`, and `chat-read`
@@ -11,15 +11,10 @@ import type { ChatCardResponse, ChatResponse } from "../shared/api.gen";
  * after Stop until the agent stops, or `idle` once the turn ended. */
 export type ChatStatus = FormatStatus;
 
-/** A window of a chat's items (`chat-read --limit`, `--before`, `--after`), eevee-chat's
- * `ChatWindow`: `items[i]` is the item at seq `first_seq + i`, its place in the chat from 0, which
- * it keeps as it changes; `total` is how many items the chat has. */
-export interface ChatWindowFields {
-  first_seq: number;
-  has_older: boolean;
-  has_newer: boolean;
-  total: number;
-}
+/** The fields a window of a chat's items adds (`chat-read --limit`, `--before`, `--after`), from
+ * eevee-chat's `ChatWindow`, which Ditto exports: `items[i]` is the item at seq `first_seq + i`, its
+ * place in the chat from 0, which it keeps as it changes; `total` is how many items the chat has. */
+type WindowFields = Omit<ChatWindow, keyof ChatState>;
 
 /** What `chat-read --item <chat>` prints. `title` is its first message on one line, empty
  * before one is sent. `choice` is the chat's AI, model, effort, and context
@@ -35,7 +30,7 @@ export interface ChatDetail {
   choice: AgentChoice | null;
   level: "full" | "ask" | null;
   experiments: string[];
-  chat: ChatState & Partial<ChatWindowFields>;
+  chat: ChatState & Partial<WindowFields>;
 }
 
 /** One chat as `chats` lists it: `title` is its first message, empty before one is sent. */

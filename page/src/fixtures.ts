@@ -9,7 +9,7 @@ import type {
   ExperimentPlan,
   ExperimentView,
 } from "./shared/types";
-import type { ChatItem, ChatState, ContextUsage } from "solid-ditto/chat";
+import type { ChatItem, ChatState, ContextTokens } from "solid-ditto/chat";
 
 type QueueItem = ChatState["queue"][number];
 import type { ChatCard, ChatDetail } from "./hillclimb/chatTypes";
@@ -466,8 +466,8 @@ export function chatItems(card: ChatCard): ChatItem[] {
 }
 
 /** How full the first chat's agent's context is, with its last turn's and the chat's tokens, as
- * eevee-chat's `context` says them (Ditto's ContextUsage; its ChatState names only the first three). */
-const ASK1_CONTEXT: ContextUsage = {
+ * eevee-chat's `context` says them (Ditto's ContextTokens). */
+const ASK1_CONTEXT: ContextTokens = {
   used: 53_000,
   window: 1_000_000,
   compacts_at: 500_000,
