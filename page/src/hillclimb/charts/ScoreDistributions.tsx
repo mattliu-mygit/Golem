@@ -1,13 +1,19 @@
-import { createMemo, createSignal, For, Show, untrack } from "solid-js";
+import { createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js";
 import { plural, signed } from "../../format";
 import type { ExperimentComparison } from "../../shared/types";
 import { armsOf, meanOf, type VizItemScores } from "../vizTypes";
 import { pressKeys, scale } from "solid-ditto/viz";
 import { clearsWords, one } from "./common";
 
+/** The widest the chart lays out, and the room the notes take beside the rows. */
 const WIDTH = 640;
+const NOTES = 188;
+/** Narrower than this, the notes go under each row, on one line, and the labels' column narrows. */
+const NARROW = 480;
 const LEFT = 92;
-const PLOT = 360;
+const NARROW_LEFT = 64;
+/** The room the notes take under a row in a narrow box. */
+const NOTES_UNDER = 20;
 const DOT = 10;
 const AXIS = 26;
 
@@ -24,12 +30,30 @@ interface Dot {
  * shows its 95% range against the base, green when it beats the base, red when worse, gray within
  * noise, with those words at the row's end. The base's mean is a dashed line through every row. A
  * click on a dot picks that item in every row and says its scores; another click lets it go.
+ * It lays out at its box's width, up to WIDTH, rather than scaling a fixed drawing, so its text
+ * stays 12 px in a narrow plugin pane, where the notes move under each row.
  */
 export function ScoreDistributions(props: { items: readonly VizItemScores[]; comparison: ExperimentComparison; every: boolean }) {
   const [picked, setPicked] = createSignal<string | null>(null);
+  // The box's width, WIDTH until it is measured (and where ResizeObserver is missing).
+  const [width, setWidth] = createSignal(WIDTH);
+  let box: HTMLDivElement | undefined;
+  onSettled(() => {
+    if (!box || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver((entries) => {
+      const seen = Math.round(entries[0]?.contentRect.width ?? 0);
+      if (seen > 0) setWidth(Math.min(WIDTH, seen));
+    });
+    observer.observe(box);
+    return () => observer.disconnect();
+  });
+  const narrow = () => width() < NARROW;
+  const left = () => (narrow() ? NARROW_LEFT : LEFT);
+  const right = () => width() - (narrow() ? 12 : NOTES);
   const base = () => props.comparison.base;
   const arms = () => armsOf(base(), props.comparison.arms);
-  const x = scale(1, 5, LEFT, LEFT + PLOT);
+  const scaled = createMemo(() => scale(1, 5, left(), right()));
+  const x = (value: number) => scaled()(value);
   const baseMean = () => {
     const first = props.comparison.arms[0];
     return first ? first.mean - first.delta : meanOf(props.items.map((row) => meanOf(row.scores[base()] ?? [])).filter(Number.isFinite));
@@ -47,8 +71,10 @@ export function ScoreDistributions(props: { items: readonly VizItemScores[]; com
         bins.set(bin, stacked);
       }
       const tallest = Math.max(1, ...[...bins.values()].map((stacked) => stacked.length));
-      const height = Math.max(46, tallest * DOT + 36);
-      const placed = { arm, top, height, dots: [...bins.values()].flat(), diff: props.comparison.arms.find((found) => found.arm === arm) ?? null };
+      const height = Math.max(46, tallest * DOT + 36) + (narrow() ? NOTES_UNDER : 0);
+      // Where the row's axis runs, above the room for its range and, in a narrow box, its notes.
+      const floor = top + height - 22 - (narrow() ? NOTES_UNDER : 0);
+      const placed = { arm, top, height, floor, dots: [...bins.values()].flat(), diff: props.comparison.arms.find((found) => found.arm === arm) ?? null };
       top += height;
       return placed;
     });
@@ -58,12 +84,12 @@ export function ScoreDistributions(props: { items: readonly VizItemScores[]; com
   const pick = (item: string) => setPicked(picked() === item ? null : item);
 
   return (
-    <div class="m-chart-body">
-      <svg class="m-viz" viewBox={`0 0 ${WIDTH} ${height()}`} role="group" aria-label={`Each item's score per arm against ${base()}`}>
+    <div class="m-chart-body" ref={(element: HTMLDivElement) => (box = element)}>
+      <svg class="m-viz" viewBox={`0 0 ${width()} ${height()}`} role="group" aria-label={`Each item's score per arm against ${base()}`}>
         <line class="m-viz-base" x1={x(baseMean())} x2={x(baseMean())} y1={4} y2={height() - AXIS} />
         <For each={rows()}>
           {(row) => {
-            const floor = row.top + row.height - 22;
+            const floor = row.floor;
             // Read once: a new comparison makes new rows, and so new groups.
             const mean = untrack(() => (row.diff ? row.diff.mean : baseMean()));
             const words = untrack(() => (row.diff ? clearsWords(row.diff.clears, base()) : null));
@@ -72,7 +98,7 @@ export function ScoreDistributions(props: { items: readonly VizItemScores[]; com
                 <text class="m-viz-label m-mono" x={0} y={floor - 4}>
                   {row.arm}
                 </text>
-                <line class="m-viz-axis" x1={LEFT} x2={LEFT + PLOT} y1={floor} y2={floor} />
+                <line class="m-viz-axis" x1={left()} x2={right()} y1={floor} y2={floor} />
                 <For each={row.dots}>
                   {(dot) => (
                     <circle
@@ -102,10 +128,10 @@ export function ScoreDistributions(props: { items: readonly VizItemScores[]; com
                     />
                   )}
                 </Show>
-                <text class="m-viz-note" x={LEFT + PLOT + 14} y={floor - 14}>
+                <text class="m-viz-note" x={narrow() ? left() : right() + 14} y={narrow() ? floor + 28 : floor - 14}>
                   mean {mean.toFixed(2)}
                 </text>
-                <text class={`m-viz-note ${words?.class ?? "m-quiet"}`} x={LEFT + PLOT + 14} y={floor + 2}>
+                <text class={`m-viz-note ${words?.class ?? "m-quiet"}`} x={narrow() ? left() + 74 : right() + 14} y={narrow() ? floor + 28 : floor + 2}>
                   {row.diff ? `${signed(row.diff.delta)} ${words!.words}` : "the base, dashed"}
                 </text>
               </g>

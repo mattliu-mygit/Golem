@@ -1,6 +1,6 @@
 import { fireEvent as dom, screen, within } from "@testing-library/dom";
 import { flush } from "solid-js";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import * as fixtures from "../../fixtures";
 import { render } from "../../test/render";
 import { CLEAR_WIN, NOISE } from "../vizFixtures";
@@ -70,6 +70,62 @@ describe("Items × arms", () => {
     expect(screen.getByText(/Only the 3 items the judges disagreed on most/)).toBeInTheDocument();
     const i99 = screen.getByRole("button", { name: "i99" }).closest("tr")!;
     expect(within(i99).getAllByRole("cell").map((cell) => cell.textContent)).toEqual(["3.0", "—", "—"]);
+  });
+});
+
+describe("Items × arms, read in either theme", () => {
+  it("writes every score in the theme's text color on a cell no darker than 36% of it", () => {
+    // At 36% of the text color, the text keeps 4.5:1 against the cell in the light and dark themes;
+    // switching to the background color on darker cells left both colors under 4.5:1 there.
+    render(() => <ItemArmHeatmap items={[{ item: "i1", source: "slack", scores: { base: [1, 1], labeled: [3, 3], terse: [5, 5] } }]} arms={ARMS} every />);
+    const cells = [...document.querySelectorAll<HTMLElement>(".m-heat td")];
+    const shades = cells.map((cell) => Number(/(\d+)%/.exec(cell.getAttribute("style") ?? "")?.[1]));
+    expect(shades).toEqual([4, 20, 36]);
+    for (const cell of cells) expect(cell.className).toBe("");
+  });
+});
+
+/** A ResizeObserver that reports every observed element `width` wide, as a box that wide lays out. */
+function boxesAre(width: number) {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private readonly report: ResizeObserverCallback) {}
+      observe(target: Element) {
+        this.report([{ target, contentRect: { width } } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver);
+      }
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+}
+
+describe("Scores per arm, at its box's width", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("lays the chart out at its box's width, so its text stays 12 px, with the notes beside each row", () => {
+    boxesAre(900);
+    render(() => <ScoreDistributions items={CLEAR_WIN.items} comparison={comparison} every />);
+    flush();
+    const chart = screen.getByRole("group", { name: "Each item's score per arm against base" });
+    // Never wider than 640, the width it reads best at.
+    expect(chart.getAttribute("viewBox")).toMatch(/^0 0 640 /);
+    const note = within(chart).getByText("+0.22 beats base");
+    expect(Number(note.getAttribute("x"))).toBeGreaterThan(400);
+  });
+
+  it("puts the notes under each row in a narrow box rather than shrinking the text", () => {
+    boxesAre(330);
+    render(() => <ScoreDistributions items={CLEAR_WIN.items} comparison={comparison} every />);
+    flush();
+    const chart = screen.getByRole("group", { name: "Each item's score per arm against base" });
+    expect(chart.getAttribute("viewBox")).toMatch(/^0 0 330 /);
+    const row = chart.querySelector('[data-arm="labeled"]')!;
+    const axis = row.querySelector(".m-viz-axis")!;
+    const note = within(row as HTMLElement).getByText("+0.22 beats base");
+    expect(Number(note.getAttribute("x"))).toBeLessThan(330 / 2);
+    expect(Number(note.getAttribute("y"))).toBeGreaterThan(Number(axis.getAttribute("y1")));
+    for (const dot of row.querySelectorAll("circle")) expect(Number(dot.getAttribute("cx"))).toBeLessThanOrEqual(330);
   });
 });
 

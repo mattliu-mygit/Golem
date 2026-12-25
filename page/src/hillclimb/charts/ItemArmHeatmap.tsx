@@ -3,8 +3,10 @@ import { plural } from "../../format";
 import { meanOf, type VizItemScores } from "../vizTypes";
 import { one } from "./common";
 
-/** How dark a cell is for a mean score from 1 to 5, as a percent of the text color: darker is higher. */
-const shade = (score: number) => (Number.isFinite(score) ? Math.round(6 + ((Math.min(5, Math.max(1, score)) - 1) / 4) * 54) : 0);
+/** How dark a cell is for a mean score from 1 to 5, as a percent of the text color: darker is
+ * higher. At most 36%, where the score, in the text color, still has 4.5:1 against the cell in the
+ * light and dark themes; past it, neither the text color nor the background's reaches 4.5:1. */
+const shade = (score: number) => (Number.isFinite(score) ? Math.round(4 + ((Math.min(5, Math.max(1, score)) - 1) / 4) * 32) : 0);
 
 /** The widest gap between two judges of the same arm on the item. */
 export const spreadOf = (row: VizItemScores) => Math.max(0, ...Object.values(row.scores).map((scores) => (scores.length > 1 ? Math.max(...scores) - Math.min(...scores) : 0)));
@@ -71,7 +73,6 @@ export function ItemArmHeatmap(props: { items: readonly VizItemScores[]; arms: r
                         const score = untrack(() => meanOf(row.scores[arm] ?? []));
                         return (
                           <td
-                            class={{ "m-heat-dark": shade(score) > 36 }}
                             data-score={Number.isFinite(score) ? score : undefined}
                             style={{ "background-color": `color-mix(in srgb, var(--s-text) ${shade(score)}%, transparent)` }}
                           >

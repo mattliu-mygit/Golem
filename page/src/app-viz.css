@@ -56,10 +56,6 @@
   text-align: center;
 }
 
-.m-heat td.m-heat-dark {
-  color: var(--s-background);
-}
-
 .m-heat tbody tr {
   cursor: pointer;
 }
