@@ -2,7 +2,7 @@ import { For, Show } from "solid-js";
 import { plural, shortTime, signed } from "../../format";
 import { bestSoFar, climbColor, type ClimbPoint } from "../vizTypes";
 import { pressKeys, scale } from "solid-ditto/viz";
-import { clearsWords } from "./common";
+import { boxWidth, clearsWords } from "./common";
 
 const WIDTH = 640;
 const HEIGHT = 210;
@@ -20,13 +20,15 @@ const SHORT_WORDS: Record<ClimbPoint["clears"], string> = { up: "beats", none: "
  * from the climb palette, with its number under it and its words, beats, within (noise), or worse,
  * above it. A line joins the hill climbs in order, and a dashed step line is the best difference so
  * far, as in a sweep's best-so-far curve. Zero is the base. A click on a hill climb calls `onOpen`,
- * whose words `action` gives ("Open it" unless told); `picked` marks the one shown now.
+ * whose words `action` gives ("Open it" unless told); `picked` marks the one shown now. It lays out
+ * at its box's width, up to WIDTH (`boxWidth`).
  */
 export function ClimbHistory(props: { points: readonly ClimbPoint[]; onOpen: (experimentId: string) => void; picked?: string | null; action?: string }) {
   const action = () => props.action ?? "Open it";
+  const { width, ref } = boxWidth(WIDTH);
   const reach = () => Math.max(0.5, Math.ceil(Math.max(...props.points.flatMap((point) => [Math.abs(point.lo), Math.abs(point.hi)])) * 10) / 10);
   const y = (value: number) => scale(-reach(), reach(), HEIGHT - BOTTOM, TOP)(value);
-  const x = (at: number) => (props.points.length === 1 ? (LEFT + WIDTH - RIGHT) / 2 : scale(0, props.points.length - 1, LEFT + 24, WIDTH - RIGHT - 24)(at));
+  const x = (at: number) => (props.points.length === 1 ? (LEFT + width() - RIGHT) / 2 : scale(0, props.points.length - 1, LEFT + 24, width() - RIGHT - 24)(at));
   const trend = () => props.points.map((point, index) => `${index ? "L" : "M"}${x(index).toFixed(1)},${y(point.delta).toFixed(1)}`).join(" ");
   // Flat until a hill climb beats the best so far, then up to it.
   const best = () =>
@@ -36,9 +38,9 @@ export function ClimbHistory(props: { points: readonly ClimbPoint[]; onOpen: (ex
 
   return (
     <Show when={props.points.length} fallback={<p class="m-quiet">No hill climb has a result yet.</p>}>
-      <div class="m-chart-body">
-        <svg class="m-viz" viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="group" aria-label="Each hill climb's best arm against its base, oldest first">
-          <line class="m-viz-base" x1={LEFT} x2={WIDTH - RIGHT} y1={y(0)} y2={y(0)} />
+      <div class="m-chart-body" ref={ref}>
+        <svg class="m-viz" viewBox={`0 0 ${width()} ${HEIGHT}`} role="group" aria-label="Each hill climb's best arm against its base, oldest first">
+          <line class="m-viz-base" x1={LEFT} x2={width() - RIGHT} y1={y(0)} y2={y(0)} />
           <text class="m-viz-tick" x={LEFT - 6} y={y(0) + 4} text-anchor="end">
             0
           </text>

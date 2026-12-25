@@ -20,9 +20,11 @@
 //! The presets are eevee's own sessions of each CLI: Devin's and Cursor's over ACP (`devin acp`,
 //! Cursor's `agent acp`), Claude Code's print mode, and Codex's app-server. `chat_harness_model`
 //! picks the devin or cursor preset's model, whose name carries its effort (such as
-//! `swe-2-high`); Claude and Codex run their default model at high effort. A new chat on the
-//! preset records that model by name in its choice (`settings_model`), from New chat or the
-//! picker; a chat whose choice names no model runs the AI's own default. A custom command is
+//! `swe-2-high`); Claude and Codex run their default model at high effort. A new chat on that
+//! preset records the model by name (`settings_model`), from New chat or the picker: a devin
+//! chat in its choice, which the picker changes later, and a cursor chat in its preset setting,
+//! `{"preset": "cursor", "model": …}`, which nothing changes. A chat whose settings name no model
+//! runs the AI's own default. A custom command is
 //! any program that speaks ACP over stdio, with the variables it adds. A chat keeps the harness
 //! it was made with, as the chat's settings (`Harness::setting`), since a session resumes only
 //! in the agent that started it.

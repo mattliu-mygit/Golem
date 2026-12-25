@@ -2,8 +2,9 @@ import { createMemo, createSignal, For, Show, untrack } from "solid-js";
 import { clock, plural } from "../../format";
 import type { VizCall, VizTimelinePoint } from "../vizTypes";
 import { niceStep, pressKeys, scale } from "solid-ditto/viz";
-import { median, seconds } from "./common";
+import { boxWidth, median, seconds } from "./common";
 
+/** The widest the charts lay out; narrower, each lays out at its box's width (`boxWidth`). */
 const WIDTH = 640;
 const HEIGHT = 170;
 const LEFT = 44;
@@ -24,10 +25,11 @@ function startOf(timeline: readonly VizTimelinePoint[], calls: readonly VizCall[
  */
 export function CallsOverTime(props: { timeline: readonly VizTimelinePoint[]; calls: readonly VizCall[] }) {
   const [read, setRead] = createSignal<number | null>(null);
+  const { width, ref } = boxWidth(WIDTH);
   const start = () => startOf(props.timeline, props.calls);
   const end = () => Math.max(start() + 60_000, ...props.timeline.map((point) => Date.parse(point.at)));
   const top = () => Math.max(1, ...props.timeline.map((point) => point.succeeded + point.failed));
-  const x = (at: string) => scale(start(), end(), LEFT, WIDTH - RIGHT)(Date.parse(at));
+  const x = (at: string) => scale(start(), end(), LEFT, width() - RIGHT)(Date.parse(at));
   const y = (count: number) => scale(0, top(), HEIGHT - BOTTOM, TOP)(count);
   const path = (count: (point: VizTimelinePoint) => number) =>
     `M${LEFT},${y(0)} ` + props.timeline.map((point) => `L${x(point.at).toFixed(1)},${y(count(point)).toFixed(1)}`).join(" ");
@@ -41,7 +43,7 @@ export function CallsOverTime(props: { timeline: readonly VizTimelinePoint[]; ca
     props.timeline.map((point, at) => {
       const here = x(point.at);
       const before = at ? (x(props.timeline[at - 1].at) + here) / 2 : LEFT;
-      const after = at < props.timeline.length - 1 ? (x(props.timeline[at + 1].at) + here) / 2 : WIDTH - RIGHT;
+      const after = at < props.timeline.length - 1 ? (x(props.timeline[at + 1].at) + here) / 2 : width() - RIGHT;
       return { point, at, from: before, width: Math.max(1, after - before) };
     }),
   );
@@ -53,12 +55,12 @@ export function CallsOverTime(props: { timeline: readonly VizTimelinePoint[]; ca
 
   return (
     <Show when={props.timeline.length} fallback={<p class="m-quiet">No call has finished yet.</p>}>
-      <div class="m-chart-body">
+      <div class="m-chart-body" ref={ref}>
         <p>
           {last()!.succeeded} succeeded · <span class={last()!.failed ? "m-failed" : "m-quiet"}>{last()!.failed} failed</span> · over {seconds(end() - start())}
         </p>
-        <svg class="m-viz" viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="group" aria-label="Calls succeeded and failed over time">
-          <line class="m-viz-axis" x1={LEFT} x2={WIDTH - RIGHT} y1={y(0)} y2={y(0)} />
+        <svg class="m-viz" viewBox={`0 0 ${width()} ${HEIGHT}`} role="group" aria-label="Calls succeeded and failed over time">
+          <line class="m-viz-axis" x1={LEFT} x2={width() - RIGHT} y1={y(0)} y2={y(0)} />
           <text class="m-viz-tick" x={LEFT - 6} y={y(top()) + 4} text-anchor="end">
             {top()}
           </text>
@@ -67,7 +69,7 @@ export function CallsOverTime(props: { timeline: readonly VizTimelinePoint[]; ca
           </text>
           <For each={steps()}>
             {(minute) => (
-              <text class="m-viz-tick" x={scale(0, minutes(), LEFT, WIDTH - RIGHT)(minute)} y={HEIGHT - 8} text-anchor="middle">
+              <text class="m-viz-tick" x={scale(0, minutes(), LEFT, width() - RIGHT)(minute)} y={HEIGHT - 8} text-anchor="middle">
                 {minute} min
               </text>
             )}
@@ -127,6 +129,7 @@ interface Bin {
  */
 export function CallDurations(props: { calls: readonly VizCall[] }) {
   const [open, setOpen] = createSignal<number | null>(null);
+  const { width: chartWidth, ref } = boxWidth(WIDTH);
   const bins = createMemo((): Bin[] => {
     if (!props.calls.length) return [];
     const slowest = Math.max(...props.calls.map((call) => call.duration_ms));
@@ -137,7 +140,7 @@ export function CallDurations(props: { calls: readonly VizCall[] }) {
     return made;
   });
   const tallest = () => Math.max(1, ...bins().map((bin) => bin.calls.length));
-  const width = () => (WIDTH - LEFT - RIGHT) / Math.max(1, bins().length);
+  const width = () => (chartWidth() - LEFT - RIGHT) / Math.max(1, bins().length);
   const y = (count: number) => scale(0, tallest(), HEIGHT - BOTTOM, TOP)(count);
   const slowestCall = () => props.calls.reduce((top, call) => (call.duration_ms > top.duration_ms ? call : top), props.calls[0]);
   const opened = () => {
@@ -153,7 +156,7 @@ export function CallDurations(props: { calls: readonly VizCall[] }) {
 
   return (
     <Show when={props.calls.length} fallback={<p class="m-quiet">No call has finished yet.</p>}>
-      <div class="m-chart-body">
+      <div class="m-chart-body" ref={ref}>
         <p>
           Median {seconds(median(props.calls.map((call) => call.duration_ms)))} · slowest {seconds(slowestCall().duration_ms)} (
           <span class="m-mono">
@@ -161,8 +164,8 @@ export function CallDurations(props: { calls: readonly VizCall[] }) {
           </span>
           )
         </p>
-        <svg class="m-viz" viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="group" aria-label="How long calls took">
-          <line class="m-viz-axis" x1={LEFT} x2={WIDTH - RIGHT} y1={y(0)} y2={y(0)} />
+        <svg class="m-viz" viewBox={`0 0 ${chartWidth()} ${HEIGHT}`} role="group" aria-label="How long calls took">
+          <line class="m-viz-axis" x1={LEFT} x2={chartWidth() - RIGHT} y1={y(0)} y2={y(0)} />
           <text class="m-viz-tick" x={LEFT - 6} y={y(tallest()) + 4} text-anchor="end">
             {tallest()}
           </text>

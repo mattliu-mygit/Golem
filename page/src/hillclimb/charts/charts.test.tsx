@@ -1,5 +1,5 @@
 import { fireEvent as dom, screen, within } from "@testing-library/dom";
-import { flush } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as fixtures from "../../fixtures";
 import { cleanup, render } from "../../test/render";
@@ -85,13 +85,17 @@ describe("Items × arms, read in either theme", () => {
   });
 });
 
-/** A ResizeObserver that reports every observed element `width` wide, as a box that wide lays out. */
-function boxesAre(width: number, disconnect: () => void = () => {}) {
+/**
+ * A ResizeObserver that reports every observed element `width` wide, as a box that wide lays out;
+ * `observe` and `disconnect` hear of each call.
+ */
+function boxesAre(width: number, disconnect: () => void = () => {}, observe: (target: Element) => void = () => {}) {
   vi.stubGlobal(
     "ResizeObserver",
     class {
       constructor(private readonly report: ResizeObserverCallback) {}
       observe(target: Element) {
+        observe(target);
         this.report([{ target, contentRect: { width } } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver);
       }
       unobserve() {}
@@ -126,18 +130,94 @@ describe("Scores per arm, at its box's width", () => {
     expect(disconnect).toHaveBeenCalledOnce();
   });
 
-  it("puts the notes under each row in a narrow box rather than shrinking the text", () => {
-    boxesAre(330);
+  it.each([330, 200])("puts the notes under each row in a %i px box rather than shrinking the text, and keeps them inside it", (width) => {
+    boxesAre(width);
     render(() => <ScoreDistributions items={CLEAR_WIN.items} comparison={comparison} every />);
     flush();
     const chart = screen.getByRole("group", { name: "Each item's score per arm against base" });
-    expect(chart.getAttribute("viewBox")).toMatch(/^0 0 330 /);
+    expect(chart.getAttribute("viewBox")).toMatch(new RegExp(`^0 0 ${width} `));
     const row = chart.querySelector('[data-arm="labeled"]')!;
     const axis = row.querySelector(".m-viz-axis")!;
+    const mean = within(row as HTMLElement).getByText(/^mean /);
     const note = within(row as HTMLElement).getByText("+0.22 beats base");
-    expect(Number(note.getAttribute("x"))).toBeLessThan(330 / 2);
-    expect(Number(note.getAttribute("y"))).toBeGreaterThan(Number(axis.getAttribute("y1")));
-    for (const dot of row.querySelectorAll("circle")) expect(Number(dot.getAttribute("cx"))).toBeLessThanOrEqual(330);
+    // The mean starts at the box's left edge; the difference ends where the axis ends, inside the box.
+    expect(mean).toHaveAttribute("x", "0");
+    expect(note).toHaveAttribute("text-anchor", "end");
+    expect(note.getAttribute("x")).toBe(axis.getAttribute("x2"));
+    expect(Number(note.getAttribute("x"))).toBeLessThanOrEqual(width);
+    for (const text of [mean, note]) expect(Number(text.getAttribute("y"))).toBeGreaterThan(Number(axis.getAttribute("y1")));
+    for (const dot of row.querySelectorAll("circle")) expect(Number(dot.getAttribute("cx"))).toBeLessThanOrEqual(width);
+  });
+});
+
+/** Each chart besides Scores per arm, drawn alone, with the name of its drawing and its widest width. */
+const SIZED = [
+  { name: "Climb so far", chart: "Each hill climb's best arm against its base, oldest first", widest: 640, draw: () => <ClimbHistory points={climbPoints(fixtures.experimentCards())} onOpen={() => {}} /> },
+  { name: "Calls over time", chart: "Calls succeeded and failed over time", widest: 640, draw: () => <CallsOverTime timeline={NOISE.timeline} calls={NOISE.calls_detail} /> },
+  { name: "Call durations", chart: "How long calls took", widest: 640, draw: () => <CallDurations calls={CLEAR_WIN.calls_detail} /> },
+  { name: "Judge 1 vs judge 2", chart: "Judge 1's score against judge 2's per answer", widest: 300, draw: () => <JudgeAgreement items={CLEAR_WIN.items} arms={ARMS} every /> },
+];
+
+/** Every x a drawing places a mark or a word at. */
+const xs = (chart: Element) =>
+  [...chart.querySelectorAll("text, circle, line, rect")].flatMap((mark) => ["x", "cx", "x1", "x2"].map((name) => mark.getAttribute(name)).filter((value) => value !== null).map(Number));
+
+describe.each(SIZED)("$name, at its box's width", ({ chart, widest, draw }) => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("lays out at a narrow box's width, so its text stays 12 px, with every mark inside the box", () => {
+    boxesAre(260);
+    render(draw);
+    flush();
+    const drawing = screen.getByRole("group", { name: chart });
+    expect(drawing.getAttribute("viewBox")).toMatch(/^0 0 260 /);
+    const placed = xs(drawing);
+    expect(placed.length).toBeGreaterThan(0);
+    for (const x of placed) expect(x).toBeLessThanOrEqual(260);
+  });
+
+  it(`lays out no wider than ${widest} in a wide box`, () => {
+    boxesAre(900);
+    render(draw);
+    flush();
+    expect(screen.getByRole("group", { name: chart }).getAttribute("viewBox")).toMatch(new RegExp(`^0 0 ${widest} `));
+  });
+
+  it("stops watching its box once it is gone", () => {
+    const disconnect = vi.fn();
+    boxesAre(900, disconnect);
+    render(draw);
+    flush();
+    expect(disconnect).not.toHaveBeenCalled();
+    cleanup();
+    expect(disconnect).toHaveBeenCalledOnce();
+  });
+});
+
+describe("A chart whose box comes later", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("watches the box it draws once it has something to draw, and each box it draws again in place of the last", () => {
+    const disconnect = vi.fn();
+    const observe = vi.fn();
+    boxesAre(300, disconnect, observe);
+    const [points, setPoints] = createSignal<ReturnType<typeof climbPoints>>([]);
+    render(() => <ClimbHistory points={points()} onOpen={() => {}} />);
+    expect(screen.getByText("No hill climb has a result yet.")).toBeInTheDocument();
+    expect(observe).not.toHaveBeenCalled();
+    const chart = () => screen.getByRole("group", { name: "Each hill climb's best arm against its base, oldest first" });
+    setPoints(climbPoints(fixtures.experimentCards()));
+    flush();
+    expect(chart().getAttribute("viewBox")).toMatch(/^0 0 300 /);
+    expect(observe).toHaveBeenLastCalledWith(chart().parentElement);
+    setPoints([]);
+    flush();
+    setPoints(climbPoints(fixtures.experimentCards()));
+    flush();
+    // The new box is watched, and the watch on the old one ended.
+    expect(observe).toHaveBeenCalledTimes(2);
+    expect(observe).toHaveBeenLastCalledWith(chart().parentElement);
+    expect(disconnect).toHaveBeenCalledOnce();
   });
 });
 

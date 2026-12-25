@@ -2,7 +2,9 @@ import { createMemo, createSignal, For, Show } from "solid-js";
 import { plural } from "../../format";
 import type { VizItemScores } from "../vizTypes";
 import { pressKeys, scale } from "solid-ditto/viz";
+import { boxWidth } from "./common";
 
+/** The widest the square lays out; narrower, it lays out at its box's width (`boxWidth`). */
 const SIZE = 300;
 const PAD = 40;
 const SCORES = [1, 2, 3, 4, 5];
@@ -51,24 +53,25 @@ export function JudgeAgreement(props: { items: readonly VizItemScores[]; arms: r
   const most = () => Math.max(1, ...cells().map((cell) => cell.answers.length));
   const same = () => answers().filter((answer) => answer.first === answer.second).length;
   const near = () => answers().filter((answer) => Math.abs(answer.first - answer.second) <= 1).length;
-  const at = scale(1, 5, PAD, SIZE - 16);
-  const up = scale(1, 5, SIZE - PAD, 16);
+  const { width: size, ref } = boxWidth(SIZE);
+  const at = (score: number) => scale(1, 5, PAD, size() - 16)(score);
+  const up = (score: number) => scale(1, 5, size() - PAD, 16)(score);
   const key = (cell: Cell) => `${cell.first}-${cell.second}`;
   const opened = () => cells().find((cell) => key(cell) === open()) ?? null;
   const toggle = (cell: Cell) => setOpen(open() === key(cell) ? null : key(cell));
 
   return (
     <Show when={answers().length} fallback={<p class="m-quiet">No answer has two judges' scores yet.</p>}>
-      <div class="m-chart-body">
+      <div class="m-chart-body" ref={ref}>
         <p>
           The judges gave the same score on {same()} of {plural(answers().length, "answer")}, and were within one point on {near()}.
         </p>
-        <svg class="m-viz m-viz-square" viewBox={`0 0 ${SIZE} ${SIZE}`} role="group" aria-label="Judge 1's score against judge 2's per answer">
+        <svg class="m-viz m-viz-square" viewBox={`0 0 ${size()} ${size()}`} role="group" aria-label="Judge 1's score against judge 2's per answer">
           <line class="m-viz-base" x1={at(1)} y1={up(1)} x2={at(5)} y2={up(5)} />
           <For each={SCORES}>
             {(score) => (
               <>
-                <text class="m-viz-tick" x={at(score)} y={SIZE - PAD + 18} text-anchor="middle">
+                <text class="m-viz-tick" x={at(score)} y={size() - PAD + 18} text-anchor="middle">
                   {score}
                 </text>
                 <text class="m-viz-tick" x={PAD - 14} y={up(score) + 4} text-anchor="middle">
@@ -77,10 +80,10 @@ export function JudgeAgreement(props: { items: readonly VizItemScores[]; arms: r
               </>
             )}
           </For>
-          <text class="m-viz-tick" x={(PAD + SIZE) / 2} y={SIZE - 4} text-anchor="middle">
+          <text class="m-viz-tick" x={(PAD + size()) / 2} y={size() - 4} text-anchor="middle">
             judge 1
           </text>
-          <text class="m-viz-tick" x={10} y={SIZE / 2} text-anchor="middle" transform={`rotate(-90 10 ${SIZE / 2})`}>
+          <text class="m-viz-tick" x={10} y={size() / 2} text-anchor="middle" transform={`rotate(-90 10 ${size() / 2})`}>
             judge 2
           </text>
           <For each={cells()}>

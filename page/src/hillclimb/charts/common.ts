@@ -1,7 +1,30 @@
-// What the hill-climb charts share beyond solid-ditto/viz's scale, niceStep, and pressKeys: number
-// words and the one color mapping. Green beats the base, red is worse than the base or failed,
-// everything else is neutral; each color sits beside its word.
+// What the hill-climb charts share beyond solid-ditto/viz's scale, niceStep, and pressKeys: the
+// width they lay out at, number words, and the one color mapping. Green beats the base, red is
+// worse than the base or failed, everything else is neutral; each color sits beside its word.
+import { createEffect, createSignal, type Accessor } from "solid-js";
 import type { ArmDiff } from "../../shared/types";
+
+/**
+ * The width a chart lays out at: its box's, measured, up to `widest`, and `widest` until it is
+ * measured (or where ResizeObserver is missing). A chart draws at this width rather than scaling a
+ * fixed drawing, so its text stays 12 px in a narrow plugin pane. Give `ref` to the chart's box; a
+ * box drawn again, as under a Show, is watched in place of the one before, and the watch ends with
+ * the chart (Solid allows no cleanup in a ref callback, so a box that goes stays watched till then).
+ */
+export function boxWidth(widest: number): { width: Accessor<number>; ref: (box: HTMLElement) => void } {
+  const [width, setWidth] = createSignal(widest);
+  const [box, setBox] = createSignal<HTMLElement | null>(null);
+  createEffect(box, (element) => {
+    if (!element || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver((entries) => {
+      const seen = Math.round(entries[0]?.contentRect.width ?? 0);
+      if (seen > 0) setWidth(Math.min(widest, seen));
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  });
+  return { width, ref: (element) => setBox(element) };
+}
 
 export function median(values: readonly number[]): number {
   if (!values.length) return Number.NaN;

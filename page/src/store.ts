@@ -306,8 +306,9 @@ export function createPageStore(link: HostLink) {
           ]);
           const linked = new Set(chat.experiments);
           const climb = (listed?.experiments ?? []).filter((card) => linked.has(card.experiment_id)).reverse();
-          if (listed) climbRead = { ids, running: climb.some((card) => !ENDED.has(card.status)) };
-          if (current())
+          if (current()) {
+            // Recorded only when it lands, so a read the route dropped can't stand for the chart shown.
+            if (listed) climbRead = { ids, running: climb.some((card) => !ENDED.has(card.status)) };
             setState((s) => {
               // Dropped when the user picked another hill climb while this one was read.
               if (readShown && shownIn(chat) === shown) showExperiment(s, experiment);
@@ -315,6 +316,7 @@ export function createPageStore(link: HostLink) {
               if (readClimb || chat.experiments.length <= 1) s.chatClimb = climb;
               s.chatPanelError = null;
             });
+          }
         } catch (error) {
           if (current())
             setState((s) => {
@@ -429,6 +431,9 @@ export function createPageStore(link: HostLink) {
     route = next;
     chatShown = null;
     chatBefores = [];
+    // What the last route read: the new one reads its hill climb and climb chart afresh.
+    lastClimb = null;
+    climbRead = null;
     setState((s) => {
       s.route = next;
       s.chatShown = null;
