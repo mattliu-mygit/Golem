@@ -173,6 +173,46 @@ describe("Scores per arm, at its box's width", () => {
     const nextTop = Math.min(...[...next.querySelectorAll("circle")].map((dot) => Number(dot.getAttribute("cy")) - 4.2));
     expect(nextTop).toBeGreaterThan(Number(note.getAttribute("y")));
   });
+  it.each([
+    { base: "W".repeat(16), lines: 2, why: "wide letters the estimate would fit on one line" },
+    { base: "i".repeat(20), lines: 1, why: "narrow letters the estimate would push to two lines" },
+  ])("measures the notes where it can, so a base name of $why takes $lines line(s)", ({ base, lines }) => {
+    // A canvas that draws W 12 px wide, i 3 px, and every other character 5 px.
+    const fonts: string[] = [];
+    vi.stubGlobal(
+      "OffscreenCanvas",
+      class {
+        getContext() {
+          return {
+            set font(font: string) {
+              fonts.push(font);
+            },
+            measureText: (text: string) => ({ width: [...text].reduce((sum, char) => sum + (char === "W" ? 12 : char === "i" ? 3 : 5), 0) }),
+          };
+        }
+      },
+    );
+    const renamed = { ...comparison, base };
+    const items = CLEAR_WIN.items.map((row) => {
+      const { [comparison.base]: scores, ...rest } = row.scores;
+      return { ...row, scores: { ...rest, [base]: scores } };
+    });
+    boxesAre(300);
+    render(() => <ScoreDistributions items={items} comparison={renamed} every />);
+    flush();
+    expect(fonts.length).toBeGreaterThan(0);
+    for (const font of fonts) expect(font).toMatch(/^12px /);
+    const row = screen.getByRole("group", { name: `Each item's score per arm against ${base}` }).querySelector('[data-arm="labeled"]')! as HTMLElement;
+    const mean = within(row).getByText(/^mean /);
+    const note = within(row).getByText(`+0.22 beats ${base}`);
+    if (lines === 2) {
+      expect(note).toHaveAttribute("x", "0");
+      expect(Number(note.getAttribute("y"))).toBeGreaterThan(Number(mean.getAttribute("y")));
+    } else {
+      expect(note).toHaveAttribute("text-anchor", "end");
+      expect(note.getAttribute("y")).toBe(mean.getAttribute("y"));
+    }
+  });
 });
 
 /** Each chart besides Scores per arm, drawn alone, with the name of its drawing and its widest width. */

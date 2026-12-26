@@ -3,7 +3,7 @@ import { plural, signed } from "../../format";
 import type { ExperimentComparison } from "../../shared/types";
 import { armsOf, meanOf, type VizItemScores } from "../vizTypes";
 import { pressKeys, scale } from "solid-ditto/viz";
-import { boxWidth, clearsWords, one } from "./common";
+import { boxWidth, clearsWords, noteWidths, one } from "./common";
 
 /** The widest the chart lays out, and the room the notes take beside the rows. */
 const WIDTH = 640;
@@ -16,9 +16,8 @@ const NARROW_LEFT = 64;
 const NOTES_UNDER = 20;
 const NOTE_LINE = 16;
 /**
- * About the widest an average character of the 12 px notes draws. The chart can't measure its text
- * before drawing it, so it estimates whether the mean and the difference fit on one line; a note of
- * wide letters (W, M) can run over the estimate, which would then need measuring the drawn text.
+ * About the widest an average character of the 12 px notes draws: what the chart estimates whether
+ * the mean and the difference fit on one line with where it can't measure them (`noteWidths`).
  */
 const NOTE_CHAR = 7;
 /** The room kept between the mean and the difference when they share a line. */
@@ -46,7 +45,7 @@ interface Dot {
  */
 export function ScoreDistributions(props: { items: readonly VizItemScores[]; comparison: ExperimentComparison; every: boolean }) {
   const [picked, setPicked] = createSignal<string | null>(null);
-  const { width, ref } = boxWidth(WIDTH);
+  const { width, box, ref } = boxWidth(WIDTH);
   const narrow = () => width() < NARROW;
   const left = () => (narrow() ? NARROW_LEFT : LEFT);
   const right = () => width() - (narrow() ? 12 : NOTES);
@@ -59,6 +58,7 @@ export function ScoreDistributions(props: { items: readonly VizItemScores[]; com
     return first ? first.mean - first.delta : meanOf(props.items.map((row) => meanOf(row.scores[base()] ?? [])).filter(Number.isFinite));
   };
   const rows = createMemo(() => {
+    const measure = noteWidths(box(), NOTE_CHAR);
     let top = 0;
     return arms().map((arm) => {
       const bins = new Map<number, Dot[]>();
@@ -77,7 +77,7 @@ export function ScoreDistributions(props: { items: readonly VizItemScores[]; com
       const against = diff ? `${signed(diff.delta)} ${words!.words}` : "the base, dashed";
       // In a narrow box, the difference goes on a line of its own, under the mean, when the two
       // wouldn't fit side by side, as with a long base name in a box under ~200 px.
-      const twoLines = narrow() && (mean.length + against.length) * NOTE_CHAR + NOTE_GAP > right();
+      const twoLines = narrow() && measure(mean) + measure(against) + NOTE_GAP > right();
       const under = narrow() ? NOTES_UNDER + (twoLines ? NOTE_LINE : 0) : 0;
       const height = Math.max(46, tallest * DOT + 36) + under;
       // Where the row's axis runs, above the room for its range and, in a narrow box, its notes.

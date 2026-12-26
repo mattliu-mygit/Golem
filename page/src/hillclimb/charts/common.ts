@@ -11,7 +11,7 @@ import type { ArmDiff } from "../../shared/types";
  * box drawn again, as under a Show, is watched in place of the one before, and the watch ends with
  * the chart (Solid allows no cleanup in a ref callback, so a box that goes stays watched till then).
  */
-export function boxWidth(widest: number): { width: Accessor<number>; ref: (box: HTMLElement) => void } {
+export function boxWidth(widest: number): { width: Accessor<number>; box: Accessor<HTMLElement | null>; ref: (box: HTMLElement) => void } {
   const [width, setWidth] = createSignal(widest);
   const [box, setBox] = createSignal<HTMLElement | null>(null);
   createEffect(box, (element) => {
@@ -23,7 +23,21 @@ export function boxWidth(widest: number): { width: Accessor<number>; ref: (box: 
     observer.observe(element);
     return () => observer.disconnect();
   });
-  return { width, ref: (element) => setBox(element) };
+  return { width, box, ref: (element) => setBox(element) };
+}
+
+/**
+ * How wide a text draws in a chart's 12 px notes (`.m-viz`'s size) in `box`'s font, measured on a
+ * canvas before the chart draws it. Where nothing can measure (a box not yet on the page, whose font
+ * isn't known, or jsdom, which has no OffscreenCanvas), it estimates `perChar` pixels a character,
+ * which text of wide letters (W, M) can run over. The chart lays out again once its box is measured
+ * (`boxWidth`), by which time the box is on the page.
+ */
+export function noteWidths(box: HTMLElement | null, perChar: number): (text: string) => number {
+  const context = box?.isConnected && typeof OffscreenCanvas !== "undefined" ? new OffscreenCanvas(1, 1).getContext("2d") : null;
+  if (!context) return (text) => text.length * perChar;
+  context.font = `12px ${getComputedStyle(box!).fontFamily}`;
+  return (text) => context.measureText(text).width;
 }
 
 export function median(values: readonly number[]): number {
