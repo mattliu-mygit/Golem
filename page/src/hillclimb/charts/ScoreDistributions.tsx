@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Show, untrack } from "solid-js";
+import { createMemo, createSignal, For, Show } from "solid-js";
 import { plural, signed } from "../../format";
 import type { ExperimentComparison } from "../../shared/types";
 import { armsOf, meanOf, type VizItemScores } from "../vizTypes";
@@ -72,7 +72,8 @@ export function ScoreDistributions(props: { items: readonly VizItemScores[]; com
       }
       const tallest = Math.max(1, ...[...bins.values()].map((stacked) => stacked.length));
       const diff = props.comparison.arms.find((found) => found.arm === arm) ?? null;
-      const mean = `mean ${(diff ? diff.mean : baseMean()).toFixed(2)}`;
+      const meanValue = diff ? diff.mean : baseMean();
+      const mean = `mean ${meanValue.toFixed(2)}`;
       const words = diff ? clearsWords(diff.clears, base()) : null;
       const against = diff ? `${signed(diff.delta)} ${words!.words}` : "the base, dashed";
       // In a narrow box, the difference goes on a line of its own, under the mean, when the two
@@ -82,7 +83,7 @@ export function ScoreDistributions(props: { items: readonly VizItemScores[]; com
       const height = Math.max(46, tallest * DOT + 36) + under;
       // Where the row's axis runs, above the room for its range and, in a narrow box, its notes.
       const floor = top + height - 22 - under;
-      const placed = { arm, top, height, floor, dots: [...bins.values()].flat(), diff, mean, against, words, twoLines };
+      const placed = { arm, top, height, floor, dots: [...bins.values()].flat(), diff, meanValue, mean, against, words, twoLines };
       top += height;
       return placed;
     });
@@ -98,8 +99,6 @@ export function ScoreDistributions(props: { items: readonly VizItemScores[]; com
         <For each={rows()}>
           {(row) => {
             const floor = row.floor;
-            // Read once: a new comparison makes new rows, and so new groups.
-            const mean = untrack(() => (row.diff ? row.diff.mean : baseMean()));
             return (
               <g aria-label={`${row.arm}: ${plural(row.dots.length, "item")}`} data-arm={row.arm}>
                 <text class="m-viz-label m-mono" x={0} y={floor - 4}>
@@ -122,7 +121,7 @@ export function ScoreDistributions(props: { items: readonly VizItemScores[]; com
                     />
                   )}
                 </For>
-                <line class="m-viz-mean" x1={x(mean)} x2={x(mean)} y1={row.top + 6} y2={floor + 4} />
+                <line class="m-viz-mean" x1={x(row.meanValue)} x2={x(row.meanValue)} y1={row.top + 6} y2={floor + 4} />
                 <Show when={row.diff}>
                   {(diff) => (
                     <line
