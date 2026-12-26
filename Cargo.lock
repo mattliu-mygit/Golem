@@ -375,7 +375,7 @@ checksum = "1aaf95b3e5c8f23aa320147307562d361db0ae0d51242340f558153b4eb2439b"
 [[package]]
 name = "eevee"
 version = "0.1.0"
-source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=bef9d0f5e6b265285725300b9cf3a87b71c9ea7d#bef9d0f5e6b265285725300b9cf3a87b71c9ea7d"
+source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=5a8b273d79050635ac98b4613d03d1d510f91292#5a8b273d79050635ac98b4613d03d1d510f91292"
 dependencies = [
  "base64 0.23.1",
  "eevee-os",
@@ -393,7 +393,7 @@ dependencies = [
 [[package]]
 name = "eevee-chat"
 version = "0.1.0"
-source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=bef9d0f5e6b265285725300b9cf3a87b71c9ea7d#bef9d0f5e6b265285725300b9cf3a87b71c9ea7d"
+source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=5a8b273d79050635ac98b4613d03d1d510f91292#5a8b273d79050635ac98b4613d03d1d510f91292"
 dependencies = [
  "eevee",
  "eevee-os",
@@ -408,7 +408,7 @@ dependencies = [
 [[package]]
 name = "eevee-os"
 version = "0.1.0"
-source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=bef9d0f5e6b265285725300b9cf3a87b71c9ea7d#bef9d0f5e6b265285725300b9cf3a87b71c9ea7d"
+source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=5a8b273d79050635ac98b4613d03d1d510f91292#5a8b273d79050635ac98b4613d03d1d510f91292"
 dependencies = [
  "etcetera",
  "libc",
@@ -421,7 +421,7 @@ dependencies = [
 [[package]]
 name = "eevee-sandbox"
 version = "0.1.0"
-source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=bef9d0f5e6b265285725300b9cf3a87b71c9ea7d#bef9d0f5e6b265285725300b9cf3a87b71c9ea7d"
+source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=5a8b273d79050635ac98b4613d03d1d510f91292#5a8b273d79050635ac98b4613d03d1d510f91292"
 dependencies = [
  "base64 0.23.1",
  "eevee-os",
@@ -461,7 +461,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1487,7 +1487,7 @@ dependencies = [
 [[package]]
 name = "prompting-time-plugin"
 version = "0.1.0"
-source = "git+https://github.com/mattliu-mygit/prompting-time?rev=c2efa973805ff499d708731e3eae321c9829e5d4#c2efa973805ff499d708731e3eae321c9829e5d4"
+source = "git+https://github.com/mattliu-mygit/prompting-time?rev=f6b5f81bd8df575a6831831fdb4d92c6b8e3dc17#f6b5f81bd8df575a6831831fdb4d92c6b8e3dc17"
 dependencies = [
  "eevee-os",
  "jsonschema 0.65.0",
@@ -1716,7 +1716,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2000,7 +2000,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2365,7 +2365,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
