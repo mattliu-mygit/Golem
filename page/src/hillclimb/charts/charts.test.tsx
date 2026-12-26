@@ -148,6 +148,31 @@ describe("Scores per arm, at its box's width", () => {
     for (const text of [mean, note]) expect(Number(text.getAttribute("y"))).toBeGreaterThan(Number(axis.getAttribute("y1")));
     for (const dot of row.querySelectorAll("circle")) expect(Number(dot.getAttribute("cx"))).toBeLessThanOrEqual(width);
   });
+
+  it("in a box too narrow for the mean and a long base name side by side, puts the difference on a line under the mean", () => {
+    const base = "current-review-skill";
+    const renamed = { ...comparison, base };
+    const items = CLEAR_WIN.items.map((row) => {
+      const { [comparison.base]: scores, ...rest } = row.scores;
+      return { ...row, scores: { ...rest, [base]: scores } };
+    });
+    boxesAre(170);
+    render(() => <ScoreDistributions items={items} comparison={renamed} every />);
+    flush();
+    const chart = screen.getByRole("group", { name: `Each item's score per arm against ${base}` });
+    const row = chart.querySelector('[data-arm="labeled"]')! as HTMLElement;
+    const mean = within(row).getByText(/^mean /);
+    const note = within(row).getByText(`+0.22 beats ${base}`);
+    // Both start at the box's left edge, the difference a line lower, so neither covers the other.
+    expect(mean).toHaveAttribute("x", "0");
+    expect(note).toHaveAttribute("x", "0");
+    expect(note).toHaveAttribute("text-anchor", "start");
+    expect(Number(note.getAttribute("y"))).toBeGreaterThanOrEqual(Number(mean.getAttribute("y")) + 14);
+    // The row grows by that line, so the next row's dots stay clear of it.
+    const next = chart.querySelector('[data-arm="terse"]')!;
+    const nextTop = Math.min(...[...next.querySelectorAll("circle")].map((dot) => Number(dot.getAttribute("cy")) - 4.2));
+    expect(nextTop).toBeGreaterThan(Number(note.getAttribute("y")));
+  });
 });
 
 /** Each chart besides Scores per arm, drawn alone, with the name of its drawing and its widest width. */

@@ -1,6 +1,6 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { Button, createFeedback, FeedbackLine } from "solid-ditto";
+import { Button, ChevronDownIcon, ChevronRightIcon, createFeedback, FeedbackLine } from "solid-ditto";
 import { plural, SEP, shortTime } from "../format";
 import { PageHeader } from "../PageHeader";
 import type { ExperimentCard } from "../shared/types";
@@ -160,7 +160,7 @@ function ClimbGroup(props: {
     <section class="m-hc-group" aria-label={props.title}>
       <button type="button" class="m-hc-group-head" aria-expanded={props.open ? "true" : "false"} onClick={() => props.onToggle()}>
         <span class="m-caret" aria-hidden="true">
-          {props.open ? "▾" : "▸"}
+          {props.open ? <ChevronDownIcon /> : <ChevronRightIcon />}
         </span>
         <span class="m-hc-group-title">{props.title}</span>
         <span class={{ "m-status": true, "m-failed": props.failed }}>{props.status}</span>

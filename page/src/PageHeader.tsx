@@ -18,7 +18,7 @@ export function PageHeader(props: {
   return (
     <header class="m-header">
       <div class="m-header-title">
-        <h1>{props.title}</h1>
+        <h1 title={props.title}>{props.title}</h1>
         <Show when={props.meta}>
           <div class="m-meta">{props.meta}</div>
         </Show>

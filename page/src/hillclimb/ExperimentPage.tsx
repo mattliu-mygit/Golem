@@ -10,6 +10,7 @@ import { ProgressSection } from "./Progress";
 import { ResultSection } from "./Result";
 import { Suggestions } from "./Suggestions";
 import { STATUS_WORDS } from "./words";
+import { SectionHeading, SectionLevel } from "./Heading";
 
 /** One hill climb, once experiment-status for it is read: on its own page, or `embedded` beside
  * the chat whose agent made it, where the chat's panel shows a failed read above it. */
@@ -133,7 +134,7 @@ function ExperimentBody(props: { store: PageStore; shown: HillClimb; embedded: b
       <Show when={detail().error}>
         {(error) => (
           <section class="m-verdict" aria-label="Why the hill climb stopped">
-            <h2 class="m-failed">{status() === "failed" ? "Failed" : "Stopped"}</h2>
+            <SectionHeading class="m-failed">{status() === "failed" ? "Failed" : "Stopped"}</SectionHeading>
             <p>{error()}</p>
           </section>
         )}
@@ -168,7 +169,9 @@ function ExperimentBody(props: { store: PageStore; shown: HillClimb; embedded: b
           >
             {actions()}
           </PageHeader>
-          <div class="m-column">{sections()}</div>
+          <div class="m-column">
+            <SectionLevel value={2}>{sections()}</SectionLevel>
+          </div>
         </article>
       }
     >
@@ -180,7 +183,7 @@ function ExperimentBody(props: { store: PageStore; shown: HillClimb; embedded: b
           </div>
           <div class="m-actions">{actions()}</div>
         </header>
-        {sections()}
+        <SectionLevel value={3}>{sections()}</SectionLevel>
       </article>
     </Show>
   );

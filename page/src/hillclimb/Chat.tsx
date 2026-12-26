@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, flush, For, onSettled, Show } from "solid-js";
 import { AgentChat, AgentPicker, ChatHistory, ComposerChip, CONTEXT_BUDGETS, EmptyState, ErrorNotice, NewChatButton, Suggestions, type AgentChoice, type AgentChoices, type Ai, type ChatReply, type ChatSummary } from "solid-ditto/chat";
-import { createNarrowFold, Markdown, ShieldIcon } from "solid-ditto";
+import { ChevronRightIcon, createNarrowFold, Markdown, ShieldIcon } from "solid-ditto";
 import { VIEW_FENCE, ViewBlock } from "solid-ditto/viz";
 import { PageHeader } from "../PageHeader";
 import { CallError } from "solid-ditto/plugin-page";
@@ -454,8 +454,11 @@ function ChatBody(props: { store: PageStore; chat: ChatDetail }) {
         </button>
         <aside class="m-hc-panel" aria-label="Experiment" hidden={!panelOpen()}>
           <div class="m-hc-panel-bar">
-            <button type="button" class="m-hc-fold" ref={(element: HTMLButtonElement) => (fold = element)} aria-expanded="true" onClick={foldPanel}>
-              Fold ▸
+            <button type="button" class="m-hc-panel-fold" ref={(element: HTMLButtonElement) => (fold = element)} aria-expanded="true" onClick={foldPanel}>
+              Fold{" "}
+              <span class="m-caret" aria-hidden="true">
+                <ChevronRightIcon />
+              </span>
             </button>
           </div>
           {experiment()}

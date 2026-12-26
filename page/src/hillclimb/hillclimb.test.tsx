@@ -231,6 +231,20 @@ describe("a finished hill climb", () => {
     ).toBeInTheDocument();
   });
 
+  it("names its sections one level under its title, on its own page and in the chat's panel, with the whole title in the h1's tooltip", async () => {
+    const levels = (within: HTMLElement) => [...within.querySelectorAll("h1, h2, h3, h4, h5, h6")].map((heading) => `${heading.tagName} ${heading.textContent}`);
+    renderWithFakeHost({ openOnReady: "/hillclimbs/exp-0000done" });
+    const title = await screen.findByRole("heading", { level: 1, name: "Do past replies help drafts sound like you?" });
+    // The header cuts a long title to two lines; its tooltip holds the whole of it.
+    expect(title).toHaveAttribute("title", "Do past replies help drafts sound like you?");
+    const page = title.closest("article")!;
+    await within(page).findByRole("heading", { level: 2, name: "Result" });
+    expect(within(page).getByRole("heading", { level: 3, name: "Install" })).toBeInTheDocument();
+    // No level is skipped under the h1.
+    const order = levels(page).map((line) => Number(line[1]));
+    order.forEach((level, at) => expect(level - (order[at - 1] ?? 1)).toBeLessThanOrEqual(1));
+  });
+
   it("shows the suggestions waiting on the user", async () => {
     renderWithFakeHost({
       openOnReady: "/hillclimbs/exp-0000done",

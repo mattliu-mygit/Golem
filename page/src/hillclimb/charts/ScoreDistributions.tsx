@@ -12,8 +12,17 @@ const NOTES = 188;
 const NARROW = 480;
 const LEFT = 92;
 const NARROW_LEFT = 64;
-/** The room the notes take under a row in a narrow box. */
+/** The room the notes take under a row in a narrow box, and the room a second line of them takes. */
 const NOTES_UNDER = 20;
+const NOTE_LINE = 16;
+/**
+ * About the widest an average character of the 12 px notes draws. The chart can't measure its text
+ * before drawing it, so it estimates whether the mean and the difference fit on one line; a note of
+ * wide letters (W, M) can run over the estimate, which would then need measuring the drawn text.
+ */
+const NOTE_CHAR = 7;
+/** The room kept between the mean and the difference when they share a line. */
+const NOTE_GAP = 12;
 const DOT = 10;
 const AXIS = 26;
 
@@ -32,7 +41,8 @@ interface Dot {
  * click on a dot picks that item in every row and says its scores; another click lets it go.
  * It lays out at its box's width, up to WIDTH (`boxWidth`); in a narrow box the notes move under
  * each row, the mean at the row's left edge and the difference ending where the axis ends, so a
- * long one grows leftward rather than past the box.
+ * long one grows leftward rather than past the box, or, when the two wouldn't fit on one line, the
+ * difference on a line of its own under the mean.
  */
 export function ScoreDistributions(props: { items: readonly VizItemScores[]; comparison: ExperimentComparison; every: boolean }) {
   const [picked, setPicked] = createSignal<string | null>(null);
@@ -61,10 +71,18 @@ export function ScoreDistributions(props: { items: readonly VizItemScores[]; com
         bins.set(bin, stacked);
       }
       const tallest = Math.max(1, ...[...bins.values()].map((stacked) => stacked.length));
-      const height = Math.max(46, tallest * DOT + 36) + (narrow() ? NOTES_UNDER : 0);
+      const diff = props.comparison.arms.find((found) => found.arm === arm) ?? null;
+      const mean = `mean ${(diff ? diff.mean : baseMean()).toFixed(2)}`;
+      const words = diff ? clearsWords(diff.clears, base()) : null;
+      const against = diff ? `${signed(diff.delta)} ${words!.words}` : "the base, dashed";
+      // In a narrow box, the difference goes on a line of its own, under the mean, when the two
+      // wouldn't fit side by side, as with a long base name in a box under ~200 px.
+      const twoLines = narrow() && (mean.length + against.length) * NOTE_CHAR + NOTE_GAP > right();
+      const under = narrow() ? NOTES_UNDER + (twoLines ? NOTE_LINE : 0) : 0;
+      const height = Math.max(46, tallest * DOT + 36) + under;
       // Where the row's axis runs, above the room for its range and, in a narrow box, its notes.
-      const floor = top + height - 22 - (narrow() ? NOTES_UNDER : 0);
-      const placed = { arm, top, height, floor, dots: [...bins.values()].flat(), diff: props.comparison.arms.find((found) => found.arm === arm) ?? null };
+      const floor = top + height - 22 - under;
+      const placed = { arm, top, height, floor, dots: [...bins.values()].flat(), diff, mean, against, words, twoLines };
       top += height;
       return placed;
     });
@@ -82,7 +100,6 @@ export function ScoreDistributions(props: { items: readonly VizItemScores[]; com
             const floor = row.floor;
             // Read once: a new comparison makes new rows, and so new groups.
             const mean = untrack(() => (row.diff ? row.diff.mean : baseMean()));
-            const words = untrack(() => (row.diff ? clearsWords(row.diff.clears, base()) : null));
             return (
               <g aria-label={`${row.arm}: ${plural(row.dots.length, "item")}`} data-arm={row.arm}>
                 <text class="m-viz-label m-mono" x={0} y={floor - 4}>
@@ -119,15 +136,15 @@ export function ScoreDistributions(props: { items: readonly VizItemScores[]; com
                   )}
                 </Show>
                 <text class="m-viz-note" x={narrow() ? 0 : right() + 14} y={narrow() ? floor + 28 : floor - 14}>
-                  mean {mean.toFixed(2)}
+                  {row.mean}
                 </text>
                 <text
-                  class={`m-viz-note ${words?.class ?? "m-quiet"}`}
-                  x={narrow() ? right() : right() + 14}
-                  y={narrow() ? floor + 28 : floor + 2}
-                  text-anchor={narrow() ? "end" : "start"}
+                  class={`m-viz-note ${row.words?.class ?? "m-quiet"}`}
+                  x={narrow() && !row.twoLines ? right() : narrow() ? 0 : right() + 14}
+                  y={narrow() ? floor + 28 + (row.twoLines ? NOTE_LINE : 0) : floor + 2}
+                  text-anchor={narrow() && !row.twoLines ? "end" : "start"}
                 >
-                  {row.diff ? `${signed(row.diff.delta)} ${words!.words}` : "the base, dashed"}
+                  {row.against}
                 </text>
               </g>
             );

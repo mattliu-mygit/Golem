@@ -110,7 +110,12 @@ describe("a chat", () => {
     renderWithFakeHost({ openOnReady: "/hillclimbs/chat/chat-000done" });
     const log = await screen.findByRole("log", { name: "Conversation" });
     expect(log).toHaveTextContent("Golem restarted during this turn, so it stopped.");
-    expect(await screen.findByRole("article", { name: "Hill climb" })).toHaveTextContent("labeled vs base: +0.22");
+    const climb = await screen.findByRole("article", { name: "Hill climb" });
+    expect(climb).toHaveTextContent("labeled vs base: +0.22");
+    // Under the panel's h2 title, its sections are h3 and theirs h4, as on its own page one level higher.
+    expect(within(climb).getByRole("heading", { level: 2, name: "Do past replies help drafts sound like you?" })).toBeInTheDocument();
+    expect(within(climb).getByRole("heading", { level: 3, name: "Result" })).toBeInTheDocument();
+    expect(within(climb).getByRole("heading", { level: 4, name: "Install" })).toBeInTheDocument();
   });
 
   it("reads a long chat's newest items first, older ones when asked, and keeps both as the chat is read again", async () => {
@@ -537,7 +542,7 @@ describe("a chat's experiment panel", () => {
     renderWithFakeHost(withStudy);
     const panel = await screen.findByRole("complementary", { name: "Experiment" });
     await within(panel).findByRole("figure", { name: "opus-high orders the most rung pairs right" });
-    fireEvent.click(within(panel).getByRole("button", { name: "Fold ▸" }));
+    fireEvent.click(within(panel).getByRole("button", { name: "Fold" }));
     expect(panel).not.toBeVisible();
     const rail = screen.getByRole("button", { name: /^Experiment · Done · Does more thinking make Opus a better judge\?/ });
     expect(rail).toHaveFocus();
@@ -574,7 +579,7 @@ describe("a chat's experiment panel", () => {
     try {
       const host = renderWithFakeHost({ openOnReady: "/hillclimbs/chat/chat-000done" });
       const panel = await screen.findByRole("complementary", { name: "Experiment" });
-      fireEvent.click(within(panel).getByRole("button", { name: "Fold ▸" }));
+      fireEvent.click(within(panel).getByRole("button", { name: "Fold" }));
       expect(panel).not.toBeVisible();
 
       host.open("/hillclimbs/chat/chat-000ask1");

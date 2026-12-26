@@ -6,6 +6,7 @@ import type { Experiment, ExperimentPlan } from "../shared/types";
 import type { PageStore } from "../store";
 import { Fold } from "./Fold";
 import { readPlan, safeguardWords, type PlanFacts } from "./words";
+import { SectionHeading } from "./Heading";
 
 const SPLITS = ["tune", "dev", "test"].map((split) => ({ value: split, label: split }));
 
@@ -200,7 +201,7 @@ export function PlanSection(props: { store: PageStore; detail: Experiment; plan:
       }
     >
       <section class="m-panel" aria-label="Plan">
-        <h3>Plan</h3>
+        <SectionHeading>Plan</SectionHeading>
         <Show when={error()}>
           {(message) => (
             <p class="m-error" role="alert">

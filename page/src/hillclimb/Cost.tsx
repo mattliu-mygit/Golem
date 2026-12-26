@@ -2,6 +2,7 @@ import { For, Show } from "solid-js";
 import type { ExperimentCostActual, ExperimentCostEstimate, ExperimentCostSpan } from "../shared/types";
 import { plural } from "../format";
 import { Fold } from "./Fold";
+import { SectionHeading } from "./Heading";
 
 /** A token count in words, as Golem's summaries write them: 850, 3k, 3.1k, 31k, 1.2M. */
 export function tokenWords(value: number): string {
@@ -50,7 +51,7 @@ export function CostSection(props: { estimate: ExperimentCostEstimate | null; ac
       when={props.folded}
       fallback={
         <section class="m-panel" aria-label="Cost">
-          <h3>Cost</h3>
+          <SectionHeading>Cost</SectionHeading>
           {summaries()}
           <Details estimate={props.estimate} actual={props.actual} actualWords={actualWords} />
         </section>

@@ -1,5 +1,6 @@
 import { For, Show } from "solid-js";
 import type { ExperimentSuggestion } from "../shared/types";
+import { SectionHeading } from "./Heading";
 
 /**
  * What the experiment suggests and waits on the user for, one line each, such as leaving out
@@ -10,9 +11,9 @@ export function Suggestions(props: { suggestions: readonly ExperimentSuggestion[
   return (
     <Show when={props.suggestions.length > 0}>
       <section class="m-panel" aria-label="Suggestions">
-        <h3>
+        <SectionHeading>
           <span class="m-warning">Waiting on you</span> · Suggestions · {props.suggestions.length}
-        </h3>
+        </SectionHeading>
         <ul class="m-list">
           <For each={props.suggestions}>
             {(suggestion) => (

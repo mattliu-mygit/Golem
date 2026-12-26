@@ -201,12 +201,17 @@ ol {
   min-inline-size: 0;
 }
 
+/* A long title, such as a hill climb's question, takes two lines before it is cut; its title
+   attribute holds the whole of it. */
 .m-header h1 {
+  display: -webkit-box;
   overflow: hidden;
   font-size: var(--s-size-lg);
   font-weight: var(--s-weight-semibold);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
 }
 
 /* The content: a centered reading column. */
@@ -451,9 +456,18 @@ ol {
   border-color: var(--s-border-muted);
 }
 
+/* A fold's chevron, at the text's size; it sits on the text's baseline, so it moves down to the
+   middle of the line's letters. */
 .m-caret {
+  display: inline-flex;
+  flex: none;
   color: var(--s-text-secondary);
-  font-size: 10px;
+  translate: 0 3px;
+}
+
+.m-caret svg {
+  inline-size: 14px;
+  block-size: 14px;
 }
 
 .m-popover {
@@ -553,7 +567,7 @@ ol {
   background: var(--s-surface);
 }
 
-.m-verdict h2 {
+.m-verdict :is(h2, h3) {
   font-size: var(--s-size-base);
   font-weight: var(--s-weight-semibold);
 }
@@ -585,7 +599,7 @@ ol {
   gap: var(--s-space-8);
 }
 
-.m-sub h4 {
+.m-sub :is(h3, h4) {
   font-size: var(--s-size-sm);
   font-weight: var(--s-weight-semibold);
 }
@@ -867,7 +881,7 @@ ol {
   background: var(--s-surface);
 }
 
-.m-panel h3,
+.m-panel :is(h2, h3),
 .m-panel-title {
   font-size: var(--s-size-sm);
   font-weight: var(--s-weight-semibold);
@@ -1076,7 +1090,7 @@ ol {
   padding-block-start: 0;
 }
 
-.m-hc-fold {
+.m-hc-panel-fold {
   padding: 2px var(--s-space-8);
   border: 1px solid transparent;
   border-radius: 6px;
@@ -1086,12 +1100,12 @@ ol {
   cursor: pointer;
 }
 
-.m-hc-fold:hover {
+.m-hc-panel-fold:hover {
   color: var(--s-text);
 }
 
 .m-hc-rail:focus-visible,
-.m-hc-fold:focus-visible {
+.m-hc-panel-fold:focus-visible {
   outline: 2px solid var(--s-border-interactive);
   outline-offset: -2px;
 }

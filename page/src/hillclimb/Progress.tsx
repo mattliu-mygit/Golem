@@ -2,6 +2,7 @@ import { For, Show } from "solid-js";
 import { clock, plural } from "../format";
 import type { Experiment, ExperimentProgress } from "../shared/types";
 import { Fold } from "./Fold";
+import { SectionHeading } from "./Heading";
 
 /** The event phases that name a failure, whose words are red. */
 const failed = (phase: string) => phase === "failed" || phase.endsWith("_failed");
@@ -88,7 +89,7 @@ export function ProgressSection(props: { detail: Experiment }) {
       when={props.detail.status === "done" ? props.detail.progress : null}
       fallback={
         <section class="m-panel" aria-label="Progress">
-          <h3>Progress</h3>
+          <SectionHeading>Progress</SectionHeading>
           {body()}
         </section>
       }

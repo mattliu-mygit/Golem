@@ -8,6 +8,7 @@ import { CallDurations, CallsOverTime } from "./charts/RunTimeline";
 import { ScoreDistributions } from "./charts/ScoreDistributions";
 import { Fold } from "./Fold";
 import { armsOf, itemScoresOf, timelineFromCalls, type VizCall, type VizResults } from "./vizTypes";
+import { SectionHeading } from "./Heading";
 
 /**
  * The result's charts under the verdict's arm ranges: scores per arm and items × arms in panels,
@@ -77,9 +78,9 @@ function RunCharts(props: { read: (experimentId: string) => Promise<ExperimentCa
 function ChartPanel(props: { name: string; count: string; children: JSX.Element }) {
   return (
     <section class="m-chart-panel" aria-label={props.name}>
-      <h4>
+      <SectionHeading sub>
         {props.name} <span class="m-quiet">· {props.count}</span>
-      </h4>
+      </SectionHeading>
       {props.children}
     </section>
   );

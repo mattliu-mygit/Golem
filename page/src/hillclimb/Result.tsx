@@ -8,6 +8,7 @@ import { Fold } from "./Fold";
 import { ResultCharts } from "./ResultCharts";
 import type { VizResults } from "./vizTypes";
 import { folderName, readPlan, safeguardWords } from "./words";
+import { SectionHeading } from "./Heading";
 
 /** What skill-install prints: the SKILL.md it wrote, the backup of the folder it replaced (none
  * when there was no folder), and a shell command that undoes the install. */
@@ -93,7 +94,7 @@ function Install(props: { store: PageStore; detail: Experiment; results: Experim
   };
   return (
     <div class="m-sub">
-      <h4>Install</h4>
+      <SectionHeading sub>Install</SectionHeading>
       <Show
         when={installed()}
         fallback={
@@ -270,7 +271,7 @@ export function ResultSection(props: { store: PageStore; detail: Experiment; res
   );
   return (
     <section class="m-panel" aria-label="Result">
-      <h3>Result</h3>
+      <SectionHeading>Result</SectionHeading>
       <Show
         when={answer()}
         fallback={
@@ -292,7 +293,7 @@ export function ResultSection(props: { store: PageStore; detail: Experiment; res
       </Show>
       <Show when={views("agent").length > 0}>
         <section class="m-sub" aria-label="Added by the agent">
-          <h4>Added by the agent</h4>
+          <SectionHeading sub>Added by the agent</SectionHeading>
           <Views views={views("agent")} />
         </section>
       </Show>
